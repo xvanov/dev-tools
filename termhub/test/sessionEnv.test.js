@@ -101,7 +101,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // spawned, not this process's environment at session-create time.
   process.env.GH_TOKEN = 'inherited-secret';
   process.env.PA_TEST_KEEP = 'kept';
+  // A ptyd started before the desktop existed (at boot) has no display; sessiond, started in the desktop, has one.
+  const savedDisplay = { DISPLAY: process.env.DISPLAY, WAYLAND_DISPLAY: process.env.WAYLAND_DISPLAY };
+  delete process.env.DISPLAY; delete process.env.WAYLAND_DISPLAY;
   const ptyd = await startSparePtyd(tmp);
+  process.env.DISPLAY = ':42';
   process.env.TERMHUB_PTYD = '1';
   process.env.TERMHUB_PTYD_PORT = String(ptyd.port);
   process.env.TERMHUB_PTYD_BIN = ptyd.bin;
@@ -140,6 +144,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     for (let i = 0; i < 100 && !fs.existsSync(out); i++) await sleep(100);
     for (let i = 0; i < 20 && !fs.readFileSync(out, 'utf8').includes('\n'); i++) await sleep(50);
     assert.strictEqual(fs.readFileSync(out, 'utf8').trim(), 'unset|set|kept', 'removed, added, the rest inherited');
+
+    // Every terminal gets sessiond's display (lib/clipboard.ts displayEnv), so the agent's paste reads the
+    // clipboard termhub staged an image on, even when ptyd itself has none.
+    if (process.platform === 'linux') {
+      const dOut = path.join(tmp, 'display.txt');
+      const d = await request(fPort, { method: 'POST', path: '/api/sessions', headers: ui, body: JSON.stringify({ cwd: tmp, command: `printf '%s\\n' "\${DISPLAY-unset}" > '${dOut}'`, title: 'display' }) });
+      made.push(d.json.id);
+      for (let i = 0; i < 100 && !(fs.existsSync(dOut) && fs.readFileSync(dOut, 'utf8').includes('\n')); i++) await sleep(100);
+      assert.strictEqual(fs.readFileSync(dOut, 'utf8').trim(), ':42', 'the terminal sees sessiond\'s display, not ptyd\'s none');
+    }
 
     // A plain session is unchanged and says nothing about env.
     const plain = await request(fPort, { method: 'POST', path: '/api/sessions', headers: ui, body: JSON.stringify({ cwd: tmp, command: '', title: 'plain' }) });
@@ -238,6 +252,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     sessiond.close();
     await ptyd.stop();
     fs.rmSync(tmp, { recursive: true, force: true });
+    for (const [k, v] of Object.entries(savedDisplay)) if (v == null) delete process.env[k]; else process.env[k] = v;
   }
   process.exit(0); // sessiond's idle/voice hubs keep timers alive
 })().catch((e) => {

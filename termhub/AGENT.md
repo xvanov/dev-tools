@@ -2073,6 +2073,12 @@ happens to them:
 - Host has a clipboard **and the image is provably on it** → reply `{kind:'clipboard'}`, and the
   client fires the agent's clipboard-image hotkey (`Alt+V` on native Windows Claude Code,
   `Ctrl+V` otherwise).
+- The terminal must see that same clipboard. ptyd spawns every terminal and can have started at boot,
+  before the desktop session, with no `DISPLAY`: the image went onto `:0` and Claude Code's Ctrl+V,
+  with no display to ask, did nothing at all (the notice still said "image copied to clipboard"). So
+  every terminal is started with sessiond's display variables (`lib/clipboard.ts` `displayEnv`:
+  `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_SESSION_TYPE`), and a terminal this sessiond did not
+  start that way (`session.sharesClipboard` false: adopted after a sessiond restart) gets the file route.
 - Anything else → saved under `<data dir>/attachments/`, reply `{kind:'file', path}`, and the
   client types the path in. Both agents read an image given a path, so this route always works;
   it is the honest answer, not a degraded one.

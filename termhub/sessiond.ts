@@ -607,7 +607,11 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
         // clipboard", or on Linux said nothing at all. A read-back turns that
         // into the file route, which works everywhere.
         let failure = target.available ? null : target.reason || null;
-        if (target.available) {
+        // A terminal this sessiond did not start with the desktop display (one adopted after a restart, or
+        // started by an older build) may not see that clipboard: the agent's paste would find nothing and say
+        // nothing. A file it can always read.
+        if (target.available && !session.sharesClipboard) failure = 'this terminal may not see the desktop clipboard (restart it to paste images directly)';
+        else if (target.available) {
           failure = await stageClipboardImage(buffer, mimeType);
           if (!failure) {
             session.notice('[termhub] image copied to clipboard');

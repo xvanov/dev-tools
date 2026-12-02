@@ -20,6 +20,7 @@ const { injectAfterClaudeExe, injectAfterOpencodeExe, injectAfterCursorExe } = r
 const { ScreenMirror } = require('./screenMirror.ts');
 const { OutputCoalescer } = require('./outputCoalescer.ts');
 const ptydClient = require('./ptydClient.ts');
+const { displayEnv } = require('./clipboard.ts');
 const { RemotePty } = ptydClient;
 
 // How often to actually shell out to `opencode export` to refresh a session's
@@ -156,6 +157,8 @@ class Session {
   declare noRc: any;
   declare rcSkipped: any;
   declare envSpec: any;
+  /** Spawned here with a desktop display (or not on Linux): its agent sees the clipboard termhub stages images on. Unknown (false) for an adopted terminal. */
+  declare sharesClipboard: boolean;
   declare shell: any;
   declare cwd: any;
   declare _cwdNotice: any;
@@ -406,8 +409,12 @@ class Session {
     // Change — so the panel can show the exact prompt and tools. Added at spawn, not stored in envSpec: a
     // restore gets a new id, so it is recomputed. A caller that sets its own ANTHROPIC_BASE_URL keeps it.
     const started = coreFour.spawn(this, spec.env || {}, this.command || '');
-    const added: Json = started.env;
-    const env = { ...(spec.env || {}), ...added };
+    // The desktop clipboard termhub stages images on (lib/clipboard.ts displayEnv), under what the caller set.
+    const display = displayEnv();
+    const added: Json = { ...display, ...started.env };
+    const env = { ...added, ...(spec.env || {}), ...started.env };
+    // An image staged on termhub's clipboard is readable by this terminal's agent (the clipboard-image route).
+    this.sharesClipboard = process.platform === 'win32' || process.platform === 'darwin' || !!(env.DISPLAY || env.WAYLAND_DISPLAY);
     if (this.command) this.command = started.command;
     this.coreFourCapture = started.capturing;
     this.pty = new RemotePty({

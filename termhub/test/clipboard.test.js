@@ -44,7 +44,7 @@ function asPlatform(platform, env, fn) {
 
 // The module reads process.platform per call, not at load time — that is what
 // makes this testable at all, and it is worth a test of its own by implication.
-const { clipboardTarget, CLIPBOARD_IMAGE_MIME } = require('../lib/clipboard.ts');
+const { clipboardTarget, displayEnv, CLIPBOARD_IMAGE_MIME } = require('../lib/clipboard.ts');
 
 let pass = 0;
 const failures = [];
@@ -52,6 +52,10 @@ const failures = [];
 function check(name, ok, detail) {
   if (ok) { pass += 1; return; }
   failures.push(`${name}${detail ? ' — ' + detail : ''}`);
+}
+
+function deq(name, actual, expected) {
+  check(name, JSON.stringify(actual) === JSON.stringify(expected), `got ${JSON.stringify(actual)}, want ${JSON.stringify(expected)}`);
 }
 
 function eq(name, actual, expected) {
@@ -123,6 +127,16 @@ asPlatform('linux', { DISPLAY: ':0', WAYLAND_DISPLAY: null, PATH: NO_TOOLS }, ()
   // image/png by name, so there is nothing a present-and-working xclip could do.
   eq('linux refuses a JPEG regardless of tooling', clipboardTarget('image/jpeg').available, false);
 });
+
+// ---- the terminal must see the clipboard termhub stages on ----------------------
+// ptyd can start at boot, before the desktop: its terminals then have no DISPLAY, and Claude Code's Ctrl+V
+// reads no clipboard at all. Each terminal is given sessiond's display variables (lib/session.ts).
+deq('X11 display variables are passed to a terminal',
+  displayEnv({ DISPLAY: ':0', XAUTHORITY: '/home/k/.Xauthority', XDG_SESSION_TYPE: 'x11', HOME: '/h' }, 'linux'),
+  { DISPLAY: ':0', XAUTHORITY: '/home/k/.Xauthority', XDG_SESSION_TYPE: 'x11' });
+deq('Wayland too', displayEnv({ WAYLAND_DISPLAY: 'wayland-0' }, 'linux'), { WAYLAND_DISPLAY: 'wayland-0' });
+deq('no display: nothing (a session type alone is no clipboard)', displayEnv({ XDG_SESSION_TYPE: 'tty' }, 'linux'), {});
+deq('not an environment matter on Windows', displayEnv({ DISPLAY: ':0' }, 'win32'), {});
 
 if (failures.length) {
   console.error(`clipboard: ${failures.length} failed, ${pass} passed`);

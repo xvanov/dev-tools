@@ -337,7 +337,22 @@ async function probeClipboard() {
   return out;
 }
 
+// The variables that say which desktop clipboard a process talks to. termhub stages an image on the
+// clipboard it sees (its own environment) and the agent reads the clipboard *it* sees, so a terminal has to
+// be started with the same ones. ptyd, which spawns every terminal, can have been started before the desktop
+// session existed (at boot, by the supervisor) and then has none: the image went onto :0 and Claude Code's
+// Ctrl+V looked for a clipboard it had no address for, and nothing happened. Linux only; on Windows and macOS
+// the clipboard is not an environment matter.
+const DISPLAY_VARS = ['DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'XDG_SESSION_TYPE'];
+function displayEnv(env: Record<string, string | undefined> = process.env, platform: string = process.platform): Record<string, string> {
+  if (platform === 'win32' || platform === 'darwin') return {};
+  const out: Record<string, string> = {};
+  for (const k of DISPLAY_VARS) if (env[k]) out[k] = String(env[k]);
+  return out.DISPLAY || out.WAYLAND_DISPLAY ? out : {};
+}
+
 module.exports = {
+  displayEnv,
   setClipboardImage,
   stageClipboardImage,
   clipboardTarget,
