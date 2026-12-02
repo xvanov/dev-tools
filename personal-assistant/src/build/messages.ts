@@ -9,8 +9,11 @@
 //                                           is `waiting` meanwhile (off the wall-clock cap,
 //                                           never idle) and a notice names it ("needs you").
 //                                           A questionnaire is one ask: src/build/decisions.ts
-//                    done                   src/build/index.ts
-//   Jarvis → agent   reply(run, text)       the answer to the open ask
+//                    blocked(run, need)     cannot go on without the owner: src/build/loopRun.ts (D38);
+//                                           an open build_msg of kind `blocked`, answered like an ask
+//                    done                   src/build/index.ts (a structured report goes to the Loop)
+//   Jarvis → agent   reply(run, text)       the answer to the open ask, or to a blocker (the run resumes:
+//                                           typed into its session, or a fresh attempt)
 //                    send(run, text)        typed into the live termhub session
 //
 // `pa run note|ask|done|reply|send` (src/cli/run.ts) and the chat's build_*
@@ -147,6 +150,12 @@ async function reply(runId: number | string, text: unknown, askId: number | stri
   }
   if (!(await repo().answer(target.id, stored))) throw new Error(`ask #${target.id} was just answered`);
   await repo().addMsg({ runId, dir: 'jarvis', kind: 'reply', body: said.slice(0, MAX) });
+  // A blocker (D38): the answer is what the run was waiting for; it resumes now.
+  if (target.kind === 'blocked') {
+    const next: Row = await require('./loopRun.ts').resume(runId, said, String(target.body));
+    const resumed = next && String(next.id) !== String(runId) ? `a fresh attempt continues as run #${next.id}` : 'typed into its session; it carries on';
+    return { ...target, answer: stored, resumed, next: next ? next.id : null };
+  }
   return { ...target, answer: stored };
 }
 
@@ -165,10 +174,17 @@ async function needsYou(): Promise<Row[]> {
   const out: Row[] = [];
   for (const a of asks) {
     const run: Row | null = await repo().byId(a.run_id);
-    if (!run || !LIVE.includes(String(run.state))) continue;
+    if (!run) continue;
+    if (a.kind === 'blocked') {
+      if (run.state === 'blocked') out.push({ id: a.id, run: run.id, task: run.task, kind: 'blocked', question: a.body, questions: null, asked_at: a.created_at });
+      continue;
+    }
+    if (!LIVE.includes(String(run.state))) continue;
     const questions: Question[] | null = D().decode(a.body);
     out.push({ id: a.id, run: run.id, task: run.task, kind: questions ? 'decisions' : 'ask', question: questions ? D().summary(questions) : a.body, questions, asked_at: a.created_at });
   }
+  // A Loop that still failed after its last attempt is the owner's now (D38): listed for a day, until a newer run of its card or Loop.
+  out.push(...(await require('./loopRun.ts').handedBack().catch(() => [])));
   // An idle agent needs you as much as one with a question: look in, nudge it or stop it.
   for (const r of await repo().list({ live: true, limit: 50 })) {
     if (r.state !== 'idle') continue;

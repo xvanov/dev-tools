@@ -52,6 +52,9 @@
     f.wallCapMin = el('input', { type: 'number', min: '0', step: 'any', value: p.wallCapMin == null ? '' : p.wallCapMin, placeholder: `default ${d.wallCapMin}` });
     f.idleAfterS = el('input', { type: 'number', min: '0', step: 'any', value: p.idleAfterS == null ? '' : p.idleAfterS, placeholder: `default ${d.idleAfterS}` });
     f.repoPath = el('input', { value: p.repoPath || '', placeholder: 'a checkout path (optional)' });
+    // The Loop recipe (D38): what closes a run of this profile, and how many fresh agents may retry a failed check.
+    f.gate = select(opt.gates || ['code', 'off'], p.gate, 'default (code; off when read-only)');
+    f.retries = el('input', { type: 'number', min: '0', max: '2', step: '1', value: p.retries == null ? '' : p.retries, placeholder: 'default 2' });
     f.prompt = el('textarea', { className: 'tall', value: p.prompt || '', placeholder: 'Appended to the base agent prompt for this profile' });
     f.allow = el('textarea', { value: (p.tools.allow || []).join('\n'), placeholder: 'One rule per line, e.g. Bash(git status)' });
     f.deny = el('textarea', { value: (p.tools.deny || []).join('\n'), placeholder: 'One rule per line, e.g. Bash(git push:*)' });
@@ -76,6 +79,7 @@
         description: f.description.value, model: orNull(f.model.value), effort: orNull(f.effort.value), permissionMode: orNull(f.permissionMode.value),
         prompt: f.prompt.value, subagentModel: orNull(f.subagentModel.value), costCapUsd: num(f.costCapUsd.value), wallCapMin: num(f.wallCapMin.value),
         idleAfterS: num(f.idleAfterS.value), repoPath: orNull(f.repoPath.value),
+        gate: orNull(f.gate.value), retries: f.retries.value === '' ? null : Number(f.retries.value),
         tools: { mcp: boxes.filter(([, b]) => b.checked).map(([n]) => n), allow: lines(f.allow.value), deny: lines(f.deny.value) },
         subagents,
       };
@@ -105,6 +109,7 @@
       el('div', { className: 'grid' }, [
         field('Model', f.model), field('Effort', f.effort), field('Permission mode', f.permissionMode), field('Subagent model', f.subagentModel),
         field('Cost cap (USD)', f.costCapUsd), field('Wall-clock cap (min)', f.wallCapMin), field('Idle after (s)', f.idleAfterS), field('Repo', f.repoPath),
+        field('Loop: what closes a run', f.gate), field('Loop: fresh retries (0-2)', f.retries),
       ]),
       field('Prompt (appended to the base prompt)', f.prompt),
       base,

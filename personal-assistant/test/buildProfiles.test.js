@@ -135,7 +135,7 @@ async function main() {
     await require('../src/db/migrate.ts').migrate();
 
     // The seeds are in the store, once, and an edit sticks.
-    assert.deepStrictEqual((await P.list()).map((p) => p.name), ['chore', 'feature', 'quick', 'research']);
+    assert.deepStrictEqual((await P.list()).map((p) => p.name), ['chore', 'feature', 'quick', 'quick-fix', 'report', 'research']);
     const chore = await P.get('chore');
     assert.deepStrictEqual([chore.model, chore.effort], ['sonnet', 'low']);
     assert.deepStrictEqual([(await P.get('quick')).model, (await P.get('research')).permissionMode], ['haiku', 'dontAsk']);
@@ -151,7 +151,7 @@ async function main() {
     await P.save('chore', { ...chore, effort: 'medium', description: 'edited' });
     P.resetSeeds();
     assert.strictEqual((await P.get('chore')).effort, 'medium', 'seeding again does not overwrite an edit');
-    await assert.rejects(() => P.need('nope'), /no profile "nope" \(known: chore, feature, quick, research\)/);
+    await assert.rejects(() => P.need('nope'), /no profile "nope" \(known: chore, feature, quick, quick-fix, report, research\)/);
 
     // No profile: the command is what Build always launched.
     const plain = await B.start({ task: 'plain task' });
@@ -198,7 +198,7 @@ async function main() {
     const prompt = read(path.join(wt, `build-${res.id}.PROMPT.md`));
     assert.match(prompt, /^# Jarvis task #/);
     assert.match(prompt, /## This is a read-only research run/);
-    assert.match(prompt, /run done --result "<the report>"/);
+    assert.match(prompt, /run done --kind non-code --why "read-only research" --result "<the report>"/);
     assert.ok(!/\{\{/.test(prompt), 'every placeholder is filled, the profile\'s too');
 
     // MCP set: the servers a profile names come from the build.mcp setting, through --mcp-config.
@@ -219,7 +219,7 @@ async function main() {
     await repo.system.setSetting('build.card.9', { profile: 'quick' });
     const fc = await B.forCard(9);
     assert.deepStrictEqual([fc.settings.profile, fc.settings.model, fc.settings.effort, fc.settings.costCapUsd], ['quick', 'haiku', 'low', 1]);
-    assert.deepStrictEqual(fc.options.profiles.map((p) => p.name), ['chore', 'docs', 'feature', 'lost', 'quick', 'research']);
+    assert.deepStrictEqual(fc.options.profiles.map((p) => p.name), ['chore', 'docs', 'feature', 'lost', 'quick', 'quick-fix', 'report', 'research']);
     assert.deepStrictEqual(fc.options.efforts, ['low', 'medium', 'high', 'xhigh', 'max']);
     // A card whose profile was deleted starts on the defaults rather than failing.
     await repo.system.setSetting('build.card.10', { profile: 'gone' });

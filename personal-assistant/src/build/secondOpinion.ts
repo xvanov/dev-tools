@@ -53,7 +53,8 @@ const MAX_REPORT = 12_000;
 const MAX_STORED = 24_000;
 const MAX_TOKENS = 4000;
 const CLAIM_STALE_MS = 10 * 60_000;
-const LIVE = ['starting', 'running', 'waiting', 'idle'];
+// Not ended: a run the Loop still checks (verifying) or that waits on the owner (blocked) is not fused yet (D38).
+const LIVE = ['starting', 'running', 'waiting', 'idle', 'verifying', 'blocked'];
 
 const SYSTEM = `You merge two independent reports on the same task into one. Two agents, A and B, worked on it separately and never saw each other's work. You are not a third investigator: say only what the two reports support, and do not add facts that are in neither.
 Write markdown with exactly these sections, in this order:

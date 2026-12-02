@@ -6,8 +6,10 @@
 // composes the brief, makes a git worktree on a new branch when the card names
 // a repo, opens the session and types a short prompt that points at the agent
 // prompt (src/build/agent-prompt.md, the one file to edit). The agent talks to
-// Jarvis with `pa run note|ask|done` (src/build/messages.ts); the transcript
-// tailer (src/build/track.ts) fills in cost, tool calls and subagents.
+// Jarvis with `pa run note|ask|done|blocked` (src/build/messages.ts); the transcript
+// tailer (src/build/track.ts) fills in cost, tool calls and subagents. A structured
+// `pa run done` is checked by the Loop (src/build/loop.ts, loopRun.ts; PLAN.md D38)
+// before the run is done; a failed check continues in a fresh run (`continueFrom`).
 //
 //   start({commitmentId?, task?, model?, repoPath?, costCapUsd?, wallCapMin?}) → the run
 //   stop(id) · get(id) · list() · forCard(id) / setForCard(id, patch) · reconcile()
@@ -35,6 +37,8 @@ const MODELS = ['haiku', 'sonnet', 'opus', 'fable'];
 const MODEL_IDS: Record<string, string> = { fable: 'claude-fable-5-2' };
 const DEFAULT_MODEL = 'sonnet';
 const LIVE = ['starting', 'running', 'waiting', 'idle'];
+/** Not ended: LIVE plus the Loop's verifying and blocked (D38). */
+const OPEN = [...LIVE, 'verifying', 'blocked'];
 const num = (v: unknown, d: number): number => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
 const DEFAULTS = () => ({
   model: DEFAULT_MODEL,
@@ -220,9 +224,11 @@ async function writeSubagents(cwd: string, files: Array<{ path: string; text: st
 }
 
 /** Starts a run. What it made is undone when the session does not open. */
-async function start(o: { commitmentId?: number | string | null; task?: string | null; model?: string | null; profile?: string | null; effort?: string | null; repoPath?: string | null; costCapUsd?: number | null; wallCapMin?: number | null; idleAfterS?: number | null; origin?: string | null; secondOpinion?: string | null; sibling?: boolean }): Promise<Row> {
+async function start(o: { commitmentId?: number | string | null; task?: string | null; model?: string | null; profile?: string | null; effort?: string | null; repoPath?: string | null; costCapUsd?: number | null; wallCapMin?: number | null; idleAfterS?: number | null; origin?: string | null; secondOpinion?: string | null; sibling?: boolean; gate?: string | null; retries?: number | null; continueFrom?: { run: Row; handover: string } | null }): Promise<Row> {
   const dispatch = require('../dispatch');
   const commitmentId = o.commitmentId || null;
+  // The Loop's next attempt (D38, src/build/loopRun.ts): the same worktree and branch, the handover in its prompt.
+  const prev: Row | null = o.continueFrom?.run || null;
   // A second opinion's run B (src/build/secondOpinion.ts): it ignores the card's own settings, which would make it the same agent as A.
   const sibling = o.sibling === true;
   const card = sibling ? {} : await stored(commitmentId);
@@ -234,7 +240,7 @@ async function start(o: { commitmentId?: number | string | null; task?: string |
     if (!profile) log.warn('the card names a profile that no longer exists; using the defaults', { card: commitmentId, profile: card.profile });
   }
   if (o.effort && !P().EFFORTS.includes(String(o.effort))) throw Object.assign(new Error(`effort must be ${P().EFFORTS.join(', ')}`), { status: 400 });
-  const r = P().resolve({ explicit: { model: o.model, effort: o.effort, costCapUsd: o.costCapUsd, wallCapMin: o.wallCapMin, idleAfterS: o.idleAfterS }, card, profile, defaults: d });
+  const r = P().resolve({ explicit: { model: o.model, effort: o.effort, costCapUsd: o.costCapUsd, wallCapMin: o.wallCapMin, idleAfterS: o.idleAfterS, gate: prev ? prev.loop_gate : o.gate, retries: prev ? prev.loop_retries : o.retries }, card, profile, defaults: d });
   // The harness (src/build/harness.ts): Claude Code for a Claude model, opencode for a provider/model or an opencode tier.
   const H = require('./harness.ts');
   const resolved = await H.resolveModel(checkModel(r.model));
@@ -244,7 +250,7 @@ async function start(o: { commitmentId?: number | string | null; task?: string |
   const idleAfterS = Math.min(21600, Math.max(30, num(r.idleAfterS, d.idleAfterS)));
   // A second opinion (BUILD-ENRICHMENT G): this call's `secondOpinion` (a profile name; null or 'off' = none), else the card's
   // stored one, but only for a run nobody else started (a routine's origin) and only for a read-only task.
-  if (!sibling && !o.origin) {
+  if (!sibling && !o.origin && !prev) {
     const explicit = o.secondOpinion !== undefined;
     const second = explicit ? (o.secondOpinion && String(o.secondOpinion).toLowerCase() !== 'off' ? String(o.secondOpinion) : null) : (card.secondOpinion ? String(card.secondOpinion) : null);
     if (second) {
@@ -258,25 +264,31 @@ async function start(o: { commitmentId?: number | string | null; task?: string |
     const live = await repo().liveForCommitment(commitmentId);
     if (live) throw new Error(`#${commitmentId} already has run #${live.id} (${live.state}) — open it, or stop it first`);
   }
-  let target = await dispatch.resolveTarget({ commitmentId, repoPath: o.repoPath || null });
-  if (!target.repoPath && r.repoPath) target = await dispatch.resolveTarget({ commitmentId, repoPath: r.repoPath });
+  let target = await dispatch.resolveTarget({ commitmentId, repoPath: prev ? prev.repo_path || null : o.repoPath || null });
+  if (!prev && !target.repoPath && r.repoPath) target = await dispatch.resolveTarget({ commitmentId, repoPath: r.repoPath });
   const task: string | null = o.task || target.commitment?.summary || null;
   if (!task) throw new Error('nothing to do — give a card or a task');
-  const wanted: string | null = target.repoPath || null;
-  const isRepo = Boolean(wanted && fs.existsSync(path.join(wanted, '.git')));
+  const wanted: string | null = prev ? (prev.repo_path || null) : target.repoPath || null;
+  const isRepo = prev ? Boolean(prev.worktree_path && wanted) : Boolean(wanted && fs.existsSync(path.join(wanted, '.git')));
+  if (prev && isRepo && !fs.existsSync(String(prev.worktree_path))) throw new Error(`the worktree of run #${prev.id} (${prev.worktree_path}) is gone: nothing to continue`);
 
   const t0 = Date.now();
   const timings: Record<string, number> = {};
   const mark = (k: string): void => { timings[k] = Date.now() - t0; };
   mark('resolved_ms');
-  const run = await repo().insert({ commitmentId, task, model, repoPath: isRepo ? wanted : null, machine: os.hostname(), costCapUsd, wallCapMin, idleAfterS, profile: r.profile, effort: r.effort, permissionMode: r.permissionMode, origin: o.origin || null });
-  const cwd = path.join(config.worktreesRoot, `build-${run.id}`);
-  let branch: string | null = null;
-  let baseSha: string | null = null;
+  const run = await repo().insert({
+    commitmentId, task, model, repoPath: isRepo ? wanted : null, machine: os.hostname(), costCapUsd, wallCapMin, idleAfterS, profile: r.profile, effort: r.effort, permissionMode: r.permissionMode, origin: o.origin || null,
+    loopGate: r.gate, loopRetries: r.retries, loopId: prev ? prev.loop_id || prev.id : null, attempt: prev ? Number(prev.attempt || 1) + 1 : 1, prevRunId: prev ? prev.id : null,
+  });
+  const cwd = prev ? String(prev.worktree_path || prev.cwd) : path.join(config.worktreesRoot, `build-${run.id}`);
+  let branch: string | null = prev && prev.branch ? String(prev.branch) : null;
+  let baseSha: string | null = prev && prev.base_sha ? String(prev.base_sha) : null;
   let sessionId: string | null = null;
   try {
     fs.mkdirSync(config.worktreesRoot, { recursive: true });
-    if (isRepo) {
+    if (prev) {
+      fs.mkdirSync(cwd, { recursive: true });
+    } else if (isRepo) {
       branch = `jarvis/${run.id}-${dispatch.slug(task)}`;
       const base = await baseRef(wanted as string);
       mark('base_ref_ms');
@@ -287,12 +299,16 @@ async function start(o: { commitmentId?: number | string | null; task?: string |
     } else {
       fs.mkdirSync(cwd, { recursive: true });
     }
-    const where = isRepo
-      ? `A fresh git worktree of \`${wanted}\` on the new branch \`${branch}\`. Your current directory is that worktree.`
-      : `An empty scratch folder (${cwd}). ${wanted ? `The card names the repo \`${wanted}\`, which is not a checkout here.` : 'No repository is involved unless the task says otherwise.'}`;
+    const where = prev
+      ? (isRepo ? `The git worktree of \`${wanted}\` the earlier attempt used, on its branch \`${branch}\`, with its commits. Your current directory is that worktree.` : `The folder the earlier attempt used (${cwd}), with what it left there.`)
+      : isRepo
+        ? `A fresh git worktree of \`${wanted}\` on the new branch \`${branch}\`. Your current directory is that worktree.`
+        : `An empty scratch folder (${cwd}). ${wanted ? `The card names the repo \`${wanted}\`, which is not a checkout here.` : 'No repository is involved unless the task says otherwise.'}`;
     const reportsDir = path.join(config.dataDir, 'build-reports', `run-${run.id}`).replace(/\\/g, '/');
     const prompt = renderPrompt(fs.readFileSync(path.join(config.toolDir, 'src', 'build', 'agent-prompt.md'), 'utf8'), {
       run_id: String(run.id), task, context: briefContext(target), where, pa: paCommand(), reports_dir: reportsDir,
+      handover: o.continueFrom?.handover ? `${o.continueFrom.handover.trim()}\n` : '',
+      closes_on: require('./loop.ts').closesOn({ loop_gate: r.gate, loop_retries: r.retries, origin: o.origin || null }),
     });
     const vars = { run_id: String(run.id), task, pa: paCommand(), reports_dir: reportsDir };
     const promptPath = path.join(config.worktreesRoot, `build-${run.id}.PROMPT.md`);
@@ -359,13 +375,14 @@ ${renderPrompt(r.prompt, vars)}
   } catch (err) {
     await repo().update(run.id, { state: 'failed', error: (err as Error).message, ended_at: new Date().toISOString() }).catch(() => {});
     if (sessionId) await termhub.killSession(sessionId).catch(() => {});
-    if (isRepo && wanted) {
+    // A continuation's worktree and branch hold the earlier attempts' work: never removed here.
+    if (isRepo && wanted && !prev) {
       await sh(wanted, 'git', ['worktree', 'remove', '--force', cwd]).catch(() => {});
       if (branch) await sh(wanted, 'git', ['branch', '-D', branch]).catch(() => {});
     }
     throw err;
   }
-  log.info('build run started', { run: run.id, model, harness: resolved.harness, tier: resolved.tier, profile: r.profile, effort: r.effort, mode: r.permissionMode, repo: isRepo ? wanted : null, branch, ...timings });
+  log.info('build run started', { run: run.id, attempt: prev ? Number(prev.attempt || 1) + 1 : 1, continues: prev ? prev.id : null, model, harness: resolved.harness, tier: resolved.tier, profile: r.profile, effort: r.effort, mode: r.permissionMode, repo: isRepo ? wanted : null, branch, ...timings });
   return { ...(await withUrl(await repo().byId(run.id))), timings };
 }
 
@@ -385,7 +402,7 @@ async function get(id: number | string): Promise<Row | null> {
 async function finish(id: number | string, state: 'done' | 'failed' | 'stopped', { result = null, error = null }: { result?: string | null; error?: string | null } = {}): Promise<Row | null> {
   const r = await repo().byId(id);
   if (!r) return null;
-  if (!LIVE.includes(r.state)) return r;
+  if (!OPEN.includes(r.state)) return r;
   // A run that ends mid-wait (its asking process died with the session) closes its wait here, so the
   // wait stays off the wall clock and the run does not keep a `waiting_since` forever.
   const since = r.waiting_since ? Date.parse(String(r.waiting_since)) : NaN;
@@ -403,7 +420,7 @@ async function finish(id: number | string, state: 'done' | 'failed' | 'stopped',
  */
 async function settleNotices(id: number | string): Promise<void> {
   try {
-    const asks = ((await repo().msgs(id)) as Row[]).filter((m) => m.kind === 'ask').map((m) => `build-ask:${m.id}`);
+    const asks = ((await repo().msgs(id)) as Row[]).filter((m) => m.kind === 'ask' || m.kind === 'blocked').map((m) => `build-ask:${m.id}`);
     const n = await require('../repo').notifications.markReadByKeys(asks, [`build-idle:${id}:`]);
     if (n) await require('../notify/chat.ts').writeInbox().catch(() => {});
   } catch (err) {
@@ -411,13 +428,22 @@ async function settleNotices(id: number | string): Promise<void> {
   }
 }
 
-/** The agent's last word: the result line (a PR url, a report path, one line) and the run is done. */
-async function done(id: number | string, result: string | null): Promise<Row> {
+/**
+ * The agent's last word. A structured report (an object: kind, result, pr, files, tested, …; src/build/loop.ts
+ * parseReport) goes to the Loop: the run is `verifying` until Jarvis's checks pass, fail into a fresh attempt, or
+ * go back to the owner. A bare result line (legacy `pa run done --result "…"`) ends the run done, as before,
+ * marked unverified.
+ */
+async function done(id: number | string, result: string | Json | null): Promise<Row> {
   const r = await repo().byId(id);
   if (!r) throw Object.assign(new Error(`no run #${id}`), { status: 404 });
   if (!LIVE.includes(r.state)) throw new Error(`run #${id} is already ${r.state}`);
+  const Lp = require('./loop.ts');
+  if (result && typeof result === 'object') return require('./loopRun.ts').reportDone(id, Lp.parseReport(result));
   const text = String(result || '').trim() || 'done';
+  const rep = Lp.legacyReport(text);
   await repo().addMsg({ runId: id, dir: 'agent', kind: 'done', body: text });
+  await repo().update(id, { done_report: JSON.stringify(rep), gate_result: JSON.stringify({ ...Lp.planGate({ report: rep, gate: 'off', hasRepo: false, tests: [], now: new Date().toISOString() }), verdict: 'pass', decided_at: new Date().toISOString() }) });
   await finish(id, 'done', { result: text });
   return repo().byId(id);
 }
@@ -504,9 +530,14 @@ async function removeWorktree(r: Row): Promise<boolean> {
 /** Ended runs still holding a worktree: removed once their session is gone, or 15 min after the end (the session is then killed). */
 async function sweepWorktrees(ids: Set<string>): Promise<number> {
   const rows: Row[] = await repo().list({ limit: 50 });
+  // A Loop's next attempt works in the same folder as the one before it (D38): a folder an open run uses stays.
+  const inUse = new Set(((await repo().list({ open: true, limit: 50 })) as Row[]).map((r) => path.resolve(String(r.worktree_path || r.cwd || '')).toLowerCase()));
   let n = 0;
   for (const r of rows) {
-    if (LIVE.includes(String(r.state)) || !ownedDir(r)) continue;
+    if (OPEN.includes(String(r.state)) || !ownedDir(r)) continue;
+    if (inUse.has(path.resolve(ownedDir(r)).toLowerCase())) continue;
+    // An attempt the Loop just ended is about to be continued in this folder: give the next one a minute to start.
+    if (/^(checks failed|blocked)/.test(String(r.error || '')) && Date.now() - Date.parse(String(r.ended_at || 0)) < 60_000) continue;
     const open = r.session_id && ids.has(String(r.session_id));
     const old = Date.now() - Date.parse(String(r.ended_at || 0)) > 15 * 60_000;
     if (open && !old) continue;
@@ -543,8 +574,10 @@ async function reconcile(known: Json[] | null = null): Promise<{ failed: number 
   return { failed };
 }
 
+/** Newest first; `live` here means not ended (working, verifying or blocked). */
 async function list(o: { live?: boolean; limit?: number; offset?: number } = {}): Promise<Row[]> {
-  return repo().list(o);
+  const { live, ...rest } = o;
+  return repo().list({ ...rest, open: Boolean(live) });
 }
 
-module.exports = { profiles: P, start, writeSubagents, mcpServers, stop, removeWorktree, sweepWorktrees, markIdle, unidle, setIdle, get, list, finish, done, reconcile, forCard, setForCard, stored, checkModel, MODEL_IDS, renderPrompt, projectDirName, transcriptPathFor, paCommand, MODELS, DEFAULT_MODEL, LIVE, DEFAULTS };
+module.exports = { profiles: P, start, writeSubagents, mcpServers, stop, removeWorktree, sweepWorktrees, markIdle, unidle, setIdle, get, list, finish, done, settleNotices, reconcile, forCard, setForCard, stored, checkModel, MODEL_IDS, renderPrompt, projectDirName, transcriptPathFor, paCommand, MODELS, DEFAULT_MODEL, LIVE, OPEN, DEFAULTS };

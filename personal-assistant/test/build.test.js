@@ -33,8 +33,11 @@ assert.strictEqual(B.renderPrompt('a {{x}} b {{y}} {{z}}', { x: '1', y: '2' }), 
 assert.strictEqual(B.projectDirName('C:\\repos\\dev-tools'), 'C--repos-dev-tools');
 assert.ok(B.transcriptPathFor('C:\\w\\build-1', 'abc').endsWith(path.join('C--w-build-1', 'abc.jsonl')));
 const tpl = fs.readFileSync(path.join(__dirname, '..', 'src', 'build', 'agent-prompt.md'), 'utf8');
-for (const k of ['run_id', 'task', 'context', 'where', 'pa', 'reports_dir']) assert.ok(tpl.includes(`{{${k}}}`), `the prompt has {{${k}}}`);
-assert.match(tpl, /run done --result/);
+for (const k of ['run_id', 'task', 'context', 'where', 'pa', 'reports_dir', 'handover', 'closes_on']) assert.ok(tpl.includes(`{{${k}}}`), `the prompt has {{${k}}}`);
+// The Loop (D38): the structured done report, the agent's non-code judgment, and blocked.
+assert.match(tpl, /run done --kind code --pr/);
+assert.match(tpl, /--kind non-code --why/);
+assert.match(tpl, /run blocked "/);
 assert.match(tpl, /Never merge/);
 
 async function main() {

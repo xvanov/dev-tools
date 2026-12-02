@@ -8,7 +8,7 @@
 //   GET  /api/agents                       { profiles, missingSeeds, chat, passes, options }
 //   POST /api/agents/settings              { chatModel?, passModels?: {pass: model | null}, summaryEvery?, summaryLines? }   null clears an override
 //   POST /api/agents/profiles/<name>       { model?, effort?, permissionMode?, prompt?, tools?, subagents?,
-//                                            subagentModel?, costCapUsd?, wallCapMin?, idleAfterS?, repoPath?, description? }
+//                                            subagentModel?, costCapUsd?, wallCapMin?, idleAfterS?, repoPath?, gate?, retries?, description? }
 //                                          create or change (only the fields sent change; null clears one)
 //   POST /api/agents/profiles/<name>/delete
 //   POST /api/agents/profiles/<name>/reset   a built-in profile back to what ships

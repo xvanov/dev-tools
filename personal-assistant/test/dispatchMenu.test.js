@@ -97,7 +97,7 @@ async function main() {
     assert.deepStrictEqual([reset.settings.model, reset.overrides], ['sonnet', { costCapUsd: 1.5, wallCapMin: 30 }]);
 
     // The profile picker: the profile's settings show under the card's own overrides; '' clears it.
-    assert.deepStrictEqual(first.options.profiles.map((p) => p.name), ['chore', 'feature', 'quick', 'research']);
+    assert.deepStrictEqual(first.options.profiles.map((p) => p.name), ['chore', 'feature', 'quick', 'quick-fix', 'report', 'research']);
     const picked = json(await call('POST', url, { headers: X, body: M.patchFor(first, 'profile', 'feature') }));
     assert.deepStrictEqual([picked.settings.profile, picked.settings.model, picked.settings.effort, picked.settings.costCapUsd, picked.overrides.profile], ['feature', 'opus', 'medium', 1.5, 'feature'], 'the profile fills what the card leaves unset; the caps the card set stay');
     assert.strictEqual(M.summary(picked), 'feature · opus · medium · $1.5 · 30 min');

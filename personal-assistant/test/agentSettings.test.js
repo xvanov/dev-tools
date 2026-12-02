@@ -110,7 +110,7 @@ const bad = async (p, re) => assert.rejects(p, (e) => re.test(e.message) && (e.s
   // ------------------------------------------------------------------------------ profiles ----
   {
     const before = await P.view();
-    assert.deepStrictEqual(before.profiles.map((p) => [p.name, p.seed, p.modified]).sort(), [['chore', true, false], ['feature', true, false], ['quick', true, false], ['research', true, false]]);
+    assert.deepStrictEqual(before.profiles.map((p) => [p.name, p.seed, p.modified]).sort(), [['chore', true, false], ['feature', true, false], ['quick', true, false], ['quick-fix', true, false], ['report', true, false], ['research', true, false]]);
     assert.deepStrictEqual(before.missingSeeds, []);
 
     // "set chore to fable medium": only those fields change.
@@ -148,7 +148,7 @@ const bad = async (p, re) => assert.rejects(p, (e) => re.test(e.message) && (e.s
   // ------------------------------------------------------------------------- the dashboard route ----
   {
     const get = await agentsRoute.route('GET', new URL('http://x/api/agents'), {});
-    assert.deepStrictEqual(get.profiles.map((p) => p.name).sort(), ['chore', 'feature', 'quick', 'research']);
+    assert.deepStrictEqual(get.profiles.map((p) => p.name).sort(), ['chore', 'feature', 'quick', 'quick-fix', 'report', 'research']);
     assert.ok(get.passes.some((p) => p.key === 'distill') && get.chat.env === 'PA_CHAT_MODEL');
     assert.deepStrictEqual([get.options.efforts, get.options.permissionModes.includes('dontAsk'), get.options.buildDefaults.costCapUsd > 0, get.options.basePrompt.length > 100], [['low', 'medium', 'high', 'xhigh', 'max'], true, true, true]);
     const post = (p, body) => agentsRoute.route('POST', new URL(`http://x${p}`), body);
@@ -203,8 +203,16 @@ const bad = async (p, re) => assert.rejects(p, (e) => re.test(e.message) && (e.s
     for (const n of ['profile_list', 'profile_get', 'agent_settings_get']) assert.ok(chatTools.CHAT_READ_TOOL_NAMES.includes(n) && names(chatTools.READ_TOOLS).includes(n), n);
     for (const n of ['profile_set', 'profile_delete', 'profile_reset', 'agent_settings_set']) assert.ok(chatTools.CHAT_ACTION_TOOL_NAMES.includes(n) && names(chatTools.ACTION_TOOLS).includes(n), n);
     const list = await chatTools.handle('profile_list', {});
-    assert.deepStrictEqual(list.profiles.map((p) => p.name), ['chore', 'feature', 'quick', 'research']);
-    assert.deepStrictEqual(Object.keys(list.profiles[0]).sort(), ['cost_cap_usd', 'description', 'effort', 'idle_after_s', 'mcp', 'model', 'modified', 'name', 'permission_mode', 'repo', 'seed', 'subagents', 'wall_cap_min']);
+    assert.deepStrictEqual(list.profiles.map((p) => p.name), ['chore', 'feature', 'quick', 'quick-fix', 'report', 'research']);
+    assert.deepStrictEqual(Object.keys(list.profiles[0]).sort(), ['cost_cap_usd', 'description', 'effort', 'gate', 'idle_after_s', 'mcp', 'model', 'modified', 'name', 'permission_mode', 'repo', 'retries', 'seed', 'subagents', 'wall_cap_min']);
+    // The Loop recipe (D38) is a profile field like the others; retries 0 is a real value.
+    const recipe = await chatTools.handle('profile_set', { name: 'quick-fix', gate: 'off', retries: 0 });
+    assert.deepStrictEqual([recipe.gate, recipe.retries], ['off', 0]);
+    await assert.rejects(chatTools.handle('profile_set', { name: 'quick-fix', retries: 3 }), /retries must be a whole number from 0 to 2/);
+    await assert.rejects(chatTools.handle('profile_set', { name: 'quick-fix', gate: 'maybe' }), /gate must be code or off/);
+    assert.deepStrictEqual([(await chatTools.handle('profile_set', { name: 'quick-fix', gate: null, retries: null })).gate], [null]);
+    assert.deepStrictEqual(require('../src/cli/agents.ts').profilePatch({ retries: '0', gate: 'code' }, {}), { patch: { retries: 0, gate: 'code' } });
+    assert.match(require('../src/cli/agents.ts').profilePatch({ retries: '5' }, {}).error, /--retries must be 0, 1 or 2/);
     const set = await chatTools.handle('profile_set', { name: 'chore', model: 'fable', effort: 'medium' });
     assert.deepStrictEqual([set.model, set.effort, set.modified], ['fable', 'medium', true]);
     assert.strictEqual((await chatTools.handle('profile_get', { name: 'chore' })).default.model, 'sonnet');

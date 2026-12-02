@@ -1,7 +1,8 @@
 'use strict';
 
-// `pa run` — Build agents (PLAN.md D30). The agent calls note|ask|done (its run
-// id is $JARVIS_RUN_ID); Jarvis and you call list|status|reply|send|stop.
+// `pa run` — Build agents (PLAN.md D30). The agent calls note|ask|blocked|done (its run
+// id is $JARVIS_RUN_ID); Jarvis and you call list|status|reply|send|stop. A structured
+// `done` goes to the Loop (src/build/loop.ts, D38): Jarvis checks it before the run is done.
 //
 // Strict TypeScript (plan 4.1): erasable syntax, CommonJS (docs/native/JARVISD.md).
 
@@ -10,11 +11,11 @@ type Row = import('../repo/types.ts').Row;
 const HELP = `
   Build agents (one agent per task: Claude Code, or opencode for an opencode model or tier)
     pa run list [--all]                 live runs (--all: recent ones too)
-    pa run status <id>                  one run: state, cost, steps, messages
+    pa run status <id>                  one run: state, cost, steps, messages, and its Loop (attempts, checks, CI link)
     pa run stop <id>                    kill its session
     pa run idle <id> <seconds>          how long it may be silent before it is flagged idle
     pa run export [--since <date>]      JSONL summary of every ended run (tokens, cost, tool calls, result)
-    pa run reply <id> "<answer>" [--ask <n>]   answer the run's open question
+    pa run reply <id> "<answer>" [--ask <n>]   answer the run's open question or blocker (a blocked run resumes)
     pa run reply <id> --answer q1=<a> --answer q2=<b>   answer a questionnaire (a free text may stand in for a lone question)
     pa run send <id> "<text>"           type text into its live session
     pa run sessions                     Run sessions: agent sessions opened in termhub by hand, and the Plan card each works on
@@ -25,7 +26,13 @@ const HELP = `
     pa run ask "<question>"             needs a human: waits (PA_BUILD_ASK_TIMEOUT_MIN, default 4 h; off the wall-clock cap) and prints the answer
     pa run ask --q "<question>" [--option a --option b] --q "<next>" ...   several decisions in one ask
     pa run ask --json <file>            the same from {"questions":[{"id","text","options":[],"allowFree":true}]}
-    pa run done --result "<PR url | report path | one line>"
+    pa run blocked "<what I need>"      cannot go on without the owner: the run is blocked until answered; then end your turn
+    pa run done --kind code --pr <url> [--files a,b] [--commit <sha>] --tested "<how>" --result "<summary>"
+    pa run done --kind non-code --why "<why tests/CI do not apply>" [--report <file>] [--cite path:line]... --result "<outcome>"
+    pa run done --json <file>           the same report as JSON {kind, result, pr, branch, commit, files, tested, report, citations, no_gate_reason}
+                                        Jarvis then checks it (the Loop): a code task's tests and CI must pass; a failed
+                                        check starts a fresh agent on the branch; after the last retry it comes back to you
+    pa run done --result "<one line>"   (legacy, no --kind: done at once, shown as unverified)
 `;
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -60,6 +67,40 @@ function answerFlags(list: unknown): Record<string, string> | null {
   return out;
 }
 
+/** The structured done report from `pa run done` flags or `--json <file>`, or null for a legacy `--result` line. */
+function doneReport(flags: Row, lists: Row): Row | null {
+  const file = str(flags.json);
+  if (file) {
+    try { return JSON.parse(require('fs').readFileSync(file, 'utf8')); } catch (err) { throw new Error(`cannot read the done report from ${file}: ${(err as Error).message}`); }
+  }
+  if (!str(flags.kind)) return null;
+  const many = (name: string, plural: string): string[] => [...(Array.isArray(lists[name]) ? lists[name] : []), ...(Array.isArray(lists[plural]) ? lists[plural] : [])].flatMap((v: string) => String(v).split(',')).map((v) => v.trim()).filter(Boolean);
+  return {
+    kind: str(flags.kind), result: str(flags.result), pr: str(flags.pr), branch: str(flags.branch), commit: str(flags.commit),
+    files: many('file', 'files'), tested: str(flags.tested), report: str(flags.report), citations: many('cite', 'citations'),
+    no_gate_reason: str(flags.why) || str(flags.reason),
+  };
+}
+
+/** The Loop of a run as lines for `pa run status`. */
+async function loopLines(r: Row): Promise<string[]> {
+  const L = require('../build/loop.ts');
+  const v = await require('../build/loopRun.ts').view(r);
+  const lines = [`  ${L.loopLine(v)}`];
+  for (const a of v.attempts) {
+    const parts = [`attempt ${a.attempt}: #${a.run} ${a.state}`, `$${Number(a.cost_usd).toFixed(2)}`];
+    if (a.kind) parts.push(`report ${a.kind}`);
+    if (a.mode === 'skipped') parts.push(`tests/CI skipped: ${a.skipped_reason}`);
+    if (a.mode === 'unverified') parts.push('unverified (no structured report)');
+    if (a.tests && a.mode === 'code') parts.push(`tests ${a.tests.state}`);
+    if (a.ci && a.mode === 'code') parts.push(`CI ${a.ci.state}${a.ci.url ? ` ${a.ci.url}` : ''}`);
+    lines.push(`    ${parts.join(' · ')}`);
+    for (const c of a.claims || []) if (!c.ok) lines.push(`      ✗ ${c.check}: ${c.detail}`);
+    if (a.verdict === 'fail' && a.tests?.tail && (a.tests.state === 'fail' || a.tests.state === 'timeout')) lines.push(...String(a.tests.tail).split('\n').slice(-8).map((x: string) => `      | ${x}`));
+  }
+  return lines;
+}
+
 function make(out: (s: string) => void, fail: (s: string) => void) {
   const B = () => require('../build/index.ts');
   const M = () => require('../build/messages.ts');
@@ -70,7 +111,7 @@ function make(out: (s: string) => void, fail: (s: string) => void) {
    * number in its own text is never read as one.
    */
   function runId(args: string[], flags: Row): { id: number; used: boolean } {
-    const agent = ['note', 'ask', 'done'].includes(String(args[0]));
+    const agent = ['note', 'ask', 'done', 'blocked'].includes(String(args[0]));
     const first = /^\d+$/.test(String(args[1] ?? '')) ? Number(args[1]) : null;
     const env = Number(process.env.JARVIS_RUN_ID) || null;
     const id = Number(flags.run) || (agent ? env || first : first || env);
@@ -99,6 +140,7 @@ function make(out: (s: string) => void, fail: (s: string) => void) {
         if (r.url) out(`  open: ${r.url}`);
         if (r.branch) out(`  branch: ${r.branch}`);
         if (r.error) out(`  note: ${r.error}`);
+        for (const l of await loopLines(r)) out(l);
         return;
       }
       // Run sessions (src/build/runSessions.ts): observed only; the match is the one thing set here.
@@ -141,8 +183,16 @@ function make(out: (s: string) => void, fail: (s: string) => void) {
       }
       if (sub === 'done') {
         const w = runId(args, flags);
-        const r = await B().done(w.id, str(flags.result) || words(args, w.used));
-        out(`run #${r.id} done`);
+        const rep = doneReport(flags, lists);
+        const r = await B().done(w.id, rep || str(flags.result) || words(args, w.used));
+        if (r.state === 'verifying') out(`run #${r.id}: report received. Jarvis now checks it (${require('../build/loop.ts').closesOn(r)}). Stop here and end your turn: if a check fails, a fresh agent continues with what failed.`);
+        else out(`run #${r.id} done (unverified: no --kind report)`);
+        return;
+      }
+      if (sub === 'blocked') {
+        const w = runId(args, flags);
+        const r = await require('../build/loopRun.ts').blocked(w.id, str(flags.need) || words(args, w.used));
+        out(`run #${r.id} is blocked; the owner has been told. Stop now and end your turn: the answer will be typed into this session (or a fresh agent continues with it).`);
         return;
       }
       if (sub === 'note') {
@@ -163,7 +213,7 @@ function make(out: (s: string) => void, fail: (s: string) => void) {
         const w = runId(args, flags);
         const given = answerFlags(lists.answer);
         const r = await M().reply(w.id, words(args, w.used), flags.ask != null ? Number(flags.ask) : null, given);
-        out(`answered #${r.id} on run #${r.run_id}`);
+        out(`answered #${r.id} on run #${r.run_id}${r.resumed ? `: ${r.resumed}` : ''}`);
         return;
       }
       if (sub === 'send') {
@@ -177,4 +227,4 @@ function make(out: (s: string) => void, fail: (s: string) => void) {
   };
 }
 
-module.exports = { make, HELP };
+module.exports = { make, HELP, doneReport };

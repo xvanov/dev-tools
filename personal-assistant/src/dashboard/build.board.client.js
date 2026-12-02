@@ -13,6 +13,11 @@
  * picker to correct that (GET api/build/sessions, POST api/build/sessions/match;
  * src/build/runSessions.ts), re-read every 15 s.
  *
+ * The Loop (PLAN.md D38): a card shows what closes the run (tests + CI, or claims only), its attempts
+ * (one row each: state, its checks: claims, local tests, CI with a link, why it failed) and the Loop's
+ * state (working, verifying, retrying, blocked, passed, skipped, unverified, handed back). A blocked
+ * agent's question is answered on its card like an ask; a Loop handed back is listed in Needs you.
+ *
  * Data: GET api/build (src/dashboard/buildBoard.ts), re-read every 5 s while an
  * agent is live, every 30 s otherwise, and at once on an action. Everything an
  * agent wrote is set with textContent only: no HTML sinks. URLs are relative
@@ -30,6 +35,8 @@
   'use strict';
 
   var LIVE = ['starting', 'running', 'waiting', 'idle'];
+  // Not ended: also the Loop's verifying (Jarvis checks the work) and blocked (waits for your answer).
+  var OPEN = LIVE.concat(['verifying', 'blocked']);
   var PAGE = 10;
 
   // ---- the pure half ------------------------------------------------------------
@@ -46,6 +53,39 @@
   }
   function money(n) { return '$' + num(n).toFixed(2); }
   function isLive(run) { return LIVE.indexOf(run.state) >= 0; }
+  function isOpen(run) { return OPEN.indexOf(run.state) >= 0; }
+
+  var LOOP_STATES = {
+    working: ['working', 's-running'], retrying: ['retrying (fresh agent)', 's-running'], verifying: ['verifying', 's-waiting'],
+    blocked: ['blocked: needs you', 's-needs_human'], passed: ['checks passed', 's-done'], skipped: ['passed (tests/CI skipped)', 's-done'],
+    unverified: ['unverified', 's-waiting'], 'handed-back': ['handed back to you', 's-failed'], failed: ['failed', 's-failed'], stopped: ['stopped', 's-stopped'],
+  };
+  /** The Loop's chip: [text, class, title]. */
+  function loopChip(loop) {
+    if (!loop) return null;
+    var st = LOOP_STATES[loop.state] || [loop.state, ''];
+    var n = loop.attempts ? loop.attempts.length : 1;
+    var text = 'loop: ' + st[0] + (n > 1 || loop.state === 'retrying' ? ' · attempt ' + loop.attempt + '/' + (loop.max_attempts || loop.retries + 1) : '');
+    return [text, st[1], 'Closes on: ' + loop.closes_on];
+  }
+  /** One attempt's checks as short lines {text, cls}: what was checked, what passed, what failed. */
+  function attemptLines(a) {
+    var out = [];
+    var mark = function (ok) { return ok === true ? '✓ ' : ok === false ? '✗ ' : '… '; };
+    if (a.kind === 'legacy') out.push({ text: 'unverified: a bare `pa run done` with no structured report', cls: 'warn' });
+    if (a.mode === 'skipped') out.push({ text: 'tests/CI skipped: ' + a.skipped_reason, cls: '' });
+    (a.claims || []).forEach(function (c) { out.push({ text: mark(c.ok) + c.check + ': ' + c.detail, cls: c.ok ? 'ok' : 'bad' }); });
+    if (a.mode === 'code' && a.tests) {
+      var t = a.tests.state;
+      out.push({ text: (t === 'pass' ? '✓ ' : t === 'fail' || t === 'timeout' ? '✗ ' : t === 'preexisting' || t === 'none' ? '– ' : '… ') + 'local tests: ' + t + (a.tests.commands && a.tests.commands.length ? ' (' + a.tests.commands.map(function (c) { return (c.dir === '.' ? '' : c.dir + ': ') + c.command; }).join('; ') + ')' : '') + (a.tests.note ? ' · ' + a.tests.note : ''), cls: t === 'pass' ? 'ok' : t === 'fail' || t === 'timeout' ? 'bad' : '' });
+    }
+    if (a.mode === 'code' && a.ci) {
+      var c = a.ci.state;
+      out.push({ text: (c === 'pass' ? '✓ ' : c === 'fail' || c === 'error' ? '✗ ' : c === 'none' ? '– ' : '… ') + 'CI: ' + c + (a.ci.failed && a.ci.failed.length ? ' (' + a.ci.failed.join(', ') + ')' : '') + (a.ci.note ? ' · ' + a.ci.note : ''), cls: c === 'pass' ? 'ok' : c === 'fail' || c === 'error' ? 'bad' : '', url: a.ci.url || null });
+    }
+    (a.notes || []).forEach(function (n) { out.push({ text: 'note: ' + n, cls: '' }); });
+    return out;
+  }
 
   /** How long a run took, or has taken so far, without the time it was parked waiting on you (the wall-clock cap ignores it too). */
   function elapsed(run, now) {
@@ -132,7 +172,7 @@
 
   /** Needs-you asks first, then live runs, then the rest, each newest first. */
   function order(runs) {
-    var rank = function (r) { return r.messages.some(function (m) { return m.kind === 'ask' && !m.answered; }) ? 0 : isLive(r) ? 1 : 2; };
+    var rank = function (r) { return r.messages.some(function (m) { return (m.kind === 'ask' || m.kind === 'blocked') && !m.answered; }) ? 0 : isOpen(r) ? 1 : 2; };
     return runs.slice().sort(function (a, b) { return rank(a) - rank(b) || b.id - a.id; });
   }
 
@@ -230,7 +270,7 @@
     return v.card ? String(v.card.id) : 'none';
   }
 
-  var pure = { sessionVerdict: sessionVerdict, sessionOrder: sessionOrder, matchValue: matchValue, extraView: extraView, usageSummary: usageSummary, resetsIn: resetsIn, meterView: meterView, dur: dur, money: money, elapsed: elapsed, decisionAnswers: decisionAnswers, resultLink: resultLink, pageCount: pageCount, evalRows: evalRows, lanes: lanes, order: order, grouped: grouped, isLive: isLive, PAGE: PAGE };
+  var pure = { sessionVerdict: sessionVerdict, sessionOrder: sessionOrder, matchValue: matchValue, extraView: extraView, usageSummary: usageSummary, resetsIn: resetsIn, meterView: meterView, dur: dur, money: money, elapsed: elapsed, decisionAnswers: decisionAnswers, resultLink: resultLink, pageCount: pageCount, evalRows: evalRows, lanes: lanes, order: order, grouped: grouped, isLive: isLive, isOpen: isOpen, loopChip: loopChip, attemptLines: attemptLines, PAGE: PAGE };
   if (typeof document === 'undefined') return pure;
 
   // ---- the browser half ------------------------------------------------------------
@@ -449,7 +489,7 @@
 
   function msgRow(m) {
     var who = m.from === 'agent' ? 'agent' : 'Jarvis';
-    var kind = m.kind === 'ask' ? (m.answered ? 'asked' : 'asks') : m.kind === 'send' ? 'typed' : m.kind === 'reply' ? 'replied' : m.kind === 'done' ? 'done' : 'note';
+    var kind = m.kind === 'ask' ? (m.answered ? 'asked' : 'asks') : m.kind === 'blocked' ? (m.answered ? 'was blocked' : 'is blocked') : m.kind === 'send' ? 'typed' : m.kind === 'reply' ? 'replied' : m.kind === 'done' ? 'done' : m.kind === 'gate' ? 'checked' : 'note';
     return el('li', { class: 'msg k-' + m.kind },
       el('span', { class: 'meta', text: clock(m.at) + ' · ' + who + ' ' + kind }),
       el('div', { class: 'mt', text: m.text }),
@@ -605,9 +645,30 @@
     })));
   }
 
+  // The Loop (D38): what closes the run, then one block per attempt with its checks. Open while it is not settled.
+  function loopBox(run) {
+    var loop = run.loop;
+    if (!loop || !loop.attempts) return null;
+    var key = run.id + ':loop';
+    var settled = ['passed', 'skipped', 'stopped'].indexOf(loop.state) >= 0;
+    var d = el('details', { class: 'calls loopbox' }, el('summary', { text: 'loop · closes on ' + loop.closes_on + (loop.attempts.length > 1 ? ' · ' + loop.attempts.length + ' attempts, ' + money(loop.total_cost_usd) + ' in all' : '') }));
+    if (state.open[key] === true || (state.open[key] === undefined && !settled)) d.setAttribute('open', '');
+    d.addEventListener('toggle', function () { state.open[key] = d.open; });
+    loop.attempts.forEach(function (a) {
+      var head = el('div', { class: 'meta' + (a.run === run.id ? ' cur' : '') }, el('a', { href: '#run-' + a.run, text: 'attempt ' + a.attempt + ' · #' + a.run }), el('span', { text: ' · ' + a.state + ' · ' + money(a.cost_usd) + (a.kind ? ' · report: ' + a.kind : '') }));
+      var lines = attemptLines(a).map(function (l) {
+        return el('li', { class: l.cls }, el('span', { text: l.text }), l.url ? el('a', { href: l.url, target: '_blank', rel: 'noopener noreferrer', text: ' checks' }) : null);
+      });
+      var tail = a.verdict === 'fail' && a.tests && a.tests.tail && (a.tests.state === 'fail' || a.tests.state === 'timeout') ? el('pre', { class: 'cfpre', text: a.tests.tail }) : null;
+      var citail = a.verdict === 'fail' && a.ci && a.ci.tail ? el('pre', { class: 'cfpre', text: a.ci.tail }) : null;
+      d.append(el.apply(null, ['div', { class: 'attempt' }, head, el.apply(null, ['ul', { class: 'checks' }].concat(lines)), tail, citail]));
+    });
+    return d;
+  }
+
   function card(run, now) {
     var live = isLive(run);
-    var open = run.messages.filter(function (m) { return m.kind === 'ask' && !m.answered; });
+    var open = run.messages.filter(function (m) { return (m.kind === 'ask' || m.kind === 'blocked') && !m.answered; });
     var cap = run.cost_cap_usd ? ' / ' + money(run.cost_cap_usd) : '';
     var link = resultLink(run.result);
     var sendIn = el('input', { type: 'text', placeholder: 'Type into its session', 'aria-label': 'Message to run ' + run.id, class: 'replyin' });
@@ -622,6 +683,7 @@
       el('div', { class: 'chips' },
         chip(open.length ? 'needs you' : run.state, open.length ? 's-needs_human' : 's-' + run.state),
         run.origin ? chip(run.origin, '', 'Started by a routine on its schedule; the result waits for your review') : null,
+        (function () { var c = loopChip(run.loop); return c ? chip(c[0], c[1], c[2]) : null; })(),
         chip(run.model, 'mono'),
         run.harness === 'opencode' ? chip('opencode', 'mono', 'Runs in opencode, not Claude Code (an opencode model or model-stack tier)') : null,
         run.harness === 'opencode'
@@ -638,8 +700,9 @@
       run.error ? el('div', { class: 'why err', text: run.error }) : null,
       el('div', { class: 'actions' },
         run.url ? el('a', { class: 'btn', href: run.url, target: '_blank', rel: 'noopener noreferrer', text: 'Open in termhub' }) : null,
-        live ? stop : null),
+        isOpen(run) ? stop : null),
       open.map(function (a) { return askBox(run, a); }),
+      loopBox(run),
       timeline(run, now),
       steps(run),
       coreFour(run),
@@ -694,8 +757,9 @@
     board.replaceChildren.apply(board, [
       needs.length ? el.apply(null, ['section', { class: 'needs_you' }, el('h2', {}, 'Needs you', el('span', { class: 'n', text: String(needs.length) }))].concat(needs.map(function (n) {
         if (n.kind === 'decisions' && n.questions) return decisionsForm(n);
-        return el('div', { class: 'job' }, el('div', { class: 't', text: '#' + n.run + (n.kind === 'idle' ? ' (idle) ' : ' ') + n.task }), el('div', { class: 'why', text: n.question }),
-          el('a', { class: 'btn', href: '#run-' + n.run, text: n.kind === 'idle' ? 'Look at its card' : 'Answer on its card' }));
+        var tag = n.kind === 'idle' ? ' (idle) ' : n.kind === 'blocked' ? ' (blocked) ' : n.kind === 'handed-back' ? ' (handed back) ' : ' ';
+        return el('div', { class: 'job' + (n.kind === 'handed-back' ? ' handedback' : '') }, el('div', { class: 't', text: '#' + n.run + tag + n.task }), el('div', { class: 'why' + (n.kind === 'handed-back' ? ' err' : ''), text: n.question }),
+          el('a', { class: 'btn', href: '#run-' + n.run, text: n.kind === 'idle' || n.kind === 'handed-back' ? 'Look at its card' : 'Answer on its card' }));
       }))) : null,
       sessionsSection(),
       el.apply(null, ['section', { class: 'runsec' }, el('h2', {}, 'Agents', el('span', { class: 'n', text: String(d.total) }))].concat(

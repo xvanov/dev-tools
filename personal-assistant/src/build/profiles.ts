@@ -10,6 +10,12 @@
 //     before profiles existed.
 //   launchFlags(r, ctx)   pure: the claude flags, env and subagent files a resolved run needs.
 //
+// A profile is also a Loop recipe (PLAN.md D38, src/build/loop.ts): `gate` says what check closes its runs
+// (code: the repo's tests and CI on the pushed commit; off: the done report's claims only) and `retries` how
+// many fresh agents may retry after a failed check (0-2). null = the default: code for a profile that can
+// write, off for a read-only one; 2 retries. The recipes that ship: quick-fix, feature, report (and the older
+// chore, research, quick).
+//
 // How a profile reaches Claude Code (flags checked against `claude --help`, 2.1.x):
 //   model            --model <alias | full id>; fable is `claude-fable-5-2` (src/build/index.ts MODEL_IDS)
 //   effort           --effort low|medium|high|xhigh|max
@@ -52,7 +58,14 @@ interface Profile {
   wallCapMin: number | null;
   idleAfterS: number | null;
   repoPath: string | null;
+  /** The Loop's check (D38): code | off; null = the default for this profile. */
+  gate: string | null;
+  /** Fresh attempts after a failed check, 0-2; null = the default (2). */
+  retries: number | null;
 }
+
+const GATES = ['code', 'off'];
+const MAX_RETRIES = 2;
 
 const json = (v: unknown): unknown => {
   if (v == null || v === '') return null;
@@ -128,6 +141,20 @@ function normalize(name: string, v: Json): Profile {
     wallCapMin: cap('wallCapMin', 'wall_cap_min', 'time cap'),
     idleAfterS: cap('idleAfterS', 'idle_after_s', 'idle after'),
     repoPath: v.repoPath !== undefined ? v.repoPath || null : v.repo_path || null,
+    gate: (() => {
+      const raw = v.gate !== undefined ? v.gate : v.loop_gate;
+      if (raw == null || raw === '') return null;
+      const g = String(raw).trim().toLowerCase();
+      if (!GATES.includes(g)) throw bad(`gate must be ${GATES.join(' or ')} (code: tests + CI close the run; off: only the done report's claims are checked)`);
+      return g;
+    })(),
+    retries: (() => {
+      const raw = v.retries !== undefined ? v.retries : v.loop_retries;
+      if (raw == null || raw === '') return null;
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0 || n > MAX_RETRIES) throw bad(`retries must be a whole number from 0 to ${MAX_RETRIES}`);
+      return n;
+    })(),
   };
 }
 
@@ -137,6 +164,7 @@ function toRow(p: Profile): Row {
     description: p.description, model: p.model, effort: p.effort, permission_mode: p.permissionMode, prompt: p.prompt,
     tools: JSON.stringify(p.tools), subagents: JSON.stringify(p.subagents), subagent_model: p.subagentModel,
     cost_cap_usd: p.costCapUsd, wall_cap_min: p.wallCapMin, idle_after_s: p.idleAfterS, repo_path: p.repoPath,
+    loop_gate: p.gate, loop_retries: p.retries,
   };
 }
 
@@ -144,11 +172,18 @@ const fromRow = (r: Row): Profile => normalize(String(r.name), r);
 
 // ---------------------------------------------------------------- seeds ----
 
-const RESEARCH_PROMPT = `## This is a read-only research run
+/** What research shipped with before the Loop (D38): an untouched stored row with it is moved to RESEARCH_PROMPT. */
+const RESEARCH_PROMPT_V1 = `## This is a read-only research run
 
 You run in Claude Code's dontAsk permission mode: you can read, search and run read-only commands, and anything else is denied: you cannot edit or write files. That overrides the "Research, review or report" bullet above: do not write a report file.
 
 Find the answer, then deliver the report in the result of your last command: \`{{pa}} run done --result "<the report>"\`. The report is plain text or markdown, up to about 40 lines: the answer first, then the evidence (file paths, line numbers, commands you ran), then what you could not verify. The \`{{pa}} run note|ask|done\` commands are pre-approved. Never change code, open a pull request or push.`;
+
+const RESEARCH_PROMPT = `## This is a read-only research run
+
+You run in Claude Code's dontAsk permission mode: you can read, search and run read-only commands, and anything else is denied: you cannot edit or write files. That overrides the "Research, review or report" bullet above: do not write a report file.
+
+Find the answer, then deliver the report in the result of your last command: \`{{pa}} run done --kind non-code --why "read-only research" --result "<the report>"\` (add \`--cite "path:line"\` for the files the answer rests on: Jarvis checks that they exist). The report is plain text or markdown, up to about 40 lines: the answer first, then the evidence (file paths, line numbers, commands you ran), then what you could not verify. The \`{{pa}} run note|ask|done\` commands are pre-approved. Never change code, open a pull request or push.`;
 
 const FEATURE_EXPLORER = {
   name: 'explorer',
@@ -161,12 +196,19 @@ const FEATURE_EXPLORER = {
 /** The profiles that ship. Written to the store once (insert if absent), so an edit is never overwritten. */
 const SEEDS: Array<Json> = [
   { name: 'chore', description: 'Small, well-understood changes: docs, config, a rename, a one-file fix.', model: 'sonnet', effort: 'low', costCapUsd: 2, wallCapMin: 45 },
+  // feature is also the Loop's feature recipe (D38): no gate/retries set = code gate, 2 retries.
   { name: 'feature', description: 'New behaviour or a real fix: reads the code first, tests, a draft PR.', model: 'opus', effort: 'medium', subagents: [FEATURE_EXPLORER], costCapUsd: 8, wallCapMin: 180 },
   {
     name: 'research', description: 'Read-only investigation. dontAsk permission mode; the report comes back as the run result.', model: 'sonnet', effort: 'medium',
     permissionMode: 'dontAsk', prompt: RESEARCH_PROMPT, subagents: [FEATURE_EXPLORER], costCapUsd: 3, wallCapMin: 60,
   },
   { name: 'quick', description: 'A one-file edit or a lookup. Cheapest and fastest; do not explore.', model: 'haiku', effort: 'low', costCapUsd: 1, wallCapMin: 20, idleAfterS: 120 },
+  // Loop recipes (D38): what closes the run is part of the profile.
+  { name: 'quick-fix', description: 'Recipe: a small fix on a branch. Closes when the repo\'s tests and CI pass; one fresh retry.', model: 'sonnet', effort: 'low', costCapUsd: 2, wallCapMin: 45, gate: 'code', retries: 1 },
+  {
+    name: 'report', description: 'Recipe: a read-only report (non-code). No tests or CI; the report\'s cited paths are checked; one fresh retry.', model: 'sonnet', effort: 'medium',
+    permissionMode: 'dontAsk', prompt: RESEARCH_PROMPT, subagents: [FEATURE_EXPLORER], costCapUsd: 3, wallCapMin: 60, gate: 'off', retries: 1,
+  },
 ];
 
 let seeded = false;
@@ -183,6 +225,9 @@ async function ensureSeeds(): Promise<void> {
     const s = SEEDS.find((x) => x.name === 'research') as Json;
     await repo().upsert('research', toRow(normalize('research', s)));
   }
+  // Before the Loop (D38) research reported with a bare `run done --result`: an untouched row gets the structured report.
+  const v1 = await repo().byName('research');
+  if (v1 && String(v1.prompt || '') === RESEARCH_PROMPT_V1) await repo().upsert('research', toRow({ ...fromRow(v1), prompt: RESEARCH_PROMPT }));
   seeded = true;
 }
 /** For tests that switch stores. */
@@ -296,6 +341,9 @@ interface Resolved {
   subagents: Profile['subagents'];
   subagentModel: string | null;
   repoPath: string | null;
+  /** The Loop recipe (D38): code | off, and the fresh retries after a failed check. */
+  gate: string;
+  retries: number;
 }
 
 /**
@@ -317,6 +365,9 @@ function resolve({ explicit = {}, card = {}, profile = null, defaults }: { expli
     subagents: profile?.subagents || [],
     subagentModel: profile?.subagentModel || null,
     repoPath: profile?.repoPath || null,
+    // A read-only run cannot push a commit, so its default check is the report's claims only.
+    gate: first<string>(explicit.gate, card.gate, profile?.gate) || (readOnly({ permissionMode: first<string>(explicit.permissionMode, card.permissionMode, profile?.permissionMode) }) ? 'off' : 'code'),
+    retries: Math.min(MAX_RETRIES, Math.max(0, Number(first(explicit.retries, card.retries, profile?.retries, MAX_RETRIES)))),
   };
 }
 
@@ -390,7 +441,7 @@ function readOnly(p: { permissionMode?: string | null } | null | undefined): boo
 
 module.exports = {
   readOnly,
-  MODELS, EFFORTS, PERMISSION_MODES, SEEDS,
+  MODELS, EFFORTS, PERMISSION_MODES, SEEDS, GATES, MAX_RETRIES,
   normalize, toRow, list, get, need, save, remove, resetSeeds, profileForKind, resolve, launchFlags, withPermissionMode, agentFile, claudeAliasOf,
   canonical, seedOf, update, reset, describe, view,
 };

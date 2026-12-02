@@ -13,7 +13,7 @@ type Row = import('./types.ts').Row;
 /** The columns `upsert` writes, in order (name is the key). */
 const FIELDS = [
   'description', 'model', 'effort', 'permission_mode', 'prompt', 'tools', 'subagents', 'subagent_model',
-  'cost_cap_usd', 'wall_cap_min', 'idle_after_s', 'repo_path',
+  'cost_cap_usd', 'wall_cap_min', 'idle_after_s', 'repo_path', 'loop_gate', 'loop_retries',
 ];
 
 const iso = (): string => new Date().toISOString();

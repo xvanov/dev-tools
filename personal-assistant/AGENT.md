@@ -630,8 +630,9 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
 - Rows: `build_run`, `build_msg` (`src/repo/buildRuns.ts`; the SQLite twin re-exports it, the SQL is portable).
 - **Profiles** (`src/build/profiles.ts`, table `build_profile`, `src/repo/buildProfiles.ts`; BUILD-ENRICHMENT.md A): a
   saved, named agent: model, effort, permission mode, prompt (appended to `agent-prompt.md`), tools (MCP set,
-  allow/deny rules), subagent definitions, subagent model, caps, default repo. Seeds `chore`, `feature`,
-  `research` (read-only, `dontAsk` permission mode), `quick` are written once and never over an edit. A null field falls
+  allow/deny rules), subagent definitions, subagent model, caps, default repo, and the Loop recipe (`gate`, `retries`). Seeds `chore`, `feature`,
+  `research` (read-only, `dontAsk` permission mode), `quick`, `quick-fix`, `report` are written once and never over an edit
+  (an untouched `research` row from before the Loop gets the structured-report prompt). A null field falls
   through; per field the order is **this call > the card's `build.card.<id>` > the profile > the defaults**, so a
   run with no profile and no card setting launches exactly as before. Pick one with `build_start profile`,
   `pa do --profile`, the card menu, or let the planner (task kind: investigate/review → research, coding →
@@ -672,7 +673,9 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   `test/dashboardParity.map.js` (an explicit exception with its reason, or a gap; `maxGaps` only goes down). A new dashboard write
   means a new entry there, with its tool and verb.
 - Agent verbs, run id from `$JARVIS_RUN_ID`: `pa run note "<text>"`, `pa run ask "<question>"` (blocks up to
-  `PA_BUILD_ASK_TIMEOUT_MIN`, default 240, prints the answer), `pa run done --result "<PR url | report path | one line>"`.
+  `PA_BUILD_ASK_TIMEOUT_MIN`, default 240, prints the answer), `pa run blocked "<what I need>"` (the Loop, below),
+  `pa run done --kind code|non-code …` or `--json <file>` (the structured report the Loop checks); a bare
+  `pa run done --result "<PR url | report path | one line>"` still ends the run at once, shown as unverified.
 - **Decision queue** (BUILD-ENRICHMENT D; `src/build/decisions.ts`, `messages.ts`): a structured ask batches several
   decisions into one: `pa run ask --q "<question>" [--option a --option b] --q "<next>" …` (each `--option` belongs to the
   `--q` before it; `parseArgs` now returns `ordered` for that) or `pa run ask --json <file>`
@@ -693,6 +696,34 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   `pa run send <id> "<text>"` (typed into the session), `pa run sessions`, `pa run match` (Run sessions, below). Chat tools: `build_runs`, `build_run`, `build_reply`,
   `build_send`, `build_stop`, `build_start` (`profile`, `model`, `effort`, `second_opinion`), `build_set_idle`, `build_session_match`. An open ask is a "needs you" notice and a lane on Build (`/factory`).
 - A run whose session vanishes without `pa run done` is failed at once, with an urgent notice (heartbeat).
+- **The Loop** (`src/build/loop.ts` pure, `src/build/loopRun.ts` run by the 15 s `build-runs` pass; PLAN.md D38): "done" is
+  verified by code, never by a model, and never by a reviewer agent (one agent per task stays). A structured `pa run done`
+  (`kind` code | non-code, `result`, `pr`, `branch`, `commit`, `files`, `tested`, `report`, `citations`, `no_gate_reason`)
+  puts the run in `verifying`. Checked: the claims (committed; pushed, origin's branch head = the worktree's HEAD; the PR is
+  the run's branch and not closed; listed files are in `git diff base_sha..HEAD`; the commit is on the branch; cited paths
+  and the report file exist), and for a code task the repo's tests in the worktree (the `build.loop` setting's
+  `{tests: {<repo path or folder>: "<command, {{base}} = start commit>"}}`, else the root `npm test`, else — dev-tools —
+  `npm test -- --changed --since <base>` in each changed package; `node_modules` linked from the main checkout; an env
+  without `PA_*`/`JARVIS_*`/`GIT_*` or secret variables; `PA_LOOP_TESTS_TIMEOUT_MIN` 20) AND CI on the pushed commit
+  (`merge.ciGate`; `PA_LOOP_CI_POLL_S` 60, `PA_LOOP_CI_SETTLE_S` 180, `PA_LOOP_CI_LIMIT_MIN` 45). A failing full suite is run
+  again at `base_sha`: red there too is `preexisting` and goes to the owner, not a retry. The agent judges the kind; a
+  non-code report (its `no_gate_reason` shown), a recipe with `gate off`, or a run with no repo skip tests and CI.
+  Pass → `done`. Fail → the session is killed, the attempt ends `failed`, and `build.start({continueFrom})` starts a NEW agent
+  in the same worktree and branch whose prompt has `{{handover}}`: each earlier attempt's report and what failed, the diff
+  stat, the test output tail, the failing CI jobs and log tail. At most the recipe's `retries` (0-2, default 2; a second
+  opinion's run 0); then `failed` with "handed back to you after N attempts: …", an urgent notice (`build-loop:<loop>`) and a
+  Needs you entry (kind `handed-back`, a day). CI that never finishes or cannot be read also goes straight to the owner.
+  Rows: each attempt is a `build_run` (`loop_id` = the first attempt, `attempt`, `prev_run_id`, `loop_gate`, `loop_retries`,
+  `done_report`, `gate_result`; sql/053, sql-sqlite/025) with **its own cost and time caps**; the Loop's view sums the cost.
+  `verifying` and `blocked` are not live (no idle flag, no cap) but not ended either (the card stays held, the worktree
+  stays; `build_runs.liveForCommitment`, `list({open})`). **Blocked:** `pa run blocked "<need>"` opens a `build_msg` of kind
+  `blocked` (state `blocked`, the wait off the wall clock, a "needs you" notice); the answer (board, `build_reply`,
+  `pa run reply`) goes through `messages.reply`: typed into the session when it is still open (back to `running`), else
+  the attempt ends `stopped` and a fresh attempt continues with the question and the answer (not counted as a retry).
+  **Recipes are profiles:** `gate` (code | off) and `retries` (0-2) on `build_profile` (null: code, or off when read-only;
+  2); seeds `quick-fix` (code, 1), `report` (read-only, off, 1), `feature` (default: code, 2). Shown: the board card's loop
+  chip and loop section (each attempt's checks, the CI link, the test tail), `pa run status`, the chat's `build_runs` /
+  `build_run` `loop`.
 - **Heartbeat** (`src/build/heartbeat.ts`, worker pass `build-heartbeat`, every 10 s): stat calls on the
   transcript and subagent transcripts, one sessiond list call (is the session alive, is the PTY busy), the
   newest `build_msg`; no transcript parsing. Silent past the run's own `idle_after_s` (default 240,

@@ -96,7 +96,7 @@ const READ_TOOLS = [
   {
     name: 'build_start',
     description:
-      "Start a Build agent (one agent per task: Claude Code, or opencode for an opencode model or tier) — the user approves each call. From a Plan card (`card`: its summary and context become the brief and the card moves to dispatched) and/or the user's words (`task`). The agent works in a fresh worktree when the card or `repo` names a repo, may open a draft PR, never merges. `profile`: a saved agent setup (chore, feature, research = read-only, quick, or one the user saved): it sets model, effort, prompt, tools and caps; `model` / `effort` override it. `model`: haiku (docs, reports), sonnet (default), opus (hard), fable (claude-fable-5-2, the strongest; it has its own weekly limit), or a model-stack tier / opencode provider/model, which runs in opencode at real provider cost. Returns the run; follow it with build_runs / build_run.",
+      "Start a Build agent (one agent per task: Claude Code, or opencode for an opencode model or tier) — the user approves each call. From a Plan card (`card`: its summary and context become the brief and the card moves to dispatched) and/or the user's words (`task`). The agent works in a fresh worktree when the card or `repo` names a repo, may open a draft PR, never merges. `profile`: a saved agent setup (chore, feature, research = read-only, quick, the Loop recipes quick-fix and report, or one the user saved): it sets model, effort, prompt, tools, caps and what closes the run (the Loop: tests + CI for code, or the report's claims only; up to 2 fresh retries, then it comes back to the user); `model` / `effort` override it. `model`: haiku (docs, reports), sonnet (default), opus (hard), fable (claude-fable-5-2, the strongest; it has its own weekly limit), or a model-stack tier / opencode provider/model, which runs in opencode at real provider cost. Returns the run; follow it with build_runs / build_run.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -120,7 +120,7 @@ const READ_TOOLS = [
   {
     name: 'build_runs',
     description:
-      'Build agents (one agent per task, started by Do; Claude Code, or opencode for an opencode model): the live ones and the recent ones, each with state (running, waiting = it asked a question, done, failed, stopped), model, harness, cost (`cost_is`: notional API-price dollars on the subscription for Claude runs, real provider money for opencode runs; never add the two), branch, result, and `needs_you`: the open questions agents are blocked on (answer one with build_reply) and idle agents (state idle: last tool call, last output, how long; decide: build_run to look, build_send to nudge, build_set_idle if the wait is fine, build_stop). Also `run_sessions`: agent sessions the user opened in termhub by hand (observed only), each with the Plan card it works on (`plan` planned | unplanned = not in the plan | unknown, `matched_by` rule | model | manual); correct one with build_session_match. Call this for "what are the agents doing", "is anything waiting on me", "is anything off-plan".',
+      'Build agents (one agent per task, started by Do; Claude Code, or opencode for an opencode model): the live ones and the recent ones, each with state (running, waiting = it asked a question, verifying = it reported done and Jarvis checks it, blocked = it cannot go on without the user, done, failed, stopped), `loop` (the Loop: state working | retrying | verifying | blocked | passed | skipped | unverified | handed-back | failed | stopped, attempt of max_attempts, what closes it, why the last check failed, tests and CI state with ci_url, total cost of all attempts), model, harness, cost (`cost_is`: notional API-price dollars on the subscription for Claude runs, real provider money for opencode runs; never add the two), branch, result, and `needs_you`: the open questions agents are blocked on (answer one with build_reply; kind `blocked` is an agent that stopped until you answer, and the answer resumes it), Loops handed back (kind handed-back: the checks still failed after the last attempt; tell the user why) and idle agents (state idle: last tool call, last output, how long; decide: build_run to look, build_send to nudge, build_set_idle if the wait is fine, build_stop). Also `run_sessions`: agent sessions the user opened in termhub by hand (observed only), each with the Plan card it works on (`plan` planned | unplanned = not in the plan | unknown, `matched_by` rule | model | manual); correct one with build_session_match. Call this for "what are the agents doing", "is anything waiting on me", "is anything off-plan".',
     inputSchema: {
       type: 'object',
       properties: { all: { type: 'boolean', default: false, description: 'Include ended runs (the last 15).' } },
@@ -130,7 +130,7 @@ const READ_TOOLS = [
   {
     name: 'build_run',
     description:
-      'One Build agent run in detail: state, cost and tokens, `context` (tokens in its context against the model window), `summaries` (the newest one-sentence summaries of what it has been doing, oldest first: start there for "what is run 42 doing?"), its agents (main and subagents) and last tool calls, and every message it and Jarvis exchanged (notes, asks, replies), plus the termhub link.',
+      'One Build agent run in detail: state, cost and tokens, `context` (tokens in its context against the model window), `summaries` (the newest one-sentence summaries of what it has been doing, oldest first: start there for "what is run 42 doing?"), its agents (main and subagents) and last tool calls, and every message it and Jarvis exchanged (notes, asks, blockers, replies, the Loop gate results), `loop` with every attempt (its done report, the claims checked, local tests with an output tail, CI with its link and failing log tail), plus the termhub link.',
     inputSchema: { type: 'object', properties: { run: { type: 'integer', minimum: 1 } }, required: ['run'], additionalProperties: false },
   },
   {
@@ -233,6 +233,8 @@ const PROFILE_PROPS = {
   wall_cap_min: { type: ['number', 'null'], exclusiveMinimum: 0, maximum: 1440 },
   idle_after_s: { type: ['number', 'null'], exclusiveMinimum: 0, maximum: 21600 },
   repo: { type: ['string', 'null'], maxLength: 300, description: 'Default repo (a known checkout path).' },
+  gate: { type: ['string', 'null'], enum: ['code', 'off', null], description: 'The Loop (what closes a run of this profile): code = the repo\'s tests and CI on the pushed commit must pass (for a code task); off = only the done report\'s claims are checked. null: code, or off for a read-only profile.' },
+  retries: { type: ['integer', 'null'], minimum: 0, maximum: 2, description: 'Fresh agents that may retry after a failed check, 0-2 (null: 2). After the last the work comes back to the user.' },
 };
 
 const ACTION_TOOLS = [
@@ -244,12 +246,12 @@ const ACTION_TOOLS = [
   },
   {
     name: 'profile_delete',
-    description: "Delete a Build profile you made (the user approves each call). The built-in ones (chore, feature, research, quick) cannot be deleted because the planner uses them: edit them with profile_set or put them back with profile_reset.",
+    description: "Delete a Build profile you made (the user approves each call). The built-in ones (chore, feature, research, quick, quick-fix, report) cannot be deleted because the planner uses them: edit them with profile_set or put them back with profile_reset.",
     inputSchema: { type: 'object', properties: { name: { type: 'string', maxLength: 40 } }, required: ['name'], additionalProperties: false },
   },
   {
     name: 'profile_reset',
-    description: "Put a built-in profile (chore, feature, research, quick) back to what ships, or bring back one that was deleted; the user approves each call and loses their edits to it.",
+    description: "Put a built-in profile (chore, feature, research, quick, quick-fix, report) back to what ships, or bring back one that was deleted; the user approves each call and loses their edits to it.",
     inputSchema: { type: 'object', properties: { name: { type: 'string', maxLength: 40 } }, required: ['name'], additionalProperties: false },
   },
   {
@@ -323,7 +325,7 @@ const ACTION_TOOLS = [
   {
     name: 'build_reply',
     description:
-      "Answer a Build agent's open question (the user approves each call). The agent is blocked on `pa run ask` and carries on with this answer. `run` from build_runs.needs_you. A plain question takes `text`. A needs_you entry of kind `decisions` carries `questions` ({id, text, options, allowFree}): answer them all in ONE call with `answers` ({\"<id>\": \"<answer>\"}, an option must match one of the question's options unless allowFree). Map what the user said onto the question ids yourself; leave a question out if they did not answer it; when they gave one answer for a lone question, `text` is enough.",
+      "Answer a Build agent's open question (the user approves each call). The agent is blocked on `pa run ask` and carries on with this answer; for a `blocked` entry (`pa run blocked`) the answer is typed into its session, or a fresh attempt continues with it. `run` from build_runs.needs_you. A plain question takes `text`. A needs_you entry of kind `decisions` carries `questions` ({id, text, options, allowFree}): answer them all in ONE call with `answers` ({\"<id>\": \"<answer>\"}, an option must match one of the question's options unless allowFree). Map what the user said onto the question ids yourself; leave a question out if they did not answer it; when they gave one answer for a lone question, `text` is enough.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -623,6 +625,14 @@ function parseJson(v: unknown): Json | null {
   try { return v ? JSON.parse(String(v)) : null; } catch { return null; }
 }
 
+/** The Loop of a run (D38) for the chat: its state, attempt, what closes it, why the last check failed, the CI link, the total cost. `full` adds every attempt's checks. */
+async function loopOf(r: Row, full = false): Promise<Json> {
+  const v = await require('../build/loopRun.ts').view(r);
+  const last = v.attempts[v.attempts.length - 1] || {};
+  const short = { state: v.state, attempt: v.attempt, max_attempts: v.max_attempts, closes_on: v.closes_on, total_cost_usd: v.total_cost_usd, reasons: last.reasons || [], skipped_reason: last.mode === 'skipped' ? last.skipped_reason : null, tests: last.tests?.state || null, ci: last.ci?.state || null, ci_url: last.ci?.url || null, runs: v.attempts.map((a: Json) => a.run) };
+  return full ? { ...short, attempts: v.attempts } : short;
+}
+
 function runView(r: Row): Json {
   return {
     id: r.id, state: r.state, task: String(r.task).slice(0, 160), model: r.model, harness: require('../build/harness.ts').harnessOf(r), cost_usd: Number(r.cost_usd || 0), cost_is: require('../build/harness.ts').costKind(r), branch: r.branch || null,
@@ -639,7 +649,9 @@ async function buildRunsTool({ all = false }: { all?: boolean } = {}) {
     machine: x.machine, id: x.id, title: x.title, cwd: x.cwd, harness: x.harness, model: x.model, cost_usd: x.cost_usd, cost_is: x.cost_is, working: x.working,
     plan: x.verdict.state, card: x.verdict.card ? { id: x.verdict.card.id, title: x.verdict.card.title } : null, matched_by: x.verdict.source, reason: x.verdict.reason,
   }));
-  return { runs: runs.map(runView), needs_you: await require('../build/messages.ts').needsYou(), run_sessions };
+  const views: Json[] = [];
+  for (const r of runs) views.push({ ...runView(r), loop: await loopOf(r).catch(() => null) });
+  return { runs: views, needs_you: await require('../build/messages.ts').needsYou(), run_sessions };
 }
 
 async function buildRunTool({ run }: { run?: number }) {
@@ -656,7 +668,7 @@ async function buildRunTool({ run }: { run?: number }) {
   const pair: Json | null = await require('../build/secondOpinion.ts').infoFor(r).catch(() => null);
   if (pair?.fused?.text && pair.fused.text.length > 8000) pair.fused = { ...pair.fused, text: `${pair.fused.text.slice(0, 8000)}\n[… cut; the whole report is ${pair.fused.path || 'on the Build board'}]` };
   return {
-    ...runView(r), url: r.url || null, ...(pair ? { second_opinion: pair } : {}), context: track?.context || null, summaries: summaries.map((s: Json) => ({ at: s.at, text: s.text })), tokens: { in: Number(r.tokens_in), out: Number(r.tokens_out), cache_read: Number(r.tokens_cache_read), cache_write: Number(r.tokens_cache_write) },
+    ...runView(r), url: r.url || null, loop: await loopOf(r, true).catch(() => null), ...(pair ? { second_opinion: pair } : {}), context: track?.context || null, summaries: summaries.map((s: Json) => ({ at: s.at, text: s.text })), tokens: { in: Number(r.tokens_in), out: Number(r.tokens_out), cache_read: Number(r.tokens_cache_read), cache_write: Number(r.tokens_cache_write) },
     caps: { cost_usd: Number(r.cost_cap_usd), wall_min: Number(r.wall_cap_min) },
     agents: track?.agents || [],
     messages: msgs.map((m) => ({ id: m.id, from: m.dir, kind: m.kind, text: m.body, answer: m.answer || null, at: m.created_at })),

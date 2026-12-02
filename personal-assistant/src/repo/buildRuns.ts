@@ -16,9 +16,13 @@ const COLUMNS = [
   'claude_session', 'transcript_path', 'state', 'result', 'error', 'cost_cap_usd', 'wall_cap_min', 'cost_usd',
   'tokens_in', 'tokens_out', 'tokens_cache_read', 'tokens_cache_write', 'track', 'ended_at', 'last_activity_at', 'activity', 'idle_after_s', 'profile', 'effort', 'permission_mode',
   'waiting_ms', 'waiting_since', 'base_sha',
+  'loop_id', 'attempt', 'prev_run_id', 'loop_gate', 'loop_retries', 'done_report', 'gate_result',
 ];
 /** States where the agent is still working or waiting on Jarvis. */
 const LIVE = ['starting', 'running', 'waiting', 'idle'];
+/** Not ended: LIVE plus the Loop's verifying (Jarvis checks the work) and blocked (waits for the owner). PLAN.md D38. */
+const OPEN = [...LIVE, 'verifying', 'blocked'];
+const inList = (xs: string[]): string => xs.map((x) => `'${x}'`).join(',');
 
 const iso = (): string => new Date().toISOString();
 
@@ -27,9 +31,10 @@ function create(db: Db) {
     /** A new run, state `starting`: the row. */
     async insert(v: Row): Promise<Row> {
       const r = await db.query(
-        `insert into build_run (commitment_id, task, model, repo_path, machine, cost_cap_usd, wall_cap_min, idle_after_s, profile, effort, permission_mode, origin, started_at, updated_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$9,$10,$11,$12,$13,$8,$8) returning *`,
-        [v.commitmentId ?? null, v.task, v.model, v.repoPath ?? null, v.machine ?? null, v.costCapUsd, v.wallCapMin, iso(), v.idleAfterS ?? 240, v.profile ?? null, v.effort ?? null, v.permissionMode ?? null, v.origin ?? null]
+        `insert into build_run (commitment_id, task, model, repo_path, machine, cost_cap_usd, wall_cap_min, idle_after_s, profile, effort, permission_mode, origin, loop_gate, loop_retries, loop_id, attempt, prev_run_id, started_at, updated_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$8,$8) returning *`,
+        [v.commitmentId ?? null, v.task, v.model, v.repoPath ?? null, v.machine ?? null, v.costCapUsd, v.wallCapMin, iso(), v.idleAfterS ?? 240, v.profile ?? null, v.effort ?? null, v.permissionMode ?? null, v.origin ?? null,
+          v.loopGate ?? null, v.loopRetries ?? null, v.loopId ?? null, v.attempt ?? 1, v.prevRunId ?? null]
       );
       return r.rows[0] as Row;
     },
@@ -39,23 +44,27 @@ function create(db: Db) {
       return db.one('select * from build_run where id = $1', [id]);
     },
 
-    /** Newest first; `live` keeps only runs still working or waiting. */
-    async list({ live = false, limit = 20, offset = 0 }: { live?: boolean; limit?: number; offset?: number } = {}): Promise<Row[]> {
-      return db.rows(
-        `select * from build_run ${live ? `where state in ('starting','running','waiting','idle')` : ''} order by id desc limit $1 offset $2`,
-        [limit, offset]
-      );
+    /** Newest first; `live` keeps only runs still working or waiting, `open` also those verifying or blocked (not ended). */
+    async list({ live = false, open = false, limit = 20, offset = 0 }: { live?: boolean; open?: boolean; limit?: number; offset?: number } = {}): Promise<Row[]> {
+      const where = live ? `where state in (${inList(LIVE)})` : open ? `where state in (${inList(OPEN)})` : '';
+      return db.rows(`select * from build_run ${where} order by id desc limit $1 offset $2`, [limit, offset]);
     },
 
-    /** How many runs there are (live ones only when `live`). */
-    async count({ live = false }: { live?: boolean } = {}): Promise<number> {
-      const r = await db.one(`select count(*) as n from build_run ${live ? `where state in ('starting','running','waiting','idle')` : ''}`);
+    /** How many runs there are (live ones only when `live`, not ended ones when `open`). */
+    async count({ live = false, open = false }: { live?: boolean; open?: boolean } = {}): Promise<number> {
+      const where = live ? `where state in (${inList(LIVE)})` : open ? `where state in (${inList(OPEN)})` : '';
+      const r = await db.one(`select count(*) as n from build_run ${where}`);
       return Number(r?.n || 0);
     },
 
-    /** The live run of a card, or null. */
+    /** The card's run that has not ended (working, verifying or blocked), or null: one Loop per card at a time. */
     async liveForCommitment(commitmentId: number | string): Promise<Row | null> {
-      return db.one(`select * from build_run where commitment_id = $1 and state in ('starting','running','waiting','idle') order by id desc limit 1`, [commitmentId]);
+      return db.one(`select * from build_run where commitment_id = $1 and state in (${inList(OPEN)}) order by id desc limit 1`, [commitmentId]);
+    },
+
+    /** Every attempt of a Loop (the first run's id), oldest first. */
+    async loopChain(loopId: number | string): Promise<Row[]> {
+      return db.rows('select * from build_run where id = $1 or loop_id = $1 order by id', [loopId]);
     },
 
     /** The newest live run whose origin matches the `like` pattern (a routine's runs, src/build/origin.ts), or null. */
@@ -82,7 +91,7 @@ function create(db: Db) {
       await db.query(`update build_run set ${sets.join(', ')} where id = $1`, [id, ...keys.map((k) => patch[k]), iso()]);
     },
 
-    /** Appends a message: dir `agent` or `jarvis`, kind note|ask|done|reply|send. */
+    /** Appends a message: dir `agent` or `jarvis`, kind note|ask|done|reply|send|blocked|gate. */
     async addMsg(v: { runId: number | string; dir: string; kind: string; body: string }): Promise<Row> {
       const r = await db.query(
         'insert into build_msg (run_id, dir, kind, body, created_at) values ($1,$2,$3,$4,$5) returning *',
@@ -115,9 +124,9 @@ function create(db: Db) {
       return db.rows(`select * from build_run where commitment_id in (${ph}) order by id`, ids);
     },
 
-    /** Asks nobody has answered yet, oldest first. */
+    /** Asks (and Loop blockers, kind `blocked`) nobody has answered yet, oldest first. */
     async openAsks(): Promise<Row[]> {
-      return db.rows(`select * from build_msg where kind = 'ask' and answered_at is null order by id`);
+      return db.rows(`select * from build_msg where kind in ('ask','blocked') and answered_at is null order by id`);
     },
 
     /** Stores the answer on an ask: 1 when it was open, else 0. */
@@ -128,4 +137,4 @@ function create(db: Db) {
   };
 }
 
-module.exports = { create, COLUMNS, LIVE };
+module.exports = { create, COLUMNS, LIVE, OPEN };

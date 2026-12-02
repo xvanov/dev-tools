@@ -934,9 +934,20 @@ session in termhub on your subscription, model haiku, sonnet (default), opus or 
 worktree on a new branch when the card names a repo. Any other model runs the same task in **opencode**: give a
 model-stack tier (`workhorse-bm`, ia3-1's tiers via OpenRouter; termhub's `model-stack.json`) or a
 `provider/model` as the run's or profile's model; cost is then real provider money, capped as usual. Everything about it — the agent prompt, `pa run
-note|ask|done`, the heartbeat, kept runs, the Build page — is in AGENT.md, "Build: one Claude Code agent per task".
+note|ask|blocked|done`, the heartbeat, kept runs, the Build page — is in AGENT.md, "Build: one Claude Code agent per task".
 
-`pa do <id> [--repo p] [--model m] [--profile chore|feature|research|quick] [--effort e]` and `pa do --task "…"` start one. A
+**The Loop** (decision D38): an agent's "done" is not taken on its word. It reports done with a structured report (code
+or non-code, the PR, the files, how it tested), and Jarvis's code checks it: for a code task the claims (pushed, the PR is
+its branch, the files are in the diff), the repo's tests in its worktree and CI on the pushed commit must all pass; for a
+non-code task (research, a report) the agent says why tests and CI do not apply and only the claims (cited paths exist) are
+checked. A failed check starts a **fresh agent** on the same branch with a handover (what was tried, the failing test output,
+the CI log tail), up to 2 times; then the run comes back to you with what was tried (an urgent notice, Needs you on Build).
+An agent that cannot go on without you runs `pa run blocked "<what it needs>"`; your answer (Build board, `pa run reply`,
+or the chat) resumes it. The Build board shows each Loop's state and every attempt's checks; `pa run status <id>` prints them.
+A profile is also a **recipe**: `gate code|off` and `retries 0-2` (`pa profile set quick-fix --gate code --retries 1`);
+`quick-fix`, `feature` and `report` ship.
+
+`pa do <id> [--repo p] [--model m] [--profile chore|feature|research|quick|quick-fix|report] [--effort e]` and `pa do --task "…"` start one. A
 **profile** is a saved agent setup (model, effort, prompt, tools, subagents, caps): `research` runs read-only in Claude
 Code's dontAsk permission mode and returns its report as the run result; a card's ☰ menu picks one, the planner picks one by task
 kind, and a card's own model / effort / cap overrides still win (AGENT.md, "Build"; docs/native/BUILD-ENRICHMENT.md A). Profiles, the chat's model and

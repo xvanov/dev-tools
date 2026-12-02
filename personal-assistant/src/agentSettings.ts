@@ -59,6 +59,7 @@ async function get(): Promise<Json> {
       subagentModels: [...P.MODELS, 'inherit', ...(((await require('./build/harness.ts').stack())?.tiers || []) as Json[]).filter((t) => t.harness === 'opencode' && t.available !== false).map((t) => String(t.model))],
       efforts: P.EFFORTS,
       permissionModes: P.PERMISSION_MODES,
+      gates: P.GATES,
       mcpServers: await mcpNames(),
       providers: models().PROVIDERS,
       buildDefaults: B.DEFAULTS(),
@@ -126,7 +127,7 @@ async function summary(): Promise<Json> {
 function profileLine(p: Json): Json {
   return {
     name: p.name, description: p.description, model: p.model, effort: p.effort, permission_mode: p.permissionMode,
-    cost_cap_usd: p.costCapUsd, wall_cap_min: p.wallCapMin, idle_after_s: p.idleAfterS,
+    cost_cap_usd: p.costCapUsd, wall_cap_min: p.wallCapMin, idle_after_s: p.idleAfterS, gate: p.gate, retries: p.retries,
     mcp: p.tools.mcp, subagents: p.subagents.map((s: Json) => s.name), repo: p.repoPath, seed: p.seed, modified: p.modified,
   };
 }

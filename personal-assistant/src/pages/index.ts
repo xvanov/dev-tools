@@ -94,7 +94,7 @@ async function cardsFor(page: Row): Promise<{ cards: Row[]; running: number[] }>
   let running: number[] = [];
   if (typeof repo.buildRuns?.forCards === 'function') {
     try {
-      const LIVE = ['starting', 'running', 'waiting', 'idle'];
+      const LIVE = ['starting', 'running', 'waiting', 'idle', 'verifying', 'blocked'];
       running = (await repo.buildRuns.forCards(ids)).filter((r: Row) => LIVE.includes(r.state)).map((r: Row) => Number(r.commitment_id));
     } catch {
       running = []; // a backend without build runs: "doing" comes from the page alone

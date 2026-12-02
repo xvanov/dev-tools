@@ -88,6 +88,10 @@
   .job.rs-off { border-left: 3px solid var(--amber); padding-left: 10px; }
   select.rspick { flex: 0 1 22rem; max-width: 100%; }
   .chip.s-running, .chip.s-starting { color: var(--signal); }
+  .chip.s-verifying { color: var(--amber); } .chip.s-blocked { color: var(--amber); background: var(--amber-soft); font-weight: 600; }
+  .loopbox .attempt { margin: 6px 0; } .loopbox ul.checks { list-style: none; margin: 2px 0 0; padding: 0 0 0 8px; font-size: var(--text-sm); }
+  .loopbox ul.checks li.ok { color: var(--ok); } .loopbox ul.checks li.bad { color: var(--bad); } .loopbox ul.checks li.warn { color: var(--amber); }
+  .loopbox .meta.cur { font-weight: 600; } .job.handedback { border-left: 3px solid var(--bad); padding-left: 10px; }
   .why { color: var(--ink-2); font-size: var(--text-sm); border-left: 2px solid var(--line); padding-left: 8px; overflow-wrap: anywhere; }
   .why.err { border-left-color: var(--bad); color: var(--bad); }
   .why.result { border-left-color: var(--ok); }

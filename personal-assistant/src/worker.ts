@@ -451,13 +451,16 @@ const memoryPass = (file: string, opts?: unknown) => () => (MEMORY_PASSES[file] 
 
   // Build runs (src/build, D30): a run whose session has gone ended without
   // `pa run done`; the transcripts of the live ones read for cost, tool calls
-  // and subagents, and a run over its cost or time cap stopped.
+  // and subagents, and a run over its cost or time cap stopped; the Loop's checks (D38).
   every(10, 'build-heartbeat', async () => {
     await require('./build/heartbeat.ts').tick();
   });
   every(15, 'build-runs', async () => {
     await require('./build/index.ts').reconcile();
     await require('./build/track.ts').tick();
+    // The Loop (D38): a run that reported done is checked (claims, tests, CI); a failed check starts a fresh
+    // attempt on the same branch, the last one goes back to the owner.
+    await require('./build/loopRun.ts').sweep();
     // Second opinions (BUILD-ENRICHMENT G): a pair whose two runs have ended is fused, once.
     await require('./build/secondOpinion.ts').sweep();
   });

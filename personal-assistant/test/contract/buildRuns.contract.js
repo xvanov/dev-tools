@@ -121,9 +121,26 @@ module.exports = {
     assert.ok(x.id);
   },
 
+  'loopChain: a Loop\'s attempts (insert keeps loop fields), oldest first; open runs are listed and keep the card': async ({ repos, assert }) => {
+    const a = await repos.buildRuns.insert({ ...mk('loop a'), commitmentId: 4250, loopGate: 'code', loopRetries: 2 });
+    assert.deepStrictEqual([a.loop_gate, Number(a.loop_retries), Number(a.attempt), a.loop_id, a.prev_run_id], ['code', 2, 1, null, null]);
+    await repos.buildRuns.update(a.id, { state: 'verifying', done_report: '{"kind":"code"}', gate_result: '{"verdict":"pending"}' });
+    assert.strictEqual((await repos.buildRuns.liveForCommitment(4250)).id, a.id, 'a verifying run still holds its card');
+    assert.ok((await repos.buildRuns.list({ open: true, limit: 50 })).some((x) => x.id === a.id));
+    assert.ok(!(await repos.buildRuns.list({ live: true, limit: 50 })).some((x) => x.id === a.id), 'verifying is not live (no idle or cap checks)');
+    assert.ok(await repos.buildRuns.count({ open: true }) >= 1);
+    await repos.buildRuns.update(a.id, { state: 'failed' });
+    const b = await repos.buildRuns.insert({ ...mk('loop b'), commitmentId: 4250, loopId: a.id, attempt: 2, prevRunId: a.id });
+    await repos.buildRuns.insert(mk('not in the loop'));
+    assert.deepStrictEqual((await repos.buildRuns.loopChain(a.id)).map((x) => [x.id, Number(x.attempt)]), [[a.id, 1], [b.id, 2]]);
+    assert.deepStrictEqual(await repos.buildRuns.loopChain(999999), []);
+  },
+
   'openAsks: unanswered asks only': async ({ repos, assert }) => {
     const r = await repos.buildRuns.insert(mk('m4'));
     const ask = await repos.buildRuns.addMsg({ runId: r.id, dir: 'agent', kind: 'ask', body: 'q' });
     assert.ok((await repos.buildRuns.openAsks()).some((m) => m.id === ask.id));
+    const blocker = await repos.buildRuns.addMsg({ runId: r.id, dir: 'agent', kind: 'blocked', body: 'need the API key' });
+    assert.ok((await repos.buildRuns.openAsks()).some((m) => m.id === blocker.id), 'a Loop blocker is open like an ask');
   },
 };

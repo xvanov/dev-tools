@@ -324,7 +324,7 @@ function overCap(run: Row, totals: Json | null, now = Date.now()): string | null
   if (cap > 0 && cost >= cap) return `cost cap reached: $${cost.toFixed(2)} of $${cap.toFixed(2)}`;
   // Time spent waiting on a human (decision queue) is not the agent's: finished asks plus the one in progress.
   const since = Date.parse(String(run.waiting_since));
-  const waited = n(run.waiting_ms) + (run.state === 'waiting' && Number.isFinite(since) ? Math.max(0, now - since) : 0);
+  const waited = n(run.waiting_ms) + ((run.state === 'waiting' || run.state === 'blocked') && Number.isFinite(since) ? Math.max(0, now - since) : 0);
   const minutes = (now - Date.parse(String(run.started_at)) - waited) / 60_000;
   const wall = n(run.wall_cap_min);
   if (wall > 0 && minutes >= wall) return `time cap reached: ${Math.round(minutes)} of ${wall} min`;
@@ -341,7 +341,9 @@ async function tick(now = Date.now()): Promise<{ updated: number; stopped: numbe
   let updated = 0;
   let stopped = 0;
   for (const run of runs) {
-    const live = B.LIVE.includes(String(run.state));
+    // Working (caps apply) vs not ended (the Loop's verifying and blocked: numbers refreshed, no caps, not archived yet).
+    const working = B.LIVE.includes(String(run.state));
+    const live = B.OPEN.includes(String(run.state));
     if (!live && !run.claude_session && !run.ended_at) continue;
     if (!live && fs.existsSync(path.join(config.dataDir, 'build-runs', `run-${run.id}`, 'summary.json'))) continue;
     // An opencode run (src/build/harness.ts) is read from opencode's own store; its session id is found by folder once.
@@ -354,7 +356,7 @@ async function tick(now = Date.now()): Promise<{ updated: number; stopped: numbe
     if (oc && view) view = H.withReportedCost(view, await require('./coreFour.ts').view(run).catch(() => null));
     if (!view) {
       if (!live) { await archive(run, null); continue; }
-      if (live) {
+      if (working) {
         const why = overCap(run, null, now);
         if (why) { await B.stop(run.id, why); stopped++; }
       }
@@ -372,6 +374,7 @@ async function tick(now = Date.now()): Promise<{ updated: number; stopped: numbe
     if (live) void sm.maybe(run, view, { final: false });
     else await sm.maybe(run, view, { final: true });
     if (!live) { await archive(run, view, full); continue; }
+    if (!working) continue;
     const why = overCap(run, t, now);
     if (why) {
       log.warn('stopping a run over its cap', { run: run.id, why });

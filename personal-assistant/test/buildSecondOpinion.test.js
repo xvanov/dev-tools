@@ -143,7 +143,7 @@ async function main() {
     await assert.rejects(B.setForCard(c1, { secondOpinion: 'research-b' }), (e) => e.status === 400 && /coding tasks stay one agent/.test(e.message));
     await B.setForCard(c1, { profile: 'research' });
     fc = await B.forCard(c1);
-    assert.deepStrictEqual([fc.options.secondOpinion.eligible, fc.options.secondOpinion.profiles.map((p) => p.name)], [true, ['research-b']], 'the card\'s own profile is not offered, nor a writing one');
+    assert.deepStrictEqual([fc.options.secondOpinion.eligible, fc.options.secondOpinion.profiles.map((p) => p.name)], [true, ['report', 'research-b']], 'the card\'s own profile is not offered, nor a writing one');
     await assert.rejects(B.setForCard(c1, { secondOpinion: 'chore' }), (e) => e.status === 400 && /can write files/.test(e.message));
     await assert.rejects(B.setForCard(c1, { secondOpinion: 'research' }), (e) => e.status === 400 && /another profile/.test(e.message));
     await assert.rejects(B.setForCard(c1, { secondOpinion: 'nope' }), /no profile "nope"/);

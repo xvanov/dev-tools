@@ -21,9 +21,10 @@ const HELP = `
         --mcp a,b   registered MCP servers (--no-mcp: none)   --allow "rule" --deny "rule"   (repeat; --no-allow / --no-deny clear)
         --subagents-file <file.json>   the whole subagent list (--no-subagents: none)   --subagent-model haiku|sonnet|opus|fable|inherit
         --cost-cap <usd>  --wall-cap <min>  --idle-after <s>  --repo <path>
+        --gate code|off  --retries 0-2   the Loop recipe: what closes a run (code: tests + CI; off: the report's claims) and fresh retries
         --no-<field> sets one back to the default (--no-model, --no-effort, --no-permission-mode, --no-cost-cap, --no-repo …)
     pa profile delete <name>               delete a profile you made (a built-in one cannot be: the planner uses it)
-    pa profile reset <name>                a built-in profile (chore, feature, research, quick) back to what ships, or restore a deleted one
+    pa profile reset <name>                a built-in profile (chore, feature, research, quick, and the Loop recipes quick-fix and report) back to what ships, or restore a deleted one
     pa agents get [--json]                 the PA chat's model and each worker pass's model: effective value and its source (store, env, default)
     pa agents set [--chat-model m] [--pass <pass>=<model>]… [--clear-chat-model] [--clear-pass <pass>]…
                   [--summary-every n] [--summary-lines n]   (--no-summary-every / --no-summary-lines: back to the default)
@@ -34,7 +35,7 @@ const HELP = `
 const FIELDS: Array<[flag: string, key: string, kind: 'text' | 'num']> = [
   ['description', 'description', 'text'], ['model', 'model', 'text'], ['effort', 'effort', 'text'], ['permission-mode', 'permissionMode', 'text'],
   ['subagent-model', 'subagentModel', 'text'], ['cost-cap', 'costCapUsd', 'num'], ['wall-cap', 'wallCapMin', 'num'], ['idle-after', 'idleAfterS', 'num'],
-  ['repo', 'repoPath', 'text'],
+  ['repo', 'repoPath', 'text'], ['gate', 'gate', 'text'],
 ];
 
 /**
@@ -53,6 +54,12 @@ function profilePatch(flags: Json, lists: Json, readFile: (f: string) => string 
       if (!(n > 0)) return { error: `--${flag} must be a positive number` };
       patch[key] = n;
     } else patch[key] = String(v);
+  }
+  // The Loop's retries (D38): 0 is a real value here, so not a 'num' field (those must be positive).
+  if (flags.retries !== undefined) {
+    if (flags.retries === false) patch.retries = null;
+    else if (!/^[0-2]$/.test(String(flags.retries))) return { error: '--retries must be 0, 1 or 2' };
+    else patch.retries = Number(flags.retries);
   }
   if (flags.prompt !== undefined && flags['prompt-file'] !== undefined) return { error: 'give --prompt or --prompt-file, not both' };
   if (flags.prompt !== undefined) {

@@ -626,5 +626,5 @@ async function reportData({ evalId = null }: { evalId?: string | null } = {}): P
 module.exports = {
   STATUSES, TEST_COMMANDS, DEFAULT_BUDGET_USD, BLOCKED_PUSH_URL,
   median, parseProfiles, ineligible, kindOf, testCommandFor, parseClaude, parseNumstat, trialPrompt, claudeArgs, settingsFor, passedOf, testVerdict, DENY_INSTALL, summarize, formatTable, money, secs,
-  defaults, resolveBase, plan, resolveSpecs, estimate, linkDeps, removeTree, runTrial, launch, reportData,
+  defaults, resolveBase, plan, resolveSpecs, estimate, linkDeps, removeTree, runProcess, runTrial, launch, reportData,
 };

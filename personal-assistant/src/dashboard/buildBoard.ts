@@ -6,7 +6,8 @@
 //
 //   GET  /api/build?page=1&limit=10     {runs, total, live, needs_you, today_notional_usd, today_real_usd, now}; a run carries `summaries`
 //                                       (its newest tool-call sentences), `context` ({tokens, window, pct}) and, for
-//                                       a second opinion's run, `second_opinion` ({group, side, runs, fused})
+//                                       a second opinion's run, `second_opinion` ({group, side, runs, fused}), and `loop`
+//                                       (src/build/loop.ts loopView: the Loop's state, attempts, each attempt's checks)
 //   GET  /api/build/eval                {eval_id, evals, trials, profiles, recent}: the profile eval's per-profile table
 //   GET  /api/build/status            {running, needs_you, spend_notional_usd, spend_real_usd, pa_spend_usd, at}: the nav's live status, cached 5 s
 //                                       (Claude runs' notional dollars and opencode runs' real ones are never added together)
@@ -42,7 +43,7 @@ const CALLS_SHOWN = 40;
  * Pure: a run row, its messages and its parsed track as the card's view. `lines` is how many tool summaries to
  * show (the Agents page's setting); they come out of the messages, which keep only the agent/Jarvis conversation.
  */
-function view(r: Row, msgs: Row[], url: string | null, lines = 3, pair: Json | null = null): Json {
+function view(r: Row, msgs: Row[], url: string | null, lines = 3, pair: Json | null = null, loop: Json | null = null): Json {
   let track: Json | null = null;
   try { track = r.track ? JSON.parse(String(r.track)) : null; } catch { track = null; }
   const agents = ((track?.agents as Json[]) || []).map((a) => ({ ...a, calls: (a.calls || []).slice(-CALLS_SHOWN) }));
@@ -54,6 +55,8 @@ function view(r: Row, msgs: Row[], url: string | null, lines = 3, pair: Json | n
     // "scheduled: <routine name>" for a run a routine started (src/build/origin.ts); null for one somebody started.
     origin: require('../build/origin.ts').label(r.origin),
     // One of a second opinion's two runs (BUILD-ENRICHMENT G): its group, side, both runs and, once fused, the fused report.
+    // The Loop (D38): what closes the run, each attempt and its checks (claims, tests, CI with a link), the total cost.
+    loop,
     second_opinion: pair ? { group: pair.group, side: require('../build/origin.ts').parseSecondOpinion(r.origin)?.side || null, runs: pair.runs, fused: pair.fused } : null,
     // Claude Code or opencode (src/build/harness.ts): an opencode run's cost is what the provider charged, a Claude run's notional.
     harness: require('../build/harness.ts').harnessOf(r),
@@ -65,7 +68,7 @@ function view(r: Row, msgs: Row[], url: string | null, lines = 3, pair: Json | n
     // Time parked on a human, which the wall-clock cap does not count (src/build/track.ts overCap).
     waited_ms: Number(r.waiting_ms || 0) + (r.state === 'waiting' && r.waiting_since && Number.isFinite(Date.parse(String(r.waiting_since))) ? Math.max(0, Date.now() - Date.parse(String(r.waiting_since))) : 0),
     messages: msgs.map((m) => {
-      const questions = m.kind === 'ask' ? D.decode(m.body) : null;
+      const questions = m.kind === 'ask' ? D.decode(m.body) : null; // a `blocked` row is plain text, answered like an ask
       return { id: Number(m.id), run: Number(m.run_id), from: m.dir, kind: m.kind, text: questions ? D.summary(questions) : m.body, questions, answer: m.answer || null, answered: Boolean(m.answered_at), at: m.created_at };
     }),
   };
@@ -76,7 +79,7 @@ async function data(url: URL): Promise<Json> {
   const repo = require('../repo').buildRuns;
   const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 10));
   const page = Math.max(1, Number(url.searchParams.get('page')) || 1);
-  const [rows, total, live]: [Row[], number, number] = await Promise.all([repo.list({ limit, offset: (page - 1) * limit }), repo.count(), repo.count({ live: true })]);
+  const [rows, total, live]: [Row[], number, number] = await Promise.all([repo.list({ limit, offset: (page - 1) * limit }), repo.count(), repo.count({ open: true })]);
   const msgs: Row[] = await repo.msgsFor(rows.map((r) => r.id));
   const by = new Map<string, Row[]>();
   for (const m of msgs) by.set(String(m.run_id), [...(by.get(String(m.run_id)) || []), m]);
@@ -92,7 +95,11 @@ async function data(url: URL): Promise<Json> {
     const both: Row[] = await repo.byOrigin(O.likeSecondOpinion(g));
     pairs.set(g, SO.groupInfo(g, both, await repo.msgsFor(both.map((x) => x.id))));
   }
-  const runs = rows.map((r) => view(r, by.get(String(r.id)) || [], r.session_id && hub ? `${hub}#session=${encodeURIComponent(String(r.session_id))}` : null, lines, pairs.get(O.parseSecondOpinion(r.origin)?.group || '') || null));
+  // Each run's Loop (D38): the chain of attempts it belongs to, read once per Loop.
+  const Lp = require('../build/loop.ts');
+  const chains = new Map<string, Json>();
+  for (const k of new Set(rows.map((r) => String(r.loop_id || r.id)))) chains.set(k, Lp.loopView(await repo.loopChain(k)));
+  const runs = rows.map((r) => view(r, by.get(String(r.id)) || [], r.session_id && hub ? `${hub}#session=${encodeURIComponent(String(r.session_id))}` : null, lines, pairs.get(O.parseSecondOpinion(r.origin)?.group || '') || null, chains.get(String(r.loop_id || r.id)) || null));
   const since = Date.now() - 24 * 3600_000;
   const recent: Row[] = await repo.list({ limit: 100 });
   const today = require('../build/harness.ts').splitCost(recent.filter((r) => Date.parse(String(r.started_at)) >= since));
