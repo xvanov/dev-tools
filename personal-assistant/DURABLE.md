@@ -9,8 +9,8 @@ pushes me**. It extends `PLAN.md`; where the two disagree, this file is newer an
 - Phase 1, the board tells the truth: `src/ledger` (one transition function,
   `ledger_transition`, undo); the reconciler (`src/ledger/reconcile.ts`, every minute, auto-close
   at ≥ 0.8, a "Looks done?" card below that); re-distillation that keeps closed work
-  (`distill/keep.js`); head+tail Claude sessions; the source-health banner and toast
-  (`ingest/health.js`).
+  (`distill/keep.ts`); head+tail Claude sessions; the source-health banner and toast
+  (`ingest/health.ts`).
 - Phase 2, durable tasks: Absurd 0.5.0 (`sql/019`, `src/durable`) running `chase` and
   `run_review`, and the `proposal` inbox ("Needs you", `src/proposals`). Since: a chase asks me
   its cadence first (4h / 1d / 2d / 1w / never, my last answer for that person marked usual, the
@@ -18,11 +18,11 @@ pushes me**. It extends `PLAN.md`; where the two disagree, this file is newer an
   asking and merges it in my own repos (`PA_MERGE_REPOS`) once checks pass.
 - Phase 3, the eager agent: the planner (`src/agent/planner.ts`: kinds, read-only research runs
   within a daily allowance, run offers, "which repo?"); spend recorded per call and capped per day
-  (`src/budget.js`, `llm_spend`); the interrupt budget with quiet hours, 09:00/14:00 digests,
+  (`src/budget.ts`, `llm_spend`); the interrupt budget with quiet hours, 09:00/14:00 digests,
   thumbs that move per-kind weights, and the PA chat as a channel (`src/notify`).
 - Phase 4: kinds on commitments (`commitment.kind`, set by the planner); Claude sessions from the
   other `PA_MACHINES` through termhub's read-only `/api/claude/transcripts`
-  (`ingest/remoteSessions.js`), counted as evidence by repo folder name.
+  (`ingest/remoteSessions.ts`), counted as evidence by repo folder name.
 
 Not ported, on purpose: meeting brief and debrief stay periodic passes. They are already
 idempotent per occurrence and wait on nothing a timer could not see, so Absurd would add
@@ -76,7 +76,7 @@ Five parts:
 
 `commitment` grows into `item` (renamed by view, not by migration of every reader at once):
 
-- **State machine**, one function owns every edge (`src/ledger/transition.js`):
+- **State machine**, one function owns every edge (`transition` in `src/ledger/ledger.ts`):
   `proposed → open → in_progress(me|agent) → awaiting_approval → waiting_on_other → done |
   dropped | superseded`, with `snoozed(until)` as a modifier and a reopen edge from `done`.
 - **`evidence`** rows: `item_id, source_item_id, quote, effect (creates|progresses|blocks|closes|

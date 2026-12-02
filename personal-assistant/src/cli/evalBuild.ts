@@ -27,7 +27,7 @@ const HELP = `pa eval build — replay finished Build runs on other profiles and
 /** Pure: the selection and options of `pa eval build` from the flags, or { error }. */
 function parse(flags: Json): { error: string } | { runs: number[] | null; since: string | null; last: number | null; profiles: string; budgetUsd: number | null; wallMin: number | null; yes: boolean; dryRun: boolean; noLink: boolean } {
   const str = (k: string): string | null => (typeof flags[k] === 'string' ? String(flags[k]) : null);
-  if (typeof flags.profiles !== 'string') return { error: 'usage: pa eval build --profiles a,b[,model:effort] [--runs ids | --since date | --last N] [--budget-usd X] [--yes]   (pa eval build --help)' };
+  if (typeof flags.profiles !== 'string') return { error: 'usage: pa eval build --profiles a,b[,model:effort] [--runs ids | --since date | --last N] [--budget-usd X] [--yes]   (pa eval build help)' };
   let runs: number[] | null = null;
   if (flags.runs !== undefined) {
     runs = String(flags.runs === true ? '' : flags.runs).split(',').map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n > 0);

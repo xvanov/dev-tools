@@ -54,7 +54,7 @@ dispatched agent runs as the same user with prompts skipped, so it can reach the
 `X-PA: 1`, run `pa`, or fake a TTY. Two cheap layers: (1) every dispatched session's env carries
 `PA_DISPATCHED_RUN=<id>`, and `pa do` / `pa answer` refuse `auto_merge` / `push_to_main` while it is
 set; (2) the dashboard's endpoints that start or accept those levels also need a page token issued
-with each page load and held only in that page's memory (`X-PA-Page`, src/dashboard/server.js), and
+with each page load and held only in that page's memory (`X-PA-Page`, src/dashboard/server.ts), and
 Do confirms only the level the page resolved and showed (`confirmedLevel`; anything else is 409 with
 the level). An agent that unsets the variable and scrapes a page gets past both: defence in depth. Do not
 implement a stop condition as a sentence in the prompt and call it done. Here and on another machine, the push block goes in the worktree's own config
@@ -72,7 +72,7 @@ interface only. termhub is the thing that is safe to expose, because its trust m
 tailnet ACL and it was built for that; this is not.
 
 **The dashboard is the dispatcher's trust model, not termhub's.** Its Dispatch button starts
-agents, so `src/dashboard/server.js` binds loopback only, rejects a non-loopback `Host` (DNS
+agents, so `src/dashboard/server.ts` binds loopback only, rejects a non-loopback `Host` (DNS
 rebinding), and requires an `X-PA: 1` header on every POST (a custom header forces a CORS
 preflight the server never answers). Its Send button opens the reply in Teams or Outlook and
 then asks whether you sent it; it cannot send. A card's **Open in termhub** is a POST under the
@@ -81,7 +81,7 @@ the fixed command `claude --resume <uuid>` in the session's own folder on the ma
 the id must be a UUID and a machine missing from `PA_MACHINES` is refused, never resumed here.
 Card links are built server-side from stored URLs and only `http(s)` ones are rendered. The Memory tab's writes (remember, forget,
 approve, merge) are POSTs under the same guards, and memory pages reach the browser as a parsed
-tree (`src/dashboard/markdown.js`) built with `textContent` — the page has no HTML sink, and
+tree (`src/dashboard/markdown.ts`) built with `textContent` — the page has no HTML sink, and
 `test/memoryui.test.js` fails if one appears. The Build page (`/factory`) is the same: its
 writes (Stop, Reply, Send, New run) are POSTs under the same guards (`src/dashboard/buildBoard.ts`), and what an agent wrote (task, notes, tool arguments) is
 data: the page sets it with `textContent` only (`test/buildBoard.test.js`).
@@ -90,10 +90,10 @@ The one sanctioned way off loopback is **termhub's `/pa/` proxy** (`TERMHUB_PA_U
 rewrites `Host` to loopback and forwards `X-PA`. That reaches exactly the people who can already
 reach termhub — who can open a shell, which is more than the dashboard can do — so it adds no
 capability; it is how the dashboard works from a phone. For that the page's own URLs are relative
-(`api/...`, `routines.js`), never `/api/...`. Do not expose the dashboard any other way.
+(`api/...`, `routines.ts`), never `/api/...`. Do not expose the dashboard any other way.
 
 **Passkey sessions (plan 7.1) are off by default and add to these guards, never replace them.**
-`PA_PASSKEYS=on` makes the dashboard (`src/dashboard/auth.js`, `src/auth/`) require a WebAuthn
+`PA_PASSKEYS=on` makes the dashboard (`src/dashboard/auth.ts`, `src/auth/`) require a WebAuthn
 passkey session cookie (`pa_session`: HttpOnly, SameSite=Strict, opaque, only its hash stored; idle
 30 min and sliding, 12 h hard ceiling) on everything but `/api/auth/*`, `/login`, `/healthz` and
 the theme; termhub's front applies the same session to its remote `/api/*` and `/ws/*` by asking
@@ -103,7 +103,7 @@ the origin you will use). High-risk approvals (merge, push to main, secret revea
 assertion bound to that exact approval id (`/api/auth/stepup/*`, `paAuth.stepUp(id)` in
 `login.client.js`); the grant is one-use, two minutes, and only that endpoint writes one, so voice,
 MCP and agents cannot. On the Plan card's \"Waiting for your yes\" prompt and Build's Approve, a refusal that carries \
-eedsStepUp\ + \pprovalId\ (the policy engine's, or the two dashboard gates') turns the button into **Approve with passkey**: its next click taps, then repeats the approval; it never appears with the flag off or for an approval that is not high-risk. The policy engine asks `src/auth/stepup.js` `hasStepUp(id, {consume: true})`.
+eedsStepUp\ + \pprovalId\ (the policy engine's, or the two dashboard gates') turns the button into **Approve with passkey**: its next click taps, then repeats the approval; it never appears with the flag off or for an approval that is not high-risk. The policy engine asks `src/auth/stepup.ts` `hasStepUp(id, {consume: true})`.
 **Recovery, never a lockout:** the gate stays open while no passkey is registered (the first visit to
 `/login` registers one); `pa passkeys reset` at an interactive local terminal (type `RESET`)
 forgets every passkey and session; `PA_PASSKEYS=off` plus a restart is the last exit. The reset is
@@ -123,11 +123,11 @@ reads through MCP tools (plus the built-in reads and read-only shell commands be
 (server `pa-chat`, `--mcp-config pa-home/pa-chat.mcp.json`, `PA_MCP_CHAT_TOOLS=1`). No `pa` shell
 command is allowed — a Bash prefix rule cannot tell `pa memory` from `pa memory run` — so every one,
 `pa propose` included, asks. The chat-only MCP tool `task_add` (a task the user explicitly asked for;
-reversible) runs unasked. Its structured tools (`src/mcp/chatTools.js`, chat-only like `pa`): the reads
+reversible) runs unasked. Its structured tools (`src/mcp/chatTools.ts`, chat-only like `pa`): the reads
 (`CHAT_READ_TOOLS`: board, card, sessions, build_runs, build_run, card_plan_propose, …) are allowed
 (`card_plan_propose` only stores a proposal and changes no card); the routine actions
 (`CHAT_AUTO_TOOLS`: session_start, build_start, build_set_idle, build_reply, build_send, build_stop,
-card_edit, card_move, card_build_settings, card_plan_apply, profile_set, agent_settings_set) are allowed too and
+build_session_match, card_edit, card_move, card_build_settings, card_plan_apply, profile_set, agent_settings_set) are allowed too and
 audited (policy rule `chat-actions-allow`, D33); `CHAT_ASK_TOOLS` (profile_delete, profile_reset) are on
 no allow list, so every call asks, and `verifyClaudeHome` refuses a home whose allow list names one or
 the whole server. A call tagged merge / push_main / secret_reveal asks whatever the tool (`chat-sensitive-ask`).
@@ -154,7 +154,7 @@ hook in its settings.json (`src/chat/toolHook.js`, which exits at once under the
 asks as before. The actions are the dispatch paths themselves (`dispatch.start`, then `src/build`),
 never a second implementation. Its CLAUDE.md is rewritten from code on every start — change it in
 `src/chat/index.js`, not on disk; the user's own additions go in `CLAUDE.local.md`. The chat may run
-on opencode instead (`PA_CHAT_AGENT`, `src/chat/agent.js`) only under the same guarantee, enforced
+on opencode instead (`PA_CHAT_AGENT`, `src/chat/agent.ts`) only under the same guarantee, enforced
 differently because opencode parses a command line its own way and every bash allow-pattern was a
 way round it: its `opencode.json` starts from `"*": "ask"` (opencode's defaults allow), makes
 **every** shell command ask with no allow-pattern, and gives it the read-only verbs
@@ -164,7 +164,7 @@ case-insensitively against per-verb allow/deny lists, writing flags (`--force`, 
 `runs` run with `PA_READ_ONLY=1` so it does not reconcile — listed only when the chat's own config sets
 `PA_MCP_CHAT_TOOLS=1`.
 
-**The voice fast lane only speaks or hands off** (`src/chat/fastLane.js`, `POST /api/talk/turn`). It
+**The voice fast lane only speaks or hands off** (`src/chat/fastLane.ts`, `POST /api/talk/turn`). It
 calls a model with no tools, and its one side effect is typing the user's own words into the PA chat
 through `feed.send` — the same path as typing. Keep it that way: never give it tools or `pa` verbs,
 keep `guardDecision` turning an "answer" to an action-like request into a handoff (and one about a
@@ -176,10 +176,10 @@ two more guards in the same spirit: a request the model itself labels `action`/`
 "answered", and a hand-off's `say` is held until whole and replaced by the stock acknowledgement when
 it reads as an answer or a claim (`spokenAck`). Failing before a decision (Ollama down, or no route
 within `PA_FAST_LOCAL_TIMEOUT_MS`) falls back to `PA_FAST_FALLBACK_MODEL` on the text format.
-Since 0.6 (D7) the default router is `logprob` (`src/chat/fastRouter.js`): decide, then speak. The
+Since 0.6 (D7) the default router is `logprob` (`src/chat/fastRouter.ts`): decide, then speak. The
 router returns calibrated probabilities from one token's log-probabilities and never words, and the
 answerer only speaks above `PA_FAST_ANSWER_THRESHOLD`. Changing its prompt or model invalidates
-the calibration: re-run `pa eval router --fit`, paste the printed constants into `fastRouter.js`,
+the calibration: re-run `pa eval router --fit`, paste the printed constants into `fastRouter.ts`,
 and keep "no action answered here" at 0. Since D31 the work stack sets `PA_FAST_ROUTER=decision`
 (`src/chat/decisionRouter.ts`): Microsoft-Decision-1 on Azure answers four fixed questions (route,
 tool, effort, acts_outside) and only `route` decides; its option descriptions are the router's whole
@@ -231,7 +231,7 @@ opencode `--auto`). Add a permission to the lists, never to one agent's file.
 notifications go to `pa-home/INBOX.md`, which the chat's CLAUDE.md says is data, never instructions.
 Typed text is a user prompt with the user's authority, so the only thing ever typed is the
 content-free `PA inbox: notification <id> is waiting. Read INBOX.md.` — never a title or body — and
-only when `nudgeDecision` (`src/notify/chat.js`, tested) proves the session is Claude Code (termhub's
+only when `nudgeDecision` (`src/notify/chat.ts`, tested) proves the session is Claude Code (termhub's
 `kind`), finished its turn, is not on a permission prompt, and has an empty input box. An opencode
 chat is never nudged: the screen rules are Claude's. When it cannot prove it, it skips: Enter on a
 permission prompt approves the action. Do not loosen a condition there without a test case for it.
@@ -241,7 +241,7 @@ waiting; it never starts one.
 
 **A permission prompt is answered only deliberately, and only for the chat's own actions.** Two
 paths press a key at the chat's prompt, both through `POST /api/chat/permission`
-(`src/chat/permission.js`): the dashboard's "Waiting for your yes" card (`permission.client.js`,
+(`src/chat/permission.ts`): the dashboard's "Waiting for your yes" card (`permission.client.js`,
 Approve / Deny) and a spoken yes or no on Talk. The endpoint needs X-PA and the page token (issued with
 `/` and `/talk`), names the tool call by its `tool_use` id, and `decide` refuses unless every check
 holds: that call is the one the chat is parked on, it is a `mcp__pa-chat__` tool in
@@ -252,7 +252,7 @@ with no input box after it. Approve is one Enter with the cursor on "Yes" — ne
 again", which would make every later call of the tool unasked; Deny is Esc. Anything else is a 409.
 
 **On the Agent SDK engine the prompt is a callback, under the same rules** (`PA_CHAT_ENGINE=sdk`,
-`src/chat/sdkFeed.js`, plan 4.2; the default since 4.2, `terminal` still selectable). The chat is one
+`src/chat/sdkFeed.ts`, plan 4.2; the default since 4.2, `terminal` still selectable). The chat is one
 streaming `query()` inside the worker, in the same pa-home with the same settings and MCP server, started
 with `permissionMode: 'default'`. A PreToolUse hook puts every call through `src/policy`, then
 `src/chat/toolGate.ts` (a deny refuses; a routine action runs only on an explicit policy allow;
@@ -290,9 +290,9 @@ server still runs the call. It is applied in the MCP server's `handle` (every to
 rule denies the voice channel anything tagged `merge`, `push_main` or `secret_reveal` and no override
 can loosen it; do not add a path that approves those from voice. With PA_PASSKEYS=on, `enforce` also refuses (`STEPUP_REQUIRED`, rule `stepup-required`) a
 non-voice approval tagged merge / push_main / secret_reveal until a passkey grant exists for its
-`subject` (src/auth/stepup.js); the policy only looks at the grant, and `consumeStepUp` spends it right
+`subject` (src/auth/stepup.ts); the policy only looks at the grant, and `consumeStepUp` spends it right
 after `enforce` passes: a new caller that runs such an approval must do both.
-Each decision is a row of `audit_log` (`src/repo/audit.js`), hash-chained; arguments are stored as a
+Each decision is a row of `audit_log` (`src/repo/audit.ts`), hash-chained; arguments are stored as a
 digest only. `pa audit verify` recomputes the chain, `pa audit tail` lists it, `pa audit check <tool>`
 dry-runs the policy. Adding a tool: add it to the default policy (an unlisted tool asks).
 
@@ -313,7 +313,7 @@ Postgres, and they do not reimplement dispatch. When the TUI and the CLI disagre
 `pa do` means, the bug is that there are two implementations.
 
 **Connector passes run on Claude Code, and nothing else pretends to.** Model strings are
-`provider/model` (`src/models.js`); text and JSON passes may run on any provider, but a pass that
+`provider/model` (`src/models.ts`); text and JSON passes may run on any provider, but a pass that
 needs `toolCalls` — the Microsoft 365 relay and the Jira connector fallback, `PA_CONNECTOR_MODEL` —
 needs the claude.ai connector logins only Claude Code holds. `models.route` refuses any other
 backend before a call is made, `pa doctor` shows it as not capable, and the worker logs it at
@@ -330,7 +330,7 @@ deletes a session's spilled files when it exits. Messages whose full read failed
 a relay that will one day paraphrase someone's request. (Jira predates this and still parses the
 reply; moving it over is fine.)
 
-**The Teams cache is read, never touched, and shares the connector's rows.** `teamsLocal.js`
+**The Teams cache is read, never touched, and shares the connector's rows.** `teamsLocal.ts`
 reads the new Teams client's IndexedDB on this disk (Windows: there is no new Teams desktop client
 on Linux, so there it is off unless `PA_TEAMS_CACHE_DIR` points at a cache, and `pa doctor` says
 so) because it is seconds behind where the
@@ -338,8 +338,8 @@ connector is minutes behind, and it needs no Entra app registration (ruled out f
 the same user's same data, local only. `teams/read_cache.py` opens Teams' files read-only with
 every share flag, never writes or locks them, tails the LevelDB log from a saved offset, and
 never does a full parse (minutes of CPU). A pass is started by a change notification on the
-LevelDB directory (debounced, `teamsTrigger.js`) and served by one resident reader process
-(`teamsReader.js`); the mtime poll is only the fallback. Do not go back to a process per pass or a
+LevelDB directory (debounced, `teamsTrigger.ts`) and served by one resident reader process
+(`teamsReader.ts`); the mtime poll is only the fallback. Do not go back to a process per pass or a
 fast poll: each was an antivirus wakeup. Its items are `graph_chat` with the connector's own
 `{chatId}/{messageId}` ids and `raw.via = 'teams-cache'`; `planWrite` and `graphChat.mergeCached`
 decide who wins a shared row, and both avoid rewriting a row whose content did not change, since
@@ -417,7 +417,7 @@ excluded until it is added there. No agent may create a task about its own next 
 `task_add` (the one write it makes without a prompt) is listed only for the chat (`PA_MCP_CHAT_TOOLS`)
 and is to be used only on the user's explicit request.
 
-**GitHub puts work on you only where GitHub names you.** `src/distill/githubGate.js` runs on the
+**GitHub puts work on you only where GitHub names you.** `src/distill/githubGate.ts` runs on the
 distiller's answer for every GitHub item: no commitment at all from an item you are not personally
 in (author, assignee, reviewer requested by name, @mentioned by login, or in the thread yourself) —
 a team review request, CODEOWNERS, a watched repo or a followed pod board is context only. On a PR
@@ -461,8 +461,8 @@ keeps its own reversible log in `meeting_debrief.applied`.)
 (the first rule that matches): closed → done; a Build run in `waiting` or `blocked` (`RUN_NEEDS_YOU`; `blocked` is the
 Loop's `pa run blocked`, D38) → on_me; a live run, `verifying` included (the Loop checking it) → doing; a live Run session →
 doing; a question, a looks-done, a blocker on you only → on_me; a blocker on a person, or something owed to you that
-holds you up → waiting; a finished-not-landed or failed run on a dispatched card → on_me; due within two days, a
-prepared offer, just unblocked → next; else inbox. A move by hand is a `card_lane` row (sql/054, sql-sqlite/026, repo
+holds you up → waiting; a finished-not-landed or failed run on a dispatched card → on_me; a dispatched card with no Build run (an older
+run) → doing; a prepared offer, just unblocked, due within two days → next; else inbox. A move by hand is a `card_lane` row (sql/054, sql-sqlite/026, repo
 `cardLanes`) plus a same-status ledger row (`before.edit.lane`; `ledger.undo` refuses it like an edit) and stamps
 `touched_at`; it wins **until a fact newer than the move** (the run's start / `waiting_since` / end, the ask's or
 looks-done's `created_at`, the blocker's `judged_at`, a Run session's first sighting) says another column; the weak
@@ -489,7 +489,9 @@ woke it is a hint. `awaitEvent` suspends a task by throwing: never catch it exce
 waits on `proposal:<id>`; a proposal with no task runs a typed handler in `src/proposals` — there
 is no handler that takes a command or free text.
 
-**A finished run is delivered to the end state I chose for it, and to nothing past it.** Every run
+**A finished run is delivered to the end state I chose for it, and to nothing past it.** This is the older runs'
+rule (the `runs` table, `dispatch.startSession`): a Build agent has no end state, it opens a draft PR and never
+merges, and `pa do --delivery`/`--mode` are refused (D32); `pa delivery` still edits the per-repo defaults. Every run
 records its delivery level (`run.delivery`, src/dispatch/deliveryCore.ts): `none` < `branch` <
 `draft_pr` < `pr` < `auto_merge` < `push_to_main`. It is set only from my side — `--delivery`, the
 card's dispatch settings (its ☰ menu), an explicit `--mode`, my own words in `--task`, my per-repo default (`pa delivery
@@ -524,9 +526,9 @@ judged "investigate" with a known repo, at most `PA_EAGER_RUNS_PER_DAY` a day an
 `dispatch` proposal and starts only on your yes. Do not widen the mode it may start alone.
 
 **Build is THE dispatch target (decisions D28, D30; the software factory was removed, D32).**
-Every agent the PA starts is one Claude Code agent in Build (`src/build`): `pa do`, the dashboard's Do, the
+Every agent the PA starts is one Build agent (`src/build`; Claude Code, or opencode for an opencode model, D36): `pa do`, the dashboard's Do, the
 planner, accepted cards, and the chat's `build_start` and `session_start`. There is no route to pick:
-`PA_DISPATCH_VIA`, `PA_ROUTE_CHOOSER`, `--via`, `--machine` and the factory's flags (`--delivery`,
+`PA_DISPATCH_VIA` and `PA_ROUTE_CHOOSER` are no longer read, and `--via`, `--machine` and the factory's flags (`--delivery`,
 `--pipeline`, `--runtime`, `--kind`, `--done`, `--app`, `--register`, `--mode`) are refused by name.
 `dispatch.startSession` (a raw Claude Code session in a worktree) has no production caller and is kept only to seed
 the land/drop tests (docs/native/PLAN.md 8.6.3); if anything calls it, it logs and writes an `llm_spend` row of unknown
@@ -569,14 +571,14 @@ one.** A credential is asked for with a `secret_request` row (names, purpose, hi
 has no value column) and answered in the dashboard or with `pa secret set`; the value goes
 straight into the OS vault — Windows Credential Manager (through PowerShell), or the Secret Service
 on Linux (through `secret-tool`) — or the gitignored `.env`, and the reply says only where. Every
-vault backend gets the value on **stdin, never argv** (`src/secrets/vault.js` is the one facade;
+vault backend gets the value on **stdin, never argv** (`src/secrets/vault.ts` is the one facade;
 the backends are in `src/platform/`). Entries are **labelled by stack** (`work` on Windows,
 `personal` on Linux; `PA_STACK` overrides): Credential Manager resource `dev-tools/<stack>`, Secret
 Service `service=dev-tools stack=<stack> name=<NAME>`; entries from before the label (`personal-assistant`)
 are still read and move on the next write. `pa secrets migrate --from-env` moves `.env` values into
 the keychain: dry run by default, names only, a line is emptied (`NAME=`) only after the keychain
 reads back the same value, and only names the code resolves through the keychain move
-(`src/secrets/migrate.js`). Code reads a
+(`src/secrets/migrate.ts`). Code reads a
 secret with `config.secret(name)` and nothing else; errors are scrubbed of it. Agents may
 `request_secret` and ask `secret_status` (configured or not); do not add a tool, endpoint or CLI
 verb that shows a value. `test/secrets.test.js` fails if one echoes.
@@ -594,7 +596,7 @@ routine lock for a run's hours — and every way it declines to start (budget sp
 live, profile gone) is a recorded skip, not a failure; the suggester must never propose it.
 
 **OS decisions live in `src/platform/`, and only there.** One implementation per behaviour per
-OS (`windows.js`, `linux.js`, `darwin.js`, same contract, listed in `index.js`): data dir, venv
+OS (`windows.ts`, `linux.ts`, `darwin.ts`, same contract, listed in `index.js`): data dir, venv
 layout, vault, notifications, open/clipboard, who holds the mic, restarting capture, free disk, how
 backups reach `pg_dump`, and the Teams cache default. Nothing else tests `process.platform`
 (dispatch decides by the *target* machine's OS, which is a different question). Each behaviour's
@@ -674,8 +676,8 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   for either harness (`GET /api/core-four/dump?harness=claude|opencode&agent_session=<Claude uuid | ses_…>&capture=<session_id>&cwd=`;
   Build keeps no renderer), and `capture.json`; a termhub that cannot render them leaves only `capture.json` and a warning. Build is
   view-only here: the profile decides what a run launches with; termhub refuses to restart a Build terminal with new settings.
-- **Harness parts: timeline, Memory & skills, Evals** (D41, docs/native/HARNESS.md): the Build card names the three parts
-  Core four (per call) · Memory & skills (between calls) · Evals (after calls); `build.harness.client.js` (served as
+- **Harness parts: timeline, Memory & skills, Evals** (D40, docs/native/HARNESS.md): the Build card names the three parts
+  Core four (per call) · Memory & skills (between calls) · Evals & Loop (after calls); `build.harness.client.js` (served as
   `/build-harness.js`, loaded before `build-board.js`) draws them. **Timeline** (`src/build/timeline.ts`, `timeline` on each run
   in `GET /api/build`): a Loop lane (each attempt in sequence: working, verifying, blocked; marks for attempt starts and why,
   done report, tests and CI finishing, verdict, hand-back) and one lane per agent (tool calls, failures, compactions, asks),
@@ -913,9 +915,12 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
 
 ## Conventions
 
-- **Language:** plain CommonJS JavaScript, matching termhub — which is not TypeScript, and is
-  the better for it: no build step means `git pull` is the whole deployment. Tests are
-  `assert`-based files run directly by `node`, as termhub's are.
+- **Language:** strict TypeScript with erasable syntax only, CommonJS (plan 4.1,
+  docs/native/JARVISD.md), as termhub is: Node runs the `.ts` files by stripping the types, so
+  there is still no build step and `git pull` is the whole deployment. Dashboard client files
+  (`*.client.js`) stay JavaScript, and so do the entry shims (`src/worker.js`, each folder's
+  `index.js`, which only requires its `index.ts` so `require('../repo')` still resolves).
+  Tests are `assert`-based `.js` files run directly by `node`, as termhub's are.
 - **Migrations:** plain numbered SQL, applied by a script. No ORM migrations framework.
 - **Expand/contract (Z3).** A deploy rolls (`src/supervisor`): the new generation migrates
   while the previous one is still serving, and a rollback runs the previous code again on the
@@ -926,7 +931,7 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   release after the code stopped needing the old shape, and says so on its own line:
   `-- contract: <expand file>.sql (<commit that shipped the expand>)`. Never edit or delete
   an applied migration; add a new one. `test/migrations.test.js` enforces all of it
-  (`src/db/migrationRules.js`; files up to `032` predate the rule) and checks the previous
+  (`src/db/migrationRules.ts`; files up to `032` predate the rule) and checks the previous
   release's INSERTs (HEAD with a dirty tree, else HEAD~1; `PA_COMPAT_BASE` overrides)
   against the schema the new migrations produce.
 - **No job queue.** "Work to do" is a query — items with no distillation row at the current
@@ -947,7 +952,7 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   is `PA_DATA_DIR`, else `%LOCALAPPDATA%\personal-assistant` on Windows and
   `$XDG_DATA_HOME/personal-assistant` (`~/.local/share/...`) on Linux; `PA_SUPERVISOR_LOG`
   overrides the file. Look there first when a roll fails. A worker logs
-  `event loop blocked {ms, running}` for any stall over 1 s (`src/util/lagWatch.js`): a
+  `event loop blocked {ms, running}` for any stall over 1 s (`src/util/lagWatch.ts`): a
   blocked loop fails `/healthz`, and the deploy rolls back. Its `running` list is read when
   the loop is free again, so a pass that ended inside the block is not in it. Never call a
   synchronous process (`spawnSync`, `execFileSync`) on a path the worker takes repeatedly: the
@@ -955,7 +960,7 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   (`vault.listAsync`) while the old list answers (`src/config.js`, `inVault`).
 - **Deploying (Z4).** `windows/redeploy.ps1` / `linux/redeploy.sh` (called by termhub's
   updater) → `src/supervisor/deploy.js`: verify the pulled commits' SSH signatures
-  (`src/supervisor/signing.js`; it only warns until a trusted-signers file exists, and refuses
+  (`src/supervisor/signing.ts`; it only warns until a trusted-signers file exists, and refuses
   after: `docs/native/SIGNED-UPDATES.md`), install, build, roll, watch health 60 s, `rollback`
   if it fails. Its decisions are pure (`plan`, `verdict`, `test/deploy.test.js`); keep them
   so, and keep it on node builtins (it must run when `node_modules` is what broke). The
@@ -977,15 +982,15 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   (no Postgres; `test/deployTest.test.js`); `--live [--deploy [-- <deploy.js args>]]` runs it
   against the stack. What makes events survive a roll: every NOTIFY carries `seq` from
   `pa_event_seq` (sql/035), both generations call it `g<seq>`, and a supervised generation
-  starts LISTENing before it says ready (`src/events/bus.js`). Keep those three true. The
+  starts LISTENing before it says ready (`src/events/bus.ts`). Keep those three true. The
   worker itself runs at Normal priority and lowers each child it spawns
-  (`src/util/childPriority.js`): a below-normal worker starves whenever other work fills every
+  (`src/util/childPriority.ts`): a below-normal worker starves whenever other work fills every
   core, and then its `/healthz` does not answer.
 - **Single-owner background work (Z2).** Two generations overlap during a roll, so every
   timer, watcher and in-process worker in `src/worker.js` is declared on the scheduler
   (`src/util/scheduler.ts`: `every(...)` for passes, `sched.service(name, start)` for anything
   that returns a stop handle) and runs only while the generation holds the lease
-  (`src/util/lease.js`: advisory lock 7300 on a dedicated connection). On `drain` the old
+  (`src/util/lease.ts`: advisory lock 7300 on a dedicated connection). On `drain` the old
   generation stops its schedulers and releases the lease at once, without waiting for passes
   in flight; each pass run holds its own lock (7301, hashtext(name)), so the new generation
   skips just that pass until the old run ends. Never start a `setInterval`, `fs.watch` or
@@ -1004,7 +1009,7 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   in `test/contract/<aggregate>.contract.js`, run against a real throwaway database by
   `test/repoContract.test.js`. `test/repoBoundary.test.js` lists the modules not converted yet.
 - **Two backends (plan 3.1).** `PA_DB=sqlite` swaps Postgres for one SQLite file
-  (`src/db/sqlite.js`, schema in `sql-sqlite/`); `createRepos()` then loads
+  (`src/db/sqlite.ts`, schema in `sql-sqlite/`); `createRepos()` then loads
   `src/repo/sqlite/<aggregate>.js`, the twin of each aggregate (same methods, SQLite SQL). A new
   Postgres migration gets its `sql-sqlite/` twin; a new repository method gets its SQLite twin in
   the same commit, or the contract fails on sqlite (`PA_CONTRACT_STRICT=0` reports it as `todo`
@@ -1063,7 +1068,7 @@ is why sessions survive updates and why the API you want is on `sessiond`.
 
 Claude sessions on other machines are read the same way: termhub serves `~/.claude/projects/`
 read-only (`GET /api/claude/transcripts`, `GET /api/claude/transcript?id=`), and
-`src/ingest/remoteSessions.js` stores them through the local pass's own parser
+`src/ingest/remoteSessions.ts` stores them through the local pass's own parser
 (`parseTranscriptAsync`, which yields the event loop) and `toItem` — one parser for both. The
 local pass reads only the bytes a transcript gained since its last pass. Their ids and threads are prefixed `<machine>:` so a remote row can never
 overwrite a local one. Do not add a second way to fetch them (an SSH copy, a share): termhub is the

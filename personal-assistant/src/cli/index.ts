@@ -57,6 +57,9 @@ const HELP = `pa — your context layer
                                      card changes proposed together, approved once (pa help task)
     pa card edit <id> [--title "…"] [--details "…"] [--due when|--no-due] [--project name] [--note "…"] [--reason "…"]
                                      change a card in place (keeps its id, source and history; pa help task)
+    pa card settings <id> [--profile p] [--model m] [--effort e] [--cost-cap usd] …  what the card's next Build run starts with
+    pa card move <id> inbox|next|doing|on-me|waiting|done|auto [--waiting-on "<who>"] [--follow-up <when>]
+                                     put a card in a Plan kanban column; block|unblock are shortcuts (pa help task)
     pa page list|show|import|export|doing|publish  a plan with a map and tasks, one JSON file; on the
                                      dashboard at /pages/<slug>, publishable to claude.ai (pa help page)
     pa policy [close [--teams] [--apply]]  which sources create tasks; close cards the policy would not have made
@@ -64,7 +67,7 @@ const HELP = `pa — your context layer
     pa ledger reconcile [--dry-run] [--id N,..] [--limit N]
                                      judge open commitments against newer items now
     pa ledger undo <transition-id>   take back one status change
-    pa propose <id>|--task "…" [--repo p] [--model m]  put the work on a card (dashboard → On me) instead of starting it
+    pa propose <id>|--task "…" [--repo p] [--model m]  put the work on a card (Plan → Next, "ready to start") instead of starting it
     pa proposals                     what the assistant prepared or asks, waiting for you
     pa answer <id> yes|no|<option>|<when>  answer one; <when> on a follow-up question: 5m, 2h, 2d, tomorrow 3pm, mon, 2026-11-10 14:00
     pa delivery [list] | set <owner/name> <level> | clear <owner/name>  per-repo default end state
@@ -73,8 +76,9 @@ const HELP = `pa — your context layer
     pa notify ack <id>|all           mark read; it leaves the PA chat's INBOX.md
     pa notify feedback <id> up|down|clear  more or fewer interruptions of that kind
     pa notify weights | digest       per-kind weights · what the next digest would say
-    pa do --task "..." [--mode m] [--repo p]
-    pa runs [--all]                 live and recent runs
+    pa run list|status|reply|send|stop|budget …  Build agents: watch, answer, stop (pa help run)
+    pa run sessions | match …       Run sessions opened by hand in termhub, and the Plan card each works on
+    pa runs [--all]                 the older runs (Claude sessions in a worktree): live and recent
     pa runs stats [--days 90]       which route works for which kind of task: outcomes, cost
     pa attach <run>                 print (and open) the termhub URL for a run
     pa say <run> <text...>          type at a running session without leaving the CLI
@@ -605,7 +609,7 @@ const commands: Json = {
     if (!row) return out('already offered');
     out(`proposal ${row.id} · ${row.title}`);
     printOffer({ body: row.body, payload: row.payload }, { preview: false });
-    out(`\nOn the dashboard under On me, or: pa answer ${row.id} yes`);
+    out(`\nOn Plan in Next (ready to start), or: pa answer ${row.id} yes`);
   },
 
   async delivery(args: any) {
@@ -1164,7 +1168,7 @@ const commands: Json = {
     pa eval run [--retriever search] [--k 10] [--threshold x] [--judge] [--misses]
     pa eval router [--repeat 3] [--fit] [--misses] [--model local/x] [--router decision]   the voice fast lane's router: accuracy, latency
     pa eval answerer [--repeat 2] [-v] [--model local/x]   its answerer: right day, every meeting, titles as titles
-    pa eval build --profiles a,b[,model:effort] [--runs ids|--since d|--last N] [--budget-usd X] [--yes]   replay finished Build runs on profiles, scored (dry run without --yes; pa eval build --help)
+    pa eval build --profiles a,b[,model:effort] [--runs ids|--since d|--last N] [--budget-usd X] [--yes]   replay finished Build runs on profiles, scored (dry run without --yes; pa eval build help)
     pa eval build --report [--eval id] [-v]    its results: pass rate, median cost and wall time per profile
   retrievers: ${ev.retrievers.names().join(', ')}`);
   },

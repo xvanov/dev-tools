@@ -30,15 +30,15 @@ before you have opened them. You read it, edit it, and send it.
  Teams ask  ──┐
  email       ─┤                                                    ┌─► pa brief   (what's on me)
  meeting     ─┼──►  ingest ──► distill ──►  commitments  ──────────┼─► pa do 42   (dispatch)
- GitHub/Jira ─┘                              (Postgres)            └─► pa draft 7 (reply back)
+ GitHub/Jira ─┘                         (SQLite or Postgres)       └─► pa reply 42 (reply back)
  your own                                         │
  Claude                                           ▼
- sessions                           dispatcher ──► git worktree
-                                                 + BRIEF.md
-                                                 + termhub session running `claude`
+ sessions                         Build agent ──► git worktree on a new branch
+                                                 + its prompt (src/build/agent-prompt.md)
+                                                 + termhub session running `claude` or `opencode`
                                                        │
-                              steer with `pa say` ─────┤
-                              or attach in termhub ────┘
+                              steer with `pa run send` ┤
+                              or open it in termhub ───┘
 ```
 
 Four decisions carry most of the design:
@@ -48,8 +48,8 @@ Four decisions carry most of the design:
   re-run, not re-reading a year of email.
 - **Distilled rows, not chunks.** Retrieval answers "find me passages about billing". "What did
   I promise seven people this week" needs a table with a `due` column.
-- **Modes are enforced, not requested.** A `local` run's worktree has its push URL pointed at a
-  dead host. The agent cannot push, whatever its brief says.
+- **Done is checked, not claimed.** A Build agent opens a draft PR and never merges; its "done"
+  counts only once code has checked it (the repo's tests and CI on the pushed commit, the Loop).
 - **Nothing is sent without you.** There is no send code at all: an approved draft opens,
   already written, in Teams or Outlook, and you press Send there.
 
@@ -130,7 +130,7 @@ sudo -u postgres psql -c "create role pa login password '<random>'"
 sudo -u postgres createdb -O pa -E UTF8 --locale=C -T template0 pa_personal
 sudo -u postgres psql -d pa_personal -c 'create extension vector' -c 'create extension pg_trgm'
 # .env: PA_DATABASE_URL=postgres://pa:<random>@127.0.0.1:5432/pa_personal and PA_PG_TOOLS=native
-node src/db/migrate.js && linux/install.sh --skip-db --no-audio --start
+node src/db/migrate.ts && linux/install.sh --skip-db --no-audio --start
 ```
 
 The extensions are created as the superuser because the `pa` role cannot; the first migration's
@@ -211,10 +211,10 @@ does not have. So the worker also reads Teams where Teams itself keeps it: the n
 is a WebView2 app that writes every chat and channel message it shows into Chromium IndexedDB on
 your disk, a second or two after it arrives.
 
-Nothing polls for it. `src/ingest/teamsLocal.js` asks Windows to report changes to that
+Nothing polls for it. `src/ingest/teamsLocal.ts` asks Windows to report changes to that
 directory (`fs.watch`, i.e. ReadDirectoryChangesW: no file is opened or stat'ed to find out),
 waits until a write burst has been quiet for 300 ms (never more than 1.5 s after it began;
-`src/ingest/teamsTrigger.js`), and then asks `teams/read_cache.py` to read the LevelDB
+`src/ingest/teamsTrigger.ts`), and then asks `teams/read_cache.py` to read the LevelDB
 write-ahead log *from where the last pass stopped* — a few KB, about 20 ms. LevelDB's new tables
 are read only once the log the last pass read is gone (it rotated): until then they are
 compactions of what was read already, and a burst of them (2 MB each) used to cost 3–9 s a pass.
@@ -301,7 +301,7 @@ A roll waits up to 180 s for the new worker to be ready and up to 30 s for the o
 requests to finish; open event streams and WebSockets are closed and reconnect to the new one.
 A new worker that crashes or never gets ready is killed and the old one keeps serving (the roll
 exits non-zero); a serving one that dies while a standby is kept is replaced by the standby.
-Background passes move with a lease (Z2, `src/util/lease.js`): the old generation hands them
+Background passes move with a lease (Z2, `src/util/lease.ts`): the old generation hands them
 over on drain, the new one takes them within a second. The supervisor loads no worker code, so
 a deploy restarts it only when `src/supervisor/index.ts` itself changed.
 
@@ -363,7 +363,7 @@ Every button shows that it is working and then what happened. Typing to the PA c
 its **Text** mode ([below](#asks-text-mode-and-the-chat-api)); an old `#chat` link goes there.
 
 **Every card says where it came from and why it is there.** Cards on the board carry a row of links built from what ingest stored, with
-no model in the loop (`src/dashboard/links.js`, `cards.js`): the Teams message, mail, PR, Jira issue
+no model in the loop (`src/dashboard/links.ts`, `cards.ts`): the Teams message, mail, PR, Jira issue
 or board item it was read from; a Teams chat with the person and their GitHub; the repo; GitHub
 PRs, issues, branches, repos and Jira issues named in the message or the next few messages of its
 thread; a run's PR; and, on a card that looks done, the item that suggests it is settled. A card read from
@@ -380,10 +380,10 @@ reply, the PR, a meeting chat — and a message with a numbered list used to bec
 point plus one for the whole list. Three things keep that to one card:
 
 - *Distillation*: a message that asks for or promises a set of things gives one commitment whose
-  summary names the set and whose detail lists the items (a prompt rule; `src/distill/lists.js`
+  summary names the set and whose detail lists the items (a prompt rule; `src/distill/lists.ts`
   collapses an umbrella-plus-items or item-per-list-line answer if the model still splits). New
   items only — the prompt version was not bumped, so history is not re-distilled.
-- *The duplicate pass* (`src/commitments/dedupe.ts`, pure half `semantic.js`, every three minutes,
+- *The duplicate pass* (`src/commitments/dedupe.ts`, pure half `semantic.ts`, every three minutes,
   `PA_DEDUPE=0` turns it off): each new open commitment is embedded (summary + detail, stored in
   `commitment_vector`) and paired with open commitments of the last 60 days from **any** thread,
   source or person — cosine ≥ 0.60, or ≥ 0.38 in the same conversation (a Teams draft counts as
@@ -456,7 +456,7 @@ commented in it. Anything else — a team review request, a watched repo, an una
 pod board you follow — is context: its facts are kept, its commitments are not. On a PR you did
 not write, the work it plans ("frontend in a follow-up PR") is its author's, owed to you at most,
 and if you are only a reviewer what you owe is the review. That is checked in code after the model
-answers (`src/distill/githubGate.js`), not asked of it.
+answers (`src/distill/githubGate.ts`), not asked of it.
 
 Asks from Teams and mail close the same way once you have answered them yourself
 (`src/commitments/replyClose.ts`, every five minutes, `PA_REPLY_CLOSE=0` turns it off). An open
@@ -493,7 +493,7 @@ owes you in chat or mail, its card under **Waiting on others** asks when to foll
 `tomorrow 3pm`, `today 17:00`, `3pm`, `mon`, `next fri 2pm`, `next week` or
 `2026-11-10 14:00` (and a date-time picker), previewed before you set it (`GET /api/when`), or
 **Keep, but don't remind me** — it stays open and is never chased. **Not needed — close it** on that
-card closes the ask instead (it moves to Done). The parser is `src/util/when.js` (pure,
+card closes the ask instead (it moves to Done). The parser is `src/util/when.ts` (pure,
 `test/when.test.js`); a typed time is taken literally and stored in canonical form (`5m`,
 `at:<ISO>`), the fixed 4h/1d/2d/1w answers still keep to working hours, and one it cannot read is
 refused, never guessed. The span you last gave for that person (an hour or more; not "don't remind
@@ -516,7 +516,7 @@ gets no card. **Blocked — on me** is also where the assistant asks what
 only you know (which repo?). `pa proposals` / `pa answer <id> yes|no|<option>|<when>`
 (`pa answer 109 tomorrow 3pm`) do the same from the terminal, and `pa doctor` counts tasks by state.
 
-**Model spend is recorded and capped per day** (`src/budget.js`). Every model call — `claude -p`
+**Model spend is recorded and capped per day** (`src/budget.ts`). Every model call — `claude -p`
 or the API — leaves an `llm_spend` row: when, which pass (`purpose`: distill, reconcile,
 reply-close, draft, memory-*, meeting-brief, debrief, connector, ...), model, backend, cost,
 tokens, duration and whether it worked; never any prompt or reply text. The CLI reports its own
@@ -588,7 +588,7 @@ reason recorded (`draft.closed_reason`).
   `memory.people_distinct` setting) so it is never suggested again.
 
 Pages are written by a model from other people's mail and chat, so the page never renders them
-as HTML: the server parses the markdown into a tree (`src/dashboard/markdown.js`) and the browser
+as HTML: the server parses the markdown into a tree (`src/dashboard/markdown.ts`) and the browser
 builds it with `textContent`, like everything else on the page.
 
 ```
@@ -613,18 +613,14 @@ pa proposals                    prepared actions and questions waiting on you
 pa answer 3 yes                 answer one (yes, no, or one of its options)
 pa dashboard                    serve the web page without the worker
 
-pa do 42 --mode mr              dispatch to a Claude Code session in its own worktree
-pa runs                         what's in flight
+pa do 42 --profile quick-fix    start a Build agent on it, in its own worktree on a new branch
+pa run list                     Build agents in flight (pa run status 7: one, with its Loop)
 pa run reply 7 --answer q1=sqlite --answer q2=no   answer a Build agent's batched decisions (Build board: one Decisions card;
                                    the agent asks with `pa run ask --q "…" --option a --option b --q "…"`; waiting is off its time cap)
-pa say 7 "use the existing helper"
-pa attach 7                     open the session in termhub
-pa review 7 [--diff]            what it changed
-pa land 7                       push, and open a draft PR (gh) if the mode allows
-pa do 959 --delivery auto_merge --pipeline solo   end state + pipeline, chosen by you
-pa propose 959                  the same on a card: brief, end state and criteria shown before the yes
-pa delivery set acme/widget pr  a repo's default end state when you say nothing
-pa drop 7                       kill the session, remove the worktree
+pa run send 7 "use the existing helper"   type into its session
+pa propose 959                  the same on a card: the task, repo and model shown before the yes
+pa runs                         the older runs (Claude sessions started before Build): pa say, attach,
+                                review [--diff], land, drop still manage them
 
 pa draft 7                      a report on a run, from the ask and the actual diff
 pa reply 42                     a reply to the ask behind commitment 42
@@ -679,7 +675,7 @@ pa repos hide OpenHands           off the Repos tab (unhide puts it back)
 Your edits live in their own columns (`project.manual`, `hidden`, `corrected` aliases) and every
 reader lays them over the synced values: **manual always wins**, and sync never writes them.
 
-The resolver (`src/projects/resolve.js`) resolves against the registry: besides a repo's name,
+The resolver (`src/projects/resolve.ts`) resolves against the registry: besides a repo's name,
 forge path, clone and aliases, the folders it is known by on every machine (a session on
 `mv-automated-vm` in `C:\source\mv-assistant` is evidence for `mv-assistant`) and its older forge
 paths (a GitLab original). The evidence rule is unchanged: a repo is linked only when the item's
@@ -698,7 +694,7 @@ what, who knows what, how someone likes to work, what was decided, where a proje
 how you yourself work. It is built in four passes, all queries over marker tables like
 distillation:
 
-1. **Claims** — a separate pass (`src/memory/extract.js`, a cheaper model than distillation,
+1. **Claims** — a separate pass (`src/memory/extract.ts`, a cheaper model than distillation,
    several items per call) reads each item and writes *claims*: one sentence about a subject, with
    the **verbatim quote** it came from. A quote that is not in the item is dropped; one that is
    only nearly there is kept as `pending_review` and not believed. Automated noise and
@@ -889,6 +885,10 @@ pa meeting discard <debrief-id>...   the same for debriefs you name
 
 ### Dispatch modes
 
+**Gone since D32** (`pa do --mode` is refused; a Build agent opens a draft PR or writes a report, and a
+read-only profile such as `research` is what a `plan` run was). The table is what the older runs in the
+`runs` table were started with, which `pa runs` still shows:
+
 | Mode | May | Stops before |
 |---|---|---|
 | `plan` | read, write a plan | changing any file |
@@ -934,14 +934,14 @@ The same primitive is available to other code: `runCommand(machine | null, argv,
 → `{code, stdout, stderr}` in `src/dispatch/exec.ts` (`null` is this machine). A timeout is code
 124, a missing program 127; it rejects only when the command could not be put to the machine at
 all (unknown name, termhub down or too old). `pa say`, `pa attach`, `pa runs` and
-`pa drop` work as for a local run; `pa review`, `pa diff` and `pa land` run git on this disk, so
+`pa drop` work as for a local run; `pa review` (with or without `--diff`) and `pa land` run git on this disk, so
 for a remote run they point you at the session instead, and `pa drop` leaves the worktree on that
 machine for you to remove. **Context** on the dashboard shows the ask, its thread and its runs
 before you dispatch.
 
 **Sessions on those machines are ingested too.** Every five minutes the worker reads each
 `PA_MACHINES` machine's Claude Code transcripts through its termhub (`GET /api/claude/transcripts`,
-read-only; `src/ingest/remoteSessions.js`) and stores them as `claude_session` items exactly as
+read-only; `src/ingest/remoteSessions.ts`) and stores them as `claude_session` items exactly as
 local ones, with `raw.machine` set, the id and thread prefixed `<machine>:` and the subject ending
 `(on <machine>)` — so a remote run's work is evidence like any other. Only new or changed
 transcripts touched in the last week are fetched (a first pass once turned a machine's history back to August into 79 stale to-dos); each machine has its own cursor, `claude_session@<machine>`, and a machine
@@ -1214,7 +1214,7 @@ accept — and a rejected one is never proposed again.
 ### Attention: pushes, digests and your thumbs
 
 Everything the assistant says lands in **From the assistant** on the Today tab. Whether it also
-*interrupts* you is decided by the interrupt budget (`src/notify/budget.js`, pure and tested):
+*interrupts* you is decided by the interrupt budget (`src/notify/budget.ts`, pure and tested):
 
 | Priority | Pushed (toast + PA chat) when | Otherwise |
 |---|---|---|
@@ -1430,7 +1430,7 @@ and memory then rebuild from the items by themselves.
 ## Models and providers
 
 Every pass that calls a model picks it with its own variable, and the value is a **model string**
-(`src/models.js`):
+(`src/models.ts`):
 
 | String | Goes to |
 |---|---|
@@ -1513,7 +1513,7 @@ start of every turn, tell you what is new, and offer the `pa` command that answe
 answer in place: "yes, close it" becomes `pa ledger looks-done 33 --yes`. When the session is
 provably idle, the worker also rings the bell by typing one fixed line,
 `PA inbox: notification 123 is waiting. Read INBOX.md.`, and pressing Enter. Two rules make that
-safe (`src/notify/chat.js`):
+safe (`src/notify/chat.ts`):
 
 - **The typed line carries no content.** Typed text is a prompt with *your* authority, and
   notification titles quote other people; in `INBOX.md` the same words are data the chat is told
@@ -1599,7 +1599,7 @@ same through termhub's `/pa/` proxy from a phone.
   same prompt as a "Waiting for your yes" card with Approve and Deny. Any other prompt (a shell command,
   an edit) is answered in termhub. "Jarvis, sleep", "stop listening", "go to sleep" or "shut down" puts it
   back to waiting for the wake word; with the wake word off, the same phrases turn the mic off.
-- **The fast lane ("System 1", `src/chat/fastLane.js`).** The PA chat takes 3–5 s before it says
+- **The fast lane ("System 1", `src/chat/fastLane.ts`).** The PA chat takes 3–5 s before it says
   anything; a person answers within a second. So each spoken turn first goes to a quick model
   (`PA_FAST_MODEL`, default `local/llama3.2:3b` in Ollama) that sees a compact snapshot of your day
   (the clock, open asks with the most pressing few, the next day's meetings, live runs, waiting
@@ -1629,7 +1629,7 @@ same through termhub's `/pa/` proxy from a phone.
   - Measured (Nov 2026, this laptop, 24 utterances): llama3.2:3b routes 23 of 24 (the miss is a safe
     hand-off), decides in 276 ms median and says its first word at 361 ms. `azure/pa` decides in
     0.4–1.4 s; `cli/claude-haiku-5-5` takes 1.8–3.7 s (a `claude -p` process per turn).
-  - **Decide, then speak** (the default, `PA_FAST_ROUTER=logprob`, `src/chat/fastRouter.js`). The
+  - **Decide, then speak** (the default, `PA_FAST_ROUTER=logprob`, `src/chat/fastRouter.ts`). The
     router writes no words: one call to the local model, one generated token, answering a fixed
     question, "A (answer here), B (hand off, needs a lookup) or C (an action)?". The token's top
     log-probabilities are calibrated (temperature plus a per-class bias) into `p(answer_here)`,
@@ -1756,7 +1756,7 @@ action prompt shows its **Approve** / **Deny** card (`permission.client.js`, the
 Plan). Both modes talk to **the same live session**, not to a new `claude -p` per message, so
 typing, speaking, and typing in termhub are one conversation. Enter sends, Shift+Enter is a new
 line; the line under the messages shows what it is doing ("searching your history…"), and **open
-the session** jumps to it in termhub (`src/chat/feed.js`):
+the session** jumps to it in termhub (`src/chat/feed.ts`):
 
 - **In:** the text is typed into the session through termhub (`POST /api/sessions/:id/input`,
   then Return as its own keystroke). No session running? `ensureSession()` starts one and the
@@ -1833,7 +1833,7 @@ and **Map** (the architecture page). The older names stay in code, URLs and stor
 also answers `/ask`, `/plan`, `/build` and `/map`, and termhub `/run` and `/meter`.
 
 There is no header bar. Each page shows only its one thing, full width (Ask the face, Plan the
-board, Build the jobs, Run the terminal), plus a small **»** in the top-left corner.
+board, Build the runs, Run the terminal), plus a small **»** in the top-left corner.
 It opens a panel on the left: first the navigation, **1 Ask · 2 Plan · 3 Build · 4 Run · 5 Meter ·
 6 Map** (**Alt+1..6** from anywhere, the terminal included) with
 the theme toggle (system → light → dark, remembered per browser), then that page's own controls:
@@ -1865,12 +1865,13 @@ Implemented once in `theme.css` (`.jside`, `.jpanel-nav`, `.jx-frames`) and `nav
   and there the switcher shrinks to a small tab in the corner that opens on hover or a tap.
 
 **The Build page** (`/factory`, the route kept its old name; `src/dashboard/factory.ts`, `factory.html`,
-`build.board.client.js`, `src/dashboard/buildBoard.ts`) shows one card per Build agent run: state, model, cost against its
-cap, tokens, result, branch, the agents' lanes with their last tool calls, the messages with a reply box on an open
-question, **Open in termhub** and **Stop**; the settings panel holds the subscription limits, today's agent count and
-spend, and a **New run** form (task, model, optional repo). On the board, a card that can be started has a **☰**
-beside Do: its menu holds the card's Build settings (model, cost cap, wall-clock cap), each marked default or set on this
-card, with a reset; a change is saved at once (`POST /api/commitments/<id>/build-settings`) and Do sends nothing of its own.
+`build.board.client.js`, `build.harness.client.js`, `src/dashboard/buildBoard.ts`) shows one card per Build agent run: state,
+model, cost against its cap, tokens, result, branch, its Loop, the harness parts and timeline, the agents' lanes with their last
+tool calls, the messages with a reply box on an open question, **Open in termhub** and **Stop**, with child runs nested under
+their parent; above the runs, the Run sessions and the **Evals & Loop** summary. The settings panel holds the subscription
+limits, today's agent count and spend, a link to **Agent settings** (`/agents`) and a **New run** form (task, model,
+optional repo). On the board, a card that can be started has a **☰** beside Do: its menu holds the card's Build settings
+(profile, model, effort, cost cap, time cap, idle after, second opinion), each marked default or set on this card, with a reset; a change is saved at once (`POST /api/commitments/<id>/build-settings`) and Do sends nothing of its own.
 The software factory's job board that used to live here was removed in D32.
 
 The colours, type and shapes are tokens in `src/dashboard/theme.css` (served at `/theme.css`);
@@ -1889,43 +1890,49 @@ src/config.js        every knob, resolved once
 src/ingest/          Microsoft 365 mail/calendar/Teams (connector), the Teams local cache, GitHub, Jira, Claude sessions (this machine and, through termhub, the others), audio episodes
 src/distill/         the extraction prompt, identity resolution, the pass itself
 src/projects/        the project ↔ repo table and the scorer that guesses
-src/repos/           the repo registry: sources (clones, GitHub, sessions, raven), merge rules (merge.js, pure), profiles
+src/repos/           the repo registry: sources (clones, GitHub, sessions, raven), merge rules (merge.ts, pure), profiles
 src/search/          hybrid retrieval: full text + vector + people named, fused, Cohere-reranked
 src/eval/            retrieval eval: metrics, retriever registry, case seeding, runs
 src/memory/          claims with evidence, consolidation, people/project pages, nightly dream
 src/recall/          multi-hop recall over items, claims and pages, one rerank
 src/brief/           what `pa brief` prints
 src/meetings/        pre-meeting briefs: classify, gather evidence, learn from transcripts, notify;
-                     post-meeting debriefs (debrief.js, pure half in debriefCore.js)
-src/commitments/     closing chat and mail asks you answered yourself (replyClose.js, pure half in replyCloseCore.js);
-                     the cause-and-effect paragraph on cards (context.js, pure half in contextCore.js);
-                     the cross-thread duplicate pass (dedupe.js, pure half in semantic.js)
-                     which sources may create tasks (sourcePolicy.js) and closing what it would not have made (policyClose.js);
-                     tasks you ask for (request.js: pa task add, the chat's task_add, the board's + task)
+                     post-meeting debriefs (debrief.ts, pure half in debriefCore.ts)
+src/commitments/     closing chat and mail asks you answered yourself (replyClose.ts, pure half in replyCloseCore.ts);
+                     the cause-and-effect paragraph on cards (context.ts, pure half in contextCore.ts);
+                     the cross-thread duplicate pass (dedupe.ts, pure half in semantic.ts)
+                     which sources may create tasks (sourcePolicy.ts) and closing what it would not have made (policyClose.ts);
+                     tasks you ask for (request.ts: pa task add, the chat's task_add, the board's + task);
+                     the Plan kanban column of each card (lanes.ts)
 src/dashboard/       the loopback web page: today, next meeting, replies, runs, secret requests, and the Memory, Routines and Repos views; Ask's voice and text page;
-                     each card's links to its source, person, repo and session (links.js pure, cards.js);
+                     each card's links to its source, person, repo and session (links.ts pure, cards.ts);
                      /talk, the voice page (talk.html + talk.page.js; talk.core.js pure; talk.voice.js its onnxruntime-web models and Kokoro playback;
-                     voiceCapture.js + micWorklet.js copied from termhub; talk.js serves it and proxies to whisper and the voice service);
+                     voiceCapture.js + micWorklet.js copied from termhub; talk.ts serves it and proxies to whisper and the voice service);
                      theme.css + nav.js, the design system and layer switcher every layer shares (canonical; termhub copies them)
-src/secrets/         secret and login requests; the OS keyring facade (vault.js; stdin only)
-src/platform/        every OS decision: windows.js, linux.js, darwin.js behind one contract (index.js)
+src/secrets/         secret and login requests; the OS keyring facade (vault.ts; stdin only)
+src/platform/        every OS decision: windows.ts, linux.ts, darwin.ts behind one contract (index.js)
 src/routines/        cron parser, the typed action registry (repo_sync, prompt_report, build_run), runs, suggestions
-src/chat/            the PA chat session's home (index.js, agent.js) and its stream for Ask's voice and text modes (feed.js; transcript.js pure); the voice fast lane (fastLane.js)
+src/chat/            the PA chat session's home (index.js, agent.ts) and its stream for Ask's voice and text modes (feed.ts; transcript.ts pure); the voice fast lane (fastLane.ts)
 src/notify/          notifications: toasts, the interrupt budget, digests, feedback weights, the PA chat inbox
-src/llm.js           model calls: Anthropic API, `claude -p`, or an OpenAI-compatible provider
-src/models.js        model strings, which backend each pass uses, and what it can do (pa doctor)
-src/agentCli.js      claude | opencode command lines for the chat (src/chat/agent.js) and runs (src/dispatch/agent.ts)
-src/budget.js        model spend: one llm_spend row per call, the daily cap on discretionary work
-src/backup.js        nightly pg_dump, restore, re-ingest
+src/llm.ts           model calls: Anthropic API, `claude -p`, or an OpenAI-compatible provider
+src/models.ts        model strings, which backend each pass uses, and what it can do (pa doctor)
+src/agentCli.ts      claude | opencode command lines for the chat (src/chat/agent.ts) and runs (src/dispatch/agent.ts)
+src/budget.ts        model spend: one llm_spend row per call, the daily cap on discretionary work
+src/backup.ts        nightly pg_dump, restore, re-ingest (backupSqlite.ts: the same for the SQLite store)
+src/build/           Build: one agent per task (Claude Code or opencode), profiles and recipes, the Loop, run trees,
+                     the secrets guard, tracking, heartbeat, Run sessions, the harness views; agent-prompt.md
 src/dispatch/        start() (hands to src/build), offers (offer.ts), and for older runs worktrees, briefs,
                      termhub sessions, modes, landing; `pa runs stats` (stats.ts, routeCore.ts)
 src/draft/           reply drafting, auto-drafts, and delivery links (never sends)
-src/mcp/server.js    the recall server: read-only, plus remember and request_secret, which only ask
+src/mcp/server.ts    the recall server: read-only, plus remember and request_secret, which only ask;
+                     chatTools.ts, the PA chat's own structured tools (board, card, build_*, card_*, profile_*)
+src/repo/            the repository layer: every SQL statement, one module per table group (SQLite twin in repo/sqlite/)
 src/worker.js        the periodic passes
 audio/               capture and trim/transcribe (Python); devices_linux.py asks PipeWire/PulseAudio
 voice/               the local voice service: Kokoro TTS and smart-turn on 127.0.0.1:47830 (server.py), selftest.py
 teams/               the Teams local-cache reader (Python, its own venv)
-sql/                 numbered migrations
+sql/                 numbered migrations (Postgres)
+sql-sqlite/          the same for the SQLite store
 windows/             install, install-voice (the local voice stack), and the WSL Postgres provisioner
 linux/               install.sh, install-voice.sh, the native Postgres provisioner, systemd user units
 ```

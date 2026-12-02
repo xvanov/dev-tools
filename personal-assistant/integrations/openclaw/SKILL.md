@@ -1,6 +1,6 @@
 ---
 name: pa
-description: The user's personal context layer. Use for anything about what they owe people, what people owe them, what was said in a meeting or thread, which repo a piece of work belongs to, or to dispatch work to a Claude Code session. Triggers - "what's on me", "what did X ask", "brief me", "take that on", "dispatch", "what did we decide about", "who is X", "draft a reply".
+description: The user's personal context layer. Use for anything about what they owe people, what people owe them, what was said in a meeting or thread, which repo a piece of work belongs to, or to hand work to a Build agent. Triggers - "what's on me", "what did X ask", "brief me", "take that on", "dispatch", "what did we decide about", "who is X", "draft a reply".
 ---
 
 # pa — the context layer
@@ -41,43 +41,36 @@ the same way resolves silently. Offer this whenever the user says the repo is wr
 ## Dispatching work
 
 ```
-pa do 42 --mode mr          # from a commitment
-pa do --task "..." --repo C:\repos\x --mode local
+pa do 42                                        # from a commitment
+pa do --task "..." --repo C:\repos\x --profile quick-fix
 ```
 
-Modes, and what each one is allowed to do:
-
-| Mode | May | Stops before |
-|---|---|---|
-| `plan` | read, write a plan | changing any file |
-| `local` | commit in its own worktree | anything touching the remote |
-| `branch` | push the branch | opening an MR |
-| `mr` | push, open a **draft** MR | marking it ready, notifying anyone |
-| `full` | all of that, plus draft a reply | **sending** |
-
-**Ask which mode before dispatching** unless the user said. Do not guess `mr` for something
-that sounded exploratory, and do not guess `local` for something they clearly want reviewed.
-The boundary is enforced outside the session — a `local` run physically cannot push — so
-picking wrong means re-dispatching, not a quiet mistake.
+Every start is one Build agent (Claude Code, or opencode for an opencode model) in its own
+worktree on a new branch. It opens a **draft** PR or writes a report and never merges; Jarvis
+checks its "done" (the repo's tests and CI for code) before the run counts as done. Pick a
+profile when the user said what kind of work it is: `quick-fix`, `feature`, `report`,
+`research` (read-only), `chore`, `quick` (`pa profile list`). `--mode`, `--via` and the other
+old factory flags are refused. `pa propose 42` puts the work on a card for the user to start
+instead; offer that when they sounded unsure.
 
 ## While a run is going
 
 | Ask | Command |
 |---|---|
-| "how's it going" | `pa runs` |
-| "tell it to..." | `pa say 7 <text>` |
-| "let me look at it" | `pa attach 7` (prints the termhub URL) |
-| "what did it change" | `pa review 7`, `pa review 7 --diff` |
-| "ship it" | `pa land 7` |
-| "bin it" | `pa drop 7` |
+| "how's it going" | `pa run list`, `pa run status 7` |
+| "tell it to..." | `pa run send 7 "<text>"` |
+| "it asked something" | `pa run reply 7 "<answer>"` (only with the user's answer) |
+| "stop it" | `pa run stop 7` |
 
-`pa say` is how the user steers a stuck agent without leaving the conversation. Pass their
-words through; do not rewrite them into your own phrasing.
+`pa run send` is how the user steers a stuck agent without leaving the conversation. Pass their
+words through; do not rewrite them into your own phrasing. `pa runs`, `pa review`, `pa land`
+and `pa drop` are for the older runs only (Claude sessions started before Build).
 
 ## Replying to whoever asked
 
 ```
-pa draft 7            # writes a reply from the ask and the actual diff
+pa reply 42           # a reply to commitment 42's ask
+pa draft 7            # a report on what older run 7 did (not a Build run)
 pa drafts             # what is pending
 pa send 12            # interactive, and the only thing that sends
 ```
@@ -87,6 +80,7 @@ confirmation and it is not yours to confirm. Draft, show the user the draft, and
 
 ## When something is not working
 
-`pa doctor` reports what is configured, which sources are stale, and what failed. If a command
-fails with "not signed in", the fix is `pa login`, which prints a device code the user has to
-enter — say so rather than retrying.
+`pa doctor` reports what is configured, which sources are stale, and what failed. If mail, calendar
+or Teams fail, `pa login` checks the Microsoft 365 connector; the fix is for the user to
+authenticate it in Claude Code (`/mcp` → claude.ai Microsoft 365 → Authenticate) — say so
+rather than retrying.

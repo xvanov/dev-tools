@@ -61,7 +61,7 @@ PA_M365_CALENDAR_POLL_SECONDS=900
 
 The model is what turns messages into commitments and writes reply drafts. **You can skip this
 step.** With no key, every model call runs through a headless `claude -p` on your own Claude
-Code login (see `src/llm.js`) — no separate billing, nothing to create. `pa doctor` shows which
+Code login (see `src/llm.ts`) — no separate billing, nothing to create. `pa doctor` shows which
 route each pass uses on its `model · <pass>` lines. Set a key only if you would rather bill the API directly.
 
 **pa on a subscription of its own.** If you switch Claude subscriptions, pin pa to one so its
