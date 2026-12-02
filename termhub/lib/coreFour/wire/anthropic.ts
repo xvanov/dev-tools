@@ -12,7 +12,7 @@ type Usage = import('../harness/types.ts').Usage;
 type Stream = import('../harness/types.ts').Stream;
 type Wire = import('../harness/types.ts').Wire;
 
-const crypto = require('crypto');
+const { summary, textOf } = require('./summary.ts');
 
 // ---- prices and windows (mirror of personal-assistant/src/build/track.ts) ----
 
@@ -54,43 +54,22 @@ function usageOf(u: Json): Usage {
 
 // ---- the request ----
 
-const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 12);
-const textOf = (v: unknown): string => {
-  if (typeof v === 'string') return v;
-  if (Array.isArray(v)) return v.map((b) => (b && typeof b === 'object' && typeof (b as Json).text === 'string' ? (b as Json).text : '')).join('');
-  return '';
-};
-
 /**
- * Pure: the core-four facts of one Messages API request body. `variant` = hash of system + tools: the same
- * agent sends the same pair every turn, so a session has a handful of variants, not one per request.
+ * Pure: the core-four facts of one Messages API request body (wire/summary.ts): the system prompt is `system`
+ * (a string or text blocks), the effort is `output_config.effort`, thinking is `thinking.type`.
  */
 function summarizeRequest(body: Json): Json {
   const system: string[] = typeof body.system === 'string' ? [body.system] : Array.isArray(body.system) ? body.system.map((b: Json) => textOf(b && b.text)) : [];
-  const tools: Json[] = Array.isArray(body.tools) ? body.tools : [];
-  const sysText = system.join('\n');
-  const toolsText = JSON.stringify(tools);
-  const msgs: Json[] = Array.isArray(body.messages) ? body.messages : [];
-  let msgChars = 0;
-  for (const m of msgs) msgChars += typeof m.content === 'string' ? m.content.length : JSON.stringify(m.content || '').length;
   const oc = body.output_config && typeof body.output_config === 'object' ? body.output_config : {};
-  return {
-    model: body.model || null,
-    effort: oc.effort || null,
-    thinking: body.thinking ? body.thinking.type || 'on' : null,
-    max_tokens: body.max_tokens || null,
-    messages: msgs.length,
-    variant: sha(`${sysText}\u0000${toolsText}`),
-    system,
-    tools,
-    tool_names: tools.map((x: Json) => String(x.name || x.type || '?')),
-    chars: { system: sysText.length, tools: toolsText.length, messages: msgChars },
-  };
+  return summary({
+    model: body.model, effort: oc.effort, thinking: body.thinking ? body.thinking.type || 'on' : null, maxTokens: body.max_tokens,
+    system, tools: Array.isArray(body.tools) ? body.tools : [], messages: Array.isArray(body.messages) ? body.messages : [],
+  });
 }
 
 // ---- the reply ----
 
-const newSse = (): Stream => ({ buf: '', model: null, usage: { in: 0, out: 0, cr: 0, cw5: 0, cw1: 0 }, firstAt: null, stop: null, error: null });
+const newSse = (): Stream => ({ buf: '', model: null, usage: { in: 0, out: 0, cr: 0, cw5: 0, cw1: 0 }, reasoning: 0, cost: null, firstAt: null, stop: null, error: null });
 
 /** Pure (mutates s): feed a chunk of a Messages SSE stream; picks out the model, usage, first-token time and stop reason. */
 function feedSse(s: Stream, chunk: string, now: number): Stream {
@@ -132,6 +111,7 @@ const wire: Wire = {
   feed: feedSse,
   feedJson,
   cost: costOf,
+  errorBody: (message) => ({ type: 'error', error: { type: 'api_error', message } }),
 };
 
 module.exports = { wire, summarizeRequest, newSse, feedSse, feedJson, usageOf, costOf, priceOf, windowOf };

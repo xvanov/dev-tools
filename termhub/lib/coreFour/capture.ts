@@ -1,10 +1,11 @@
 'use strict';
 
 // The capture store: what each model call of a termhub session actually got, whichever harness made it.
-// Fed by the pass-through proxy (proxy.ts, Claude Code's API traffic) and by the opencode plugin's records
-// (harness/opencode.ts). Keeps per session the system prompt verbatim and the tool list, one "variant" per
-// distinct pair (the main agent, each subagent type, helper calls), plus per request: model, effort, message
-// count, usage, time to first token and output tokens per second. Never the messages: the transcript has
+// Fed by the pass-through proxy (proxy.ts: Claude Code's API traffic, and opencode's OpenRouter traffic) and
+// by the opencode plugin's records for providers the proxy does not see (harness/opencode.ts). Keeps per
+// session the system prompt verbatim and the tool list, one "variant" per distinct pair (the main agent, each
+// subagent type, helper calls), plus per request: model, effort, message count, usage, time to first token and
+// output tokens per second. Never the messages: the transcript has
 // them, and storing every request would grow with the square of the conversation.
 // Kept in memory and in <termhub data>/core-four/<session id>.json (30 days), so a finished Build run can
 // still be read.
@@ -28,14 +29,40 @@ const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const REQUESTS_KEPT = 200;
 /**
  * Helper calls (they write titles, summaries and compactions; they are not the agent you talk to), by the
- * agent name a harness reports. Never counted as the main agent. (The opencode plugin, which runs inside
- * opencode and cannot load this file, knows the same calls by their prompt's opening line.)
+ * agent name a harness reports. Never counted as the main agent.
  */
 const HELPER = /^(title|summary|compaction)$/;
+/**
+ * The same helper calls known by their system prompt's opening line (opencode 1.18's), for a call that comes
+ * with no agent name: the proxy sees only the request. The opencode plugin, which runs inside opencode and
+ * cannot load this file, keeps a copy of these openings (opencode/jarvis-core-four.js HELPER).
+ */
+const HELPER_PROMPTS: Array<[RegExp, string]> = [
+  [/^You are a title generator/, 'title'],
+  [/^You are an anchored context summarization assistant/, 'compaction'],
+  [/^Summarize /, 'summary'],
+];
+
+/** Pure: the helper a system prompt belongs to (title, summary, compaction), or null for an agent's own call. */
+function helperOf(system: string[]): string | null {
+  const first = String((system && system[0]) || '');
+  return HELPER_PROMPTS.find(([re]) => re.test(first))?.[1] || null;
+}
+
+/**
+ * Pure: a wire summary with what the request alone does not say, from the session it came from (`ctx`: the
+ * agent and prompt mode of its Change in force; index.ts callContext). A helper call is named by its prompt
+ * and keeps opencode's own prompt (mode `default`), as the plugin's records do.
+ */
+function annotate(sum: Json, ctx: { agent?: string | null; prompt_mode?: string | null } | null): Json {
+  const helper = helperOf(sum.system || []);
+  return { ...sum, agent: helper || sum.agent || (ctx && ctx.agent) || null, prompt_mode: helper ? 'default' : sum.prompt_mode || (ctx && ctx.prompt_mode) || null };
+}
 
 const round = (v: number, d = 4) => Math.round(v * 10 ** d) / 10 ** d;
 const ctxOf = (u: Usage) => u.in + u.cr + u.cw5 + u.cw1;
-const usageJson = (u: Usage) => ({ in: u.in, out: u.out, cache_read: u.cr, cache_write: u.cw5 + u.cw1 });
+/** A reply's usage as the capture keeps it; `reasoning` (output tokens spent thinking, inside `out`) when known. */
+const usageJson = (u: Usage, reasoning = 0) => ({ in: u.in, out: u.out, cache_read: u.cr, cache_write: u.cw5 + u.cw1, ...(reasoning ? { reasoning } : {}) });
 
 function enabled(): boolean {
   return String(process.env.TERMHUB_CORE_FOUR || '').toLowerCase() !== 'off';
@@ -56,8 +83,15 @@ function proxyUrlFor(id: string, upstream: string): string | null {
   return base && /^[a-z0-9-]{1,32}$/.test(upstream) ? `${base}/${upstream}` : null;
 }
 
+/** The session's core_four MCP server (mcp.ts): `…/cf/<id>/mcp`. */
+function mcpUrlFor(id: string): string | null {
+  const base = baseUrlFor(id);
+  return base ? `${base}/mcp` : null;
+}
+
 interface Variant { variant: string; model: string | null; agent?: string | null; prompt_mode?: string | null; system: string[]; tools: Json[]; tool_names: string[]; chars: Json; count: number; first_at: string; last_at: string }
-interface Capture { id: string; variants: Map<string, Variant>; requests: Json[]; dirty: boolean; timer: any }
+/** `reported`: the running total of the cost a provider reported itself (OpenRouter), over every call, not just the requests kept. */
+interface Capture { id: string; variants: Map<string, Variant>; requests: Json[]; reported: { cost_usd: number; calls: number }; dirty: boolean; timer: any }
 const captures = new Map<string, Capture>();
 
 function captureDir(): string {
@@ -72,7 +106,8 @@ function load(id: string): Capture | null {
   if (mem) return mem;
   try {
     const raw = JSON.parse(fs.readFileSync(fileFor(id), 'utf8'));
-    const c: Capture = { id, variants: new Map(), requests: Array.isArray(raw.requests) ? raw.requests : [], dirty: false, timer: null };
+    const r = raw.reported || {};
+    const c: Capture = { id, variants: new Map(), requests: Array.isArray(raw.requests) ? raw.requests : [], reported: { cost_usd: Number(r.cost_usd) || 0, calls: Number(r.calls) || 0 }, dirty: false, timer: null };
     for (const v of raw.variants || []) c.variants.set(v.variant, v);
     captures.set(id, c);
     return c;
@@ -90,16 +125,18 @@ function persist(c: Capture) {
     try {
       fs.mkdirSync(captureDir(), { recursive: true });
       const tmp = `${fileFor(c.id)}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ id: c.id, variants: [...c.variants.values()], requests: c.requests }));
+      fs.writeFileSync(tmp, JSON.stringify({ id: c.id, variants: [...c.variants.values()], requests: c.requests, reported: c.reported }));
       fs.renameSync(tmp, fileFor(c.id));
     } catch { /* a capture is a convenience; never fail the session over it */ }
   }, 1500);
   if (c.timer.unref) c.timer.unref();
 }
-/** Mark a capture changed after a request entry was filled in (the proxy, when the reply ends). */
-function touch(id: string) {
+/** Mark a capture changed after a request entry was filled in (the proxy, when the reply ends); a provider-reported cost adds to the running total. */
+function touch(id: string, entry?: Json) {
   const c = captures.get(id);
-  if (c) persist(c);
+  if (!c) return;
+  if (entry && entry.cost_is === 'reported' && typeof entry.cost_usd === 'number') { c.reported.cost_usd += entry.cost_usd; c.reported.calls++; }
+  persist(c);
 }
 /** Captures older than 30 days go; Build copies what it needs into its run folder. A restart's prompt file (*.md) lives as long as its session. */
 function pruneOld() {
@@ -115,7 +152,7 @@ function pruneOld() {
 /** Record one model call's summary (a wire format's or the plugin's); returns the request entry to fill in later. */
 function record(id: string, sum: Json): Json {
   let c = load(id);
-  if (!c) { c = { id, variants: new Map(), requests: [], dirty: false, timer: null }; captures.set(id, c); }
+  if (!c) { c = { id, variants: new Map(), requests: [], reported: { cost_usd: 0, calls: 0 }, dirty: false, timer: null }; captures.set(id, c); }
   const now = new Date().toISOString();
   const v = c.variants.get(sum.variant);
   if (v) { v.count++; v.last_at = now; v.model = sum.model; if (sum.prompt_mode) v.prompt_mode = sum.prompt_mode; } else {
@@ -147,6 +184,7 @@ function captureView(id: string): Json | null {
     count: reqs.length,
     tps: tpsVals.length ? round(tpsVals.reduce((a, b) => a + b, 0) / tpsVals.length, 1) : null,
     last: reqs[reqs.length - 1] || null,
+    reported: c.reported.calls ? { cost_usd: round(c.reported.cost_usd, 6), calls: c.reported.calls } : null,
   };
 }
 
@@ -164,4 +202,4 @@ function variantDetail(id: string, variant: string): Json | null {
   };
 }
 
-module.exports = { ID, HELPER, enabled, setPort, baseUrlFor, proxyUrlFor, captureDir, load, record, touch, captureView, variantDetail, round, ctxOf, usageJson };
+module.exports = { ID, HELPER, helperOf, annotate, enabled, setPort, baseUrlFor, proxyUrlFor, mcpUrlFor, captureDir, load, record, touch, captureView, variantDetail, round, ctxOf, usageJson };

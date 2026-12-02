@@ -8,11 +8,14 @@
 //            the model's limit.context from GET /config/providers.
 //   model    the same, and GET /config/providers for every model's price, context and variants (the registry;
 //            `opencode models --verbose` when no session is running).
-//   prompt   not on the API: the plugin opencode/jarvis-core-four.js sends the system prompt from the
-//            `experimental.chat.system.transform` hook to sessiond's /cf/<id>/_record (record() below), into
-//            the same capture store as Claude's.
-//   tools    GET /experimental/tool?provider&model (id, description, JSON-schema parameters): the set offered
-//            for that model, before the agent's permission rules.
+//   prompt   not on the API. OpenRouter calls go through sessiond's capture proxy (withJarvis points the
+//   + tools  provider's baseURL at /cf/<id>/openrouter/api/v1): the exact system prompt and tool list as sent,
+//            usage with OpenRouter's reported cost, time to first token, tokens/s (proxy.ts, wire/openai.ts).
+//            Other providers (opencode's own free models): the plugin opencode/jarvis-core-four.js sends the
+//            system prompt from the `experimental.chat.system.transform` hook to /cf/<id>/_record (record()
+//            below), with the tools from GET /experimental/tool?provider&model, the set offered for that
+//            model before the agent's permission rules. Both land in the same capture store as Claude's.
+//   core_four  the MCP server at /cf/<id>/mcp (mcp.ts), added to the config as `jarvis` (jarvis_core_four).
 //
 // Control is live, through the plugin. Verified on opencode 1.18.15: POST /api/session/{id}/model and /agent
 // change the session record, but the terminal UI sends its OWN model and agent with every prompt, and a restart
@@ -279,23 +282,56 @@ function summarizeRecord(rec: Json, allTools: Json[]): Json {
 
 const PLUGIN_FILE = path.join(__dirname, '..', '..', '..', 'opencode', 'jarvis-core-four.js');
 
+/** Where a session's opencode reaches sessiond: the plugin's base, the OpenRouter proxy, the MCP server. */
+interface Urls { cf: string | null; openrouter: string | null; mcp: string | null }
+
+/** Pure: does a config's OpenRouter provider go through `proxy` (the base URL withJarvis sets)? */
+const proxiedOpenrouter = (config: Json, proxy: string | null): boolean => !!proxy && config?.provider?.openrouter?.options?.baseURL === `${proxy}/api/v1`;
+
 /**
- * The env an opencode session gets so it loads the plugin. A caller's own OPENCODE_CONFIG_CONTENT (Build sends
- * its run's agent, permissions and MCP servers that way) keeps everything it says; the plugin is added to its
- * `plugin` list. Config that is not a JSON object is left alone, without the plugin.
+ * Pure: an opencode config with what termhub adds, merged into the caller's, never replacing what it says:
+ *   plugin                       the Jarvis plugin, added to the `plugin` list
+ *   provider.openrouter.options  baseURL = the session's proxy + /api/v1 (opencode's default is
+ *                                https://openrouter.ai/api/v1), so its OpenRouter calls are captured exactly;
+ *                                a caller's own baseURL is kept (then they are not)
+ *   mcp.jarvis                   the core_four tool (mcp.ts); a caller's own `jarvis` entry is kept
  */
-function pluginEnv(cfUrl: string | null, existing: Json = {}): Json {
-  if (!cfUrl) return {};
+function withJarvis(config: Json, plugin: string, u: Urls): Json {
+  const out: Json = { ...config, plugin: Array.isArray(config.plugin) ? config.plugin.slice() : [] };
+  if (!out.plugin.includes(plugin)) out.plugin.push(plugin);
+  if (u.openrouter) {
+    const provider: Json = { ...(config.provider || {}) };
+    const or: Json = { ...(provider.openrouter || {}) };
+    const options: Json = { ...(or.options || {}) };
+    if (!options.baseURL) options.baseURL = `${u.openrouter}/api/v1`;
+    provider.openrouter = { ...or, options };
+    out.provider = provider;
+  }
+  if (u.mcp) {
+    const servers: Json = { ...(config.mcp || {}) };
+    if (!servers.jarvis) servers.jarvis = { type: 'remote', url: u.mcp, enabled: true };
+    out.mcp = servers;
+  }
+  return out;
+}
+
+/**
+ * The env an opencode session gets: OPENCODE_CONFIG_CONTENT (withJarvis over the caller's own: Build sends its
+ * run's agent, permissions and MCP servers that way), JARVIS_CF_URL for the plugin, and JARVIS_PROXIED, the
+ * providers whose calls the proxy records (the plugin then sends no record of its own for them). Config that is
+ * not a JSON object is left alone, without the plugin.
+ */
+function configEnv(u: Urls, existing: Json = {}): Json {
+  if (!u.cf) return {};
   const { pathToFileURL } = require('url');
-  const href = pathToFileURL(PLUGIN_FILE).href;
   let config: Json = {};
   if (existing.OPENCODE_CONFIG_CONTENT) {
     try { config = JSON.parse(String(existing.OPENCODE_CONFIG_CONTENT)); } catch { return {}; }
     if (!config || typeof config !== 'object' || Array.isArray(config)) return {};
   }
-  const plugins = Array.isArray(config.plugin) ? config.plugin.slice() : [];
-  if (!plugins.includes(href)) plugins.push(href);
-  return { JARVIS_CF_URL: cfUrl, OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...config, plugin: plugins }) };
+  const merged = withJarvis(config, pathToFileURL(PLUGIN_FILE).href, u);
+  const proxied = proxiedOpenrouter(merged, u.openrouter) ? ['openrouter'] : [];
+  return { JARVIS_CF_URL: u.cf, JARVIS_PROXIED: proxied.join(','), OPENCODE_CONFIG_CONTENT: JSON.stringify(merged) };
 }
 
 /**
@@ -365,8 +401,9 @@ const harness: Harness = {
   },
 
   spawn(session, env, command) {
-    const url = capture.baseUrlFor(String(session.id));
-    const add: Json = { ...providerEnv(env), ...pluginEnv(url, env) };
+    const id = String(session.id);
+    const url = capture.baseUrlFor(id);
+    const add: Json = { ...providerEnv(env), ...configEnv({ cf: url, openrouter: capture.proxyUrlFor(id, 'openrouter'), mcp: capture.mcpUrlFor(id) }, env) };
     const merged = { ...env, ...add };
     // A restored session brings its Change back from the archive (Session's coreFourChange); a new one starts
     // on JARVIS_STEER or the default tier.
@@ -453,4 +490,4 @@ const harness: Harness = {
   },
 };
 
-module.exports = { harness, request, portOf, cli, registry, parseModelsVerbose, agents, viewFrom, entriesFrom, exportSession, toolsFor, summarizeRecord, pluginEnv, providerEnv, choosesModel, initialChange, tuiCommand, pluginSteer, PLUGIN_FILE };
+module.exports = { harness, request, portOf, cli, registry, parseModelsVerbose, agents, viewFrom, entriesFrom, exportSession, toolsFor, summarizeRecord, withJarvis, configEnv, providerEnv, choosesModel, initialChange, tuiCommand, pluginSteer, PLUGIN_FILE };

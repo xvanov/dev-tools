@@ -205,13 +205,27 @@ const asst = (id, u, content, model = 'claude-opus-5-5') => J({ type: 'assistant
   if (saved !== undefined) process.env.OPENROUTER_API_KEY = saved;
   assert.deepStrictEqual(O.pluginSteer({ effort: 'high', tier: 't' }), { effort: 'high', tier: 't', variant: 'high' }, 'variant beside effort for older plugins');
 
-  const e = O.pluginEnv('http://127.0.0.1:1/cf/s1', { OPENCODE_CONFIG_CONTENT: JSON.stringify({ agent: { x: { mode: 'primary' } }, plugin: ['file:///other.js'] }) });
+  // The config: the caller's kept, the plugin added, OpenRouter through the proxy, the jarvis MCP server.
+  const urls = { cf: 'http://127.0.0.1:1/cf/s1', openrouter: 'http://127.0.0.1:1/cf/s1/openrouter', mcp: 'http://127.0.0.1:1/cf/s1/mcp' };
+  const caller = { agent: { x: { mode: 'primary' } }, plugin: ['file:///other.js'], mcp: { pa: { type: 'local', command: ['pa', 'mcp'] } }, provider: { openrouter: { options: { headers: { 'X-Title': 'build' } }, models: { 'a/b': {} } }, anthropic: { options: { timeout: 1 } } } };
+  const e = O.configEnv(urls, { OPENCODE_CONFIG_CONTENT: JSON.stringify(caller) });
   const cfg = JSON.parse(e.OPENCODE_CONFIG_CONTENT);
   assert.deepStrictEqual(Object.keys(cfg.agent), ['x'], 'the caller\'s config is kept');
   assert.strictEqual(cfg.plugin.length, 2);
   assert.ok(/jarvis-core-four\.js$/.test(cfg.plugin[1]));
+  assert.deepStrictEqual(cfg.provider.openrouter, { options: { headers: { 'X-Title': 'build' }, baseURL: 'http://127.0.0.1:1/cf/s1/openrouter/api/v1' }, models: { 'a/b': {} } }, 'OpenRouter through the proxy; the caller\'s provider options kept');
+  assert.deepStrictEqual(cfg.provider.anthropic, caller.provider.anthropic, 'other providers untouched');
+  assert.deepStrictEqual(cfg.mcp, { pa: caller.mcp.pa, jarvis: { type: 'remote', url: urls.mcp, enabled: true } }, 'the caller\'s MCP servers kept, jarvis added');
+  assert.deepStrictEqual([e.JARVIS_CF_URL, e.JARVIS_PROXIED], [urls.cf, 'openrouter'], 'the plugin is told OpenRouter is captured by the proxy');
+  assert.strictEqual(JSON.parse(O.configEnv(urls, { OPENCODE_CONFIG_CONTENT: e.OPENCODE_CONFIG_CONTENT }).OPENCODE_CONFIG_CONTENT).plugin.length, 2, 'merging twice adds nothing');
+  const own = O.configEnv(urls, { OPENCODE_CONFIG_CONTENT: JSON.stringify({ provider: { openrouter: { options: { baseURL: 'https://my.gateway/v1' } } }, mcp: { jarvis: { type: 'remote', url: 'http://mine' } } }) });
+  const ownCfg = JSON.parse(own.OPENCODE_CONFIG_CONTENT);
+  assert.deepStrictEqual([ownCfg.provider.openrouter.options.baseURL, ownCfg.mcp.jarvis.url, own.JARVIS_PROXIED], ['https://my.gateway/v1', 'http://mine', ''], 'a caller\'s own base URL and jarvis entry win; then OpenRouter is not proxied and the plugin records it');
+  const bare = JSON.parse(O.configEnv(urls, {}).OPENCODE_CONFIG_CONTENT);
+  assert.deepStrictEqual(Object.keys(bare).sort(), ['mcp', 'plugin', 'provider']);
   assert.ok(fs.existsSync(O.PLUGIN_FILE), 'the plugin file is where the env points');
-  assert.deepStrictEqual(O.pluginEnv('http://127.0.0.1:1/cf/s1', { OPENCODE_CONFIG_CONTENT: 'not json' }), {}, 'config that is not JSON is left alone');
+  assert.deepStrictEqual(O.configEnv(urls, { OPENCODE_CONFIG_CONTENT: 'not json' }), {}, 'config that is not JSON is left alone');
+  assert.deepStrictEqual(O.configEnv({ cf: null, openrouter: null, mcp: null }, {}), {}, 'no capture address: nothing added');
   const envFile = path.join(tmp, 'keys.env');
   fs.writeFileSync(envFile, 'OPENROUTER_KEY=sk-test-123\n');
   const saved2 = process.env.OPENROUTER_API_KEY;
@@ -265,6 +279,25 @@ const asst = (id, u, content, model = 'claude-opus-5-5') => J({ type: 'assistant
   // Read back from the new command line and env: the Change in force.
   const cur = cf.harnessFor('claude').current(s2);
   assert.deepStrictEqual([cur.systemPrompt, cur.maxTokens, cur.effort, cur.model], ['You are terse.', 3000, 'low', 'haiku']);
+
+  // The core_four tool: one --mcp-config naming this session's file, also across a restart (sessiond's port is
+  // set here so spawn has an address to write).
+  capture.setPort(4321);
+  const claudeH = cf.harnessFor('claude');
+  const sp1 = claudeH.spawn({ id: 'c9' }, {}, 'claude --session-id u-9 --strict-mcp-config --mcp-config /w/build-1.mcp.json --dangerously-skip-permissions "Read the plan"');
+  const mcpFile = path.join(capture.captureDir(), 'c9.jarvis-mcp.json');
+  assert.strictEqual(sp1.command, `claude --session-id u-9 --strict-mcp-config --mcp-config /w/build-1.mcp.json --dangerously-skip-permissions "Read the plan" --mcp-config "${mcpFile}"`, 'last, after the first-message prompt, beside Build\'s own');
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(mcpFile, 'utf8')), { mcpServers: { jarvis: { type: 'http', url: 'http://127.0.0.1:4321/cf/c9/mcp' } } });
+  assert.strictEqual(sp1.env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:4321/cf/c9/anthropic');
+  const relaunched = C.relaunchCommand(sp1.command, 'u-9', { model: 'haiku' });
+  const sp2 = claudeH.spawn({ id: 'c10' }, {}, relaunched);
+  assert.strictEqual(sp2.command.match(/--mcp-config/g).length, 2, 'Build\'s and exactly one of ours');
+  assert.match(sp2.command, /c10\.jarvis-mcp\.json"$/, 'the new session\'s file, not the old one\'s');
+  assert.doesNotMatch(sp2.command, /c9\.jarvis-mcp/);
+  assert.match(sp2.command, /--mcp-config \/w\/build-1\.mcp\.json/);
+  assert.strictEqual(claudeH.spawn({ id: 'c11' }, {}, 'claude --resume u && echo done').command, `claude --resume u --mcp-config "${path.join(capture.captureDir(), 'c11.jarvis-mcp.json')}" && echo done`, 'before a following command');
+  capture.setPort(null);
+  assert.strictEqual(claudeH.spawn({ id: 'c12' }, {}, sp2.command).command.match(/jarvis-mcp/g), null, 'no address (capture off): a stale flag is removed, none added');
 
   r = await cf.control(claudeS, { compact: 'keep the plan' }, deps);
   assert.strictEqual(r.status, 200);

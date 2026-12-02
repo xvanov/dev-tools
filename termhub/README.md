@@ -46,13 +46,22 @@ other machines to maintain.
   the same conversation (its own `/model` and `/effort` would also change your default for every new
   session); `/compact` is typed live while the agent waits on you. Each control says whether it applies
   live or restarts. A Build run's terminal is view-only. `TERMHUB_CORE_FOUR=off` turns the proxy off.
-  **opencode sessions** get the same footer and panel, with real provider costs. termhub loads the
-  Jarvis plugin (`opencode/jarvis-core-four.js`) into each opencode session it starts: it sends the exact
-  system prompt, and applies the session's changes from the panel (its *steer*) — live, no restart. (opencode's
-  own `/api/session/:id/model` is not enough: its screen sends its own model with every message.) The steer is
-  kept in the session's archive entry, so it survives a sessiond restart and a restore. Compaction is
-  opencode's own command. The plugin also gives the agent a `core_four` tool (ia3-1's): it writes its own
-  four to a folder.
+  **opencode sessions** get the same footer and panel, with real provider costs. Their OpenRouter calls go
+  through the same proxy (opencode's OpenRouter provider is given `baseURL=…/cf/<session id>/openrouter/api/v1`,
+  forwarded to `https://openrouter.ai/api/v1/…`), so the prompt and tools are exactly as sent, and each request
+  carries OpenRouter's own reported cost, time to first token and tokens/s. That reported cost is kept as a
+  running total and is the session's real cost when it is larger than opencode's own estimate (which
+  undercounted 4 to 7 times in live checks); the view keeps opencode's figure as `cost_harness_usd`. termhub also loads the Jarvis plugin
+  (`opencode/jarvis-core-four.js`) into each opencode session it starts: it sends the system prompt of calls
+  to providers the proxy does not see (opencode's own models), and applies the session's changes from the
+  panel (its *steer*) — live, no restart. (opencode's own `/api/session/:id/model` is not enough: its screen
+  sends its own model with every message.) The steer is kept in the session's archive entry, so it survives a
+  sessiond restart and a restore. Compaction is opencode's own command.
+  **The `core_four` tool** (ia3-1's), for both: the agent writes its own four (context.md, model.md,
+  system-prompt.md, tools.md) to a folder, `output_dir` (default `tmp/core-four` under the session's
+  directory; absolute and `~/` too). sessiond serves it as a tiny MCP server per live session
+  (`/cf/<session id>/mcp`); Claude Code sees it as `mcp__jarvis__core_four` (termhub adds one
+  `--mcp-config` file), opencode as `jarvis_core_four` (an `mcp` entry in its config).
   The **model stack** (`model-stack.json`) is ia3-1's: eleven OpenRouter tiers from SOTA (S+) to LIGHT
   (C), plus Claude Code tiers on the subscription, each with perf, price, context, thinking level and
   output cap (price and context from opencode's registry). An opencode session started without `-m`
@@ -585,8 +594,9 @@ All optional environment variables:
 | `TERMHUB_FRONT` | `node` | The front's runtime: `node` (`node front.js`) or `jarvisd` (the same front under the pinned Bun, `bun ../jarvisd/src/main.ts front`). Also read from `termhub/.env` or the repo's `.env`; the update scripts honour it. `node lib/launch.js` shows the plan |
 | `TERMHUB_PTYD` | unset (means ptyd) | `1` or unset: sessiond keeps its PTYs in ptyd. `0` is an error (node-pty was retired). Also read from `termhub/.env` or the repo's `.env`. `node lib/ptyHost.js` prints the decision |
 | `TERMHUB_BIND` | auto | Front bind address. Auto-detects the Tailscale IP (`tailscale ip -4`, else a 100.64.0.0/10 interface), falling back to `127.0.0.1`. On Windows the installer pins it to `127.0.0.1` (Tailscale Serve does the exposure). `sessiond` always binds loopback regardless. |
-| `TERMHUB_CORE_FOUR` | on | `off`: Claude sessions are not pointed at the core-four capture proxy and opencode sessions get no Jarvis plugin (`lib/coreFour/`); the footer and Context tab still work from the transcript (Claude) or opencode's API |
-| `TERMHUB_CF_UPSTREAM` | `ANTHROPIC_BASE_URL`, else `https://api.anthropic.com` | Where the capture proxy forwards to |
+| `TERMHUB_CORE_FOUR` | on | `off`: Claude sessions are not pointed at the core-four capture proxy, opencode sessions get no Jarvis plugin or proxy, and neither gets the `core_four` MCP tool (`lib/coreFour/`); the footer and Context tab still work from the transcript (Claude) or opencode's API |
+| `TERMHUB_CF_UPSTREAM` | `ANTHROPIC_BASE_URL`, else `https://api.anthropic.com` | Where the capture proxy forwards Anthropic calls to |
+| `TERMHUB_CF_OPENROUTER_UPSTREAM` | `https://openrouter.ai` | Where the capture proxy forwards `/cf/<id>/openrouter/…` to (tests) |
 | `TERMHUB_MACHINE` | hostname | Name shown in the UI |
 | `TERMHUB_SHELL` | `$SHELL` / `pwsh`→`powershell` | Shell to spawn |
 | `TERMHUB_SCROLLBACK_LINES` | `5000` | Scrollback rows kept in each session's server-side screen copy (what a reconnecting browser is sent) |
@@ -631,17 +641,20 @@ On Linux set these with `systemctl --user edit termhub`; on Windows via `setx` +
 | `lib/sessionLinks.js` | `POST /api/sessions {links?}` / `PATCH {links?}`: the card, PA run, factory job, step, story and PR a session belongs to (ids only; anything else dropped, never a refusal), kept for its restore, returned in `GET /api/sessions` and shown as links in the sidebar; `/api/info` `features` has `session-links` |
 | `lib/coreFour/index.ts` | The core four (context, model, prompt, tools) of any agent session, one core for both harnesses (D37): `harnessFor(kind)`, the panel's view and the footer line, the control route (a Change applied live or by restart-and-resume), the dumps and the model stack |
 | `lib/coreFour/capture.ts` | The capture store: each model call's system prompt and tools (one variant per distinct pair), model, effort, usage and speed, kept in `<data dir>/core-four/<id>.json` (30 days) |
-| `lib/coreFour/proxy.ts` | The `/cf/<id>/<upstream>/` pass-through proxy; an upstream table (name → base URL and wire format) |
+| `lib/coreFour/proxy.ts` | The `/cf/<id>/<upstream>/` pass-through proxy; an upstream table (name → base URL and wire format): `anthropic` (Claude Code), `openrouter` (opencode) |
 | `lib/coreFour/wire/anthropic.ts` | The Anthropic Messages wire: request summary, streamed usage, Claude list prices and windows |
+| `lib/coreFour/wire/openai.ts` | The OpenAI Chat Completions wire as OpenRouter speaks it: request summary, streamed usage (cached and reasoning tokens, OpenRouter's reported cost) |
+| `lib/coreFour/wire/summary.ts` | The one request-summary shape both wires produce (system, tools, model, effort, sizes, variant hash) |
+| `lib/coreFour/mcp.ts` | The `core_four` tool as a tiny MCP server (JSON-RPC over Streamable HTTP POST) at `/cf/<id>/mcp`, for both harnesses |
 | `lib/coreFour/toolsTs.ts` | Tools as TypeScript declarations |
 | `lib/coreFour/change.ts` | The one Change both harnesses take, parsed and checked |
 | `lib/coreFour/stack.ts` | The model stack: load and check `model-stack.json`, resolve prices and contexts, the default tier |
 | `lib/coreFour/render.ts`, `files.ts` | The four as markdown files (context.md, model.md, system-prompt.md, tools.md), for a live or closed session through its harness |
 | `lib/coreFour/harness/types.ts` | The Harness interface (`kind`, `controls`, `spawn`, `view`, `current`, `entries`, `apply`) and shared types |
-| `lib/coreFour/harness/claude.ts` | Claude Code: the transcript read incrementally, its entries, the proxy env, the Change as flags and env (restart + `--resume`) |
-| `lib/coreFour/harness/opencode.ts` | opencode: its API view (real cost), the model registry, `opencode export`, the plugin env, provider keys, the live steer, the default tier |
+| `lib/coreFour/harness/claude.ts` | Claude Code: the transcript read incrementally, its entries, the proxy env, the `--mcp-config` for `core_four`, the Change as flags and env (restart + `--resume`) |
+| `lib/coreFour/harness/opencode.ts` | opencode: its API view (real cost), the model registry, `opencode export`, its config (plugin, OpenRouter through the proxy, the `jarvis` MCP server), provider keys, the live steer, the default tier |
 | `web/coreFour.js` | The core-four footer and panel: one renderer, driven by the session's `controls` |
-| `opencode/jarvis-core-four.js` | The opencode plugin termhub loads (`OPENCODE_CONFIG_CONTENT`): sends each call's system prompt to `/cf/<id>/_record`, applies `/cf/<id>/_steer` (model, effort, agent, own or appended prompt, output cap, tools), and adds the `core_four` tool (`/cf/<id>/_dump`) |
+| `opencode/jarvis-core-four.js` | The opencode plugin termhub loads (`OPENCODE_CONFIG_CONTENT`): sends the system prompt of each call the proxy does not capture (`JARVIS_PROXIED`) to `/cf/<id>/_record`, applies `/cf/<id>/_steer` (model, effort, agent, own or appended prompt, output cap, tools) |
 | `model-stack.json` | The model stack: tiers (harness claude or opencode, model, perf, thinking, maxTokens, note), the default tier and the Claude → opencode `equivalents` |
 | `lib/resources.js` | `GET /api/resources`: this machine's RAM (total minus available), swap, the disk under the home directory and NVIDIA GPU memory (`nvidia-smi`, cached 15 s), with the `warn`/`danger` levels the sidebar's resource strip turns amber/red at; a part that can't be read is `null` and left out |
 | `lib/shell.js` | The session shell: `defaultShell()`, and `shellArgs(shell, {noRc})` — `POST /api/sessions {noRc: true}` starts it without rc/profile files (bash `--norc --noprofile`, zsh `-f`, fish `--no-config`, pwsh/powershell `-NoProfile`, sh/dash with `ENV` removed, cmd `/D`) so they can't re-export what `unsetEnv` removed; answered with `rcSkipped: true\|false` (false for a shell it doesn't know, which then starts normally) and kept for the session's restore |

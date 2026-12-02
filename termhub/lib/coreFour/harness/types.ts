@@ -100,7 +100,13 @@ export interface Wire {
   feed(s: Stream, chunk: string, now: number): Stream;
   /** read a whole (non-streamed) JSON reply */
   feedJson(s: Stream, o: Json): Stream;
-  /** notional dollars for a reply */
-  cost(u: Usage, model: string | null): number;
+  /** dollars for a reply: notional list prices, or null when the wire has none (a reported cost wins: Stream.cost) */
+  cost(u: Usage, model: string | null): number | null;
+  /** the body of the proxy's own error answer (upstream unreachable), in this API's error shape */
+  errorBody(message: string): Json;
 }
-export interface Stream { buf: string; model: string | null; usage: Usage; firstAt: number | null; stop: string | null; error: string | null }
+/**
+ * A reply being read. `reasoning` counts output tokens spent thinking (already inside usage.out); `cost` is
+ * what the provider itself reported for the call (OpenRouter's usage.cost), null when it reports none.
+ */
+export interface Stream { buf: string; model: string | null; usage: Usage; reasoning: number; cost: number | null; firstAt: number | null; stop: string | null; error: string | null }

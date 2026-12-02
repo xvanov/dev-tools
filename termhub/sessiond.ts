@@ -290,8 +290,8 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
     // The core-four capture proxy (lib/coreFour/proxy.ts): a session's own API traffic, streamed
     // through unchanged. Before the guard: the caller is the CLI or the opencode plugin, not a
     // browser, and nothing here is under /api/.
-    // The opencode plugin (opencode/jarvis-core-four.js) sends the system prompt of each model call
-    // (recorded with the tools opencode offers that model) ...
+    // The opencode plugin (opencode/jarvis-core-four.js) sends the system prompt of each model call the
+    // proxy does not see (a provider not routed through it; recorded with the tools opencode offers) ...
     const recMatch = req.method === 'POST' ? /^\/cf\/([A-Za-z0-9_-]{1,64})\/_record$/.exec(pathname) : null;
     if (recMatch) {
       const session = sessions.get(recMatch[1]);
@@ -299,17 +299,12 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
       if (!session || !rec || !Array.isArray(rec.system)) return sendJson(res, session ? 400 : 404, { error: 'not recorded' });
       return sendJson(res, (await coreFour.record(session, rec)) ? 204 : 400, {});
     }
-    // ... asks for the session's Change (its steer) before each new message ...
+    // ... and asks for the session's Change (its steer) before each new message.
     const steerMatch = req.method === 'GET' ? /^\/cf\/([A-Za-z0-9_-]{1,64})\/_steer$/.exec(pathname) : null;
     if (steerMatch) return sendJson(res, 200, coreFour.steer(sessions.get(steerMatch[1]) || null));
-    // ... and, for its core_four tool, the session's four as markdown files.
-    const dumpCf = req.method === 'GET' ? /^\/cf\/([A-Za-z0-9_-]{1,64})\/_dump$/.exec(pathname) : null;
-    if (dumpCf) {
-      const session = sessions.get(dumpCf[1]);
-      if (!session) return sendJson(res, 404, { error: 'no such session' });
-      try { return sendJson(res, 200, { files: await coreFour.dumpSession(session) }); } catch (e: any) { return sendJson(res, e.status || 500, { error: e.message }); }
-    }
-    if (pathname.startsWith('/cf/') && coreFour.handleProxy(req, res, pathname, url.search, (id: string) => sessions.has(id))) return;
+    // The core_four tool, for both harnesses: a tiny MCP server per live session (lib/coreFour/mcp.ts).
+    if (pathname.startsWith('/cf/') && coreFour.handleMcp(req, res, pathname, (id: string) => sessions.get(id) || null)) return;
+    if (pathname.startsWith('/cf/') && coreFour.handleProxy(req, res, pathname, url.search, (id: string) => sessions.get(id) || null)) return;
 
     const refused = checkRequest(req, pathname);
     if (refused) {

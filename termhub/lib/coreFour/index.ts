@@ -12,6 +12,9 @@
 //   control(session, body, deps)   POST …/core-four/control: a Change (+ compact, restart, force), live or by
 //                                  restart-and-resume (restartSession, which swaps the session in sessiond)
 //   dumpSession / dumpClosed       the four as markdown (files.ts), live or closed
+//   handleProxy                    /cf/<id>/<upstream>/…: the capture proxy (proxy.ts), each call annotated with
+//                                  its session's Change in force (callContext)
+//   handleMcp                      /cf/<id>/mcp: the core_four tool (mcp.ts) for a live session
 //   modelStack                     GET /api/model-stack: the stack with prices, and a session's models/agents
 //
 // Strict TypeScript (plan 4.1): erasable syntax, CommonJS (docs/native/JARVISD.md).
@@ -25,6 +28,7 @@ const proxy = require('./proxy.ts');
 const stackLib = require('./stack.ts');
 const changeLib = require('./change.ts');
 const { files } = require('./files.ts');
+const mcp = require('./mcp.ts');
 const opencode = require('./harness/opencode.ts');
 const claude = require('./harness/claude.ts');
 
@@ -55,6 +59,7 @@ async function view(session: Json): Promise<Json | null> {
   try { transcript = await h.view(session); } catch (e) { error = (e as Error).message; }
   const cap = capture.captureView(String(session.id));
   if (!transcript && !cap && !session.coreFourCapture && !error) return null;
+  if (transcript) transcript = withReportedCost(transcript, cap);
   const change = h.current(session);
   const v: Json = {
     id: session.id, kind: session.kind, harness: h.kind, command: session.command, agentSessionId: session.agentSessionId,
@@ -63,6 +68,20 @@ async function view(session: Json): Promise<Json | null> {
   };
   session._cfView = { at: Date.now(), view: v };
   return v;
+}
+
+/**
+ * Pure: a transcript whose real cost is the provider's own figure when the proxy saw one. opencode prices a
+ * call from its registry (it undercounted OpenRouter 4 to 7 times in live runs, e.g. $0.0003 against OpenRouter's
+ * $0.0020), so the cost OpenRouter reports on each reply wins; the harness's figure stays as `cost_harness_usd`.
+ * Calls the proxy does not see (another provider) still count: the larger of the two is kept.
+ */
+function withReportedCost(t: Json, cap: Json | null): Json {
+  const r = cap && cap.reported;
+  if (!r || !t.totals || t.harness !== 'opencode') return t;
+  const own = Number(t.totals.cost_usd) || 0;
+  if (r.cost_usd <= own) return t;
+  return { ...t, totals: { ...t.totals, cost_usd: r.cost_usd, cost_harness_usd: own, cost_is: `reported by the provider (${r.calls} call${r.calls === 1 ? '' : 's'})` } };
 }
 
 const SUMMARY_MS = 3000;
@@ -184,6 +203,45 @@ async function control(session: Json | null, body: Json, d: Deps): Promise<{ sta
   return { status: 200, payload: { ok: true, done: r.done, change: h.current(session), view: await view(session) } };
 }
 
+/**
+ * What a proxied call cannot say about itself, from its session (capture.ts annotate): the agent and the
+ * prompt mode of the Change in force (an own system prompt replaces the harness's: `override`; an appended
+ * one: `append`). A session with no harness adds nothing.
+ */
+function callContext(session: Json): Json {
+  const h = harnessFor(String(session.kind), { view: true });
+  if (!h) return {};
+  const c = h.current(session);
+  return { agent: c.agent || null, prompt_mode: c.systemPrompt ? 'override' : c.appendPrompt ? 'append' : 'default' };
+}
+
+type Find = (id: string) => Json | null;
+
+/** Serve /cf/<id>/<upstream>/…: the capture proxy. False when the path is not one. Only a live session's calls are recorded. */
+function handleProxy(req: any, res: any, pathname: string, search: string, find: Find): boolean {
+  return proxy.handleProxy(req, res, pathname, search, (id: string) => {
+    const s = find(id);
+    return s ? callContext(s) : null;
+  });
+}
+
+const MCP_PATH = /^\/cf\/([A-Za-z0-9_-]{1,64})\/mcp\/?$/;
+
+/** Serve /cf/<id>/mcp: the core_four tool of a live agent session (mcp.ts). False when the path is not one. */
+function handleMcp(req: any, res: any, pathname: string, find: Find): boolean {
+  const m = MCP_PATH.exec(pathname);
+  if (!m) return false;
+  const session = find(m[1] as string);
+  if (!session || !harnessFor(String(session.kind), { view: true })) {
+    req.resume();
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'no such live session' } }));
+    return true;
+  }
+  mcp.serve(req, res, { cwd: String(session.cwd || ''), dump: () => dumpSession(session) });
+  return true;
+}
+
 /** POST /cf/<id>/_record: a plugin's record of one model call. False when the session's harness takes none. */
 async function record(session: Json, rec: Json): Promise<boolean> {
   const h = harnessFor(String(session.kind));
@@ -218,7 +276,7 @@ async function modelStack(sessions: Map<string, Json>, sid: string | null): Prom
 }
 
 module.exports = {
-  harnessFor, spawn, view, summary, control, restartSession, record, steer, dumpSession, dumpClosed, modelStack, stackFor,
-  // capture and proxy, for sessiond
-  setPort: capture.setPort, enabled: capture.enabled, handleProxy: proxy.handleProxy, captureView: capture.captureView, variantDetail: capture.variantDetail,
+  harnessFor, spawn, view, summary, control, restartSession, record, steer, dumpSession, dumpClosed, modelStack, stackFor, callContext, handleProxy, handleMcp,
+  // capture, for sessiond
+  withReportedCost, setPort: capture.setPort, enabled: capture.enabled, captureView: capture.captureView, variantDetail: capture.variantDetail,
 };

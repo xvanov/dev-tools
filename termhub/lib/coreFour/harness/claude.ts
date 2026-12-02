@@ -7,6 +7,8 @@
 //            compactions (`system` lines with subtype compact_boundary), tool calls by name. Works for every
 //            claude session, including ones started before capture existed. The prompt and tools come from
 //            the capture proxy: a session termhub starts gets ANTHROPIC_BASE_URL=…/cf/<id>/anthropic.
+//   core_four  `--mcp-config` with a file naming sessiond's MCP server for the session (/cf/<id>/mcp, mcp.ts):
+//            the tool is mcp__jarvis__core_four.
 //   control  Claude Code's own /model and /effort also save the choice as the default for every new session
 //            (verified on 2.1.334: they write ~/.claude/settings.json), so termhub never types them. A Change
 //            restarts the CLI with new flags and `--resume <id>` instead: flags never touch the saved defaults,
@@ -390,6 +392,40 @@ function withMaxTokens(spec: Json | null, v: number | null | undefined): Json | 
   return Object.keys(env).length || unset.length ? { env, unset } : null;
 }
 
+// ---- the core_four tool: an MCP config file per session ----
+
+/** termhub's own --mcp-config files end so (Build's are build-<run>.mcp.json): told apart when a command is reused. */
+const MCP_SUFFIX = '.jarvis-mcp.json';
+const OUR_MCP_FLAG = /\s--mcp-config(?:=|\s+)(?:"[^"]*\.jarvis-mcp\.json"|'[^']*\.jarvis-mcp\.json'|[^\s"']*\.jarvis-mcp\.json)(?=\s|$)/g;
+
+/**
+ * Pure: a claude command with exactly one termhub --mcp-config: any earlier one (a restart or a restore reuses
+ * the old command, which names the old session's file) removed, then `file` added, quoted as the prompt files
+ * are (the command is typed into bash or pwsh). It goes last, before any `&& …`: --mcp-config takes several
+ * values, so placed before the first-message prompt it would swallow it. Claude Code reads every --mcp-config
+ * it is given, also with Build's --strict-mcp-config (verified on 2.1.334).
+ */
+function withMcpConfig(command: string, file: string | null): string {
+  const s = String(command || '').replace(OUR_MCP_FLAG, '');
+  if (!file) return s;
+  const { tail } = parseCommand(s);
+  const at = s.length - tail.length;
+  return `${s.slice(0, at)} --mcp-config "${file}"${s.slice(at)}`;
+}
+
+/** Write a session's MCP config (the jarvis server at `url`) under termhub's data dir; its path, or null. */
+function writeMcpConfig(id: string, url: string): string | null {
+  if (!capture.ID.test(id)) return null;
+  const f = path.join(capture.captureDir(), `${id}${MCP_SUFFIX}`);
+  try {
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, JSON.stringify({ mcpServers: { jarvis: { type: 'http', url } } }));
+    return f;
+  } catch {
+    return null;
+  }
+}
+
 // ---- the harness ----
 
 const RESTART_FIELDS = ['model', 'effort', 'agent', 'systemPrompt', 'appendPrompt', 'maxTokens', 'tools'] as const;
@@ -402,10 +438,13 @@ const harness: Harness = {
   },
 
   spawn(session, env, command) {
-    const url = capture.proxyUrlFor(String(session.id), 'anthropic');
+    const id = String(session.id);
+    const url = capture.proxyUrlFor(id, 'anthropic');
     const add: Json = {};
     if (url && !env.ANTHROPIC_BASE_URL) add.ANTHROPIC_BASE_URL = url;
-    return { env: add, command, capturing: !!url && (env.ANTHROPIC_BASE_URL || add.ANTHROPIC_BASE_URL) === url };
+    const mcpUrl = capture.mcpUrlFor(id);
+    const file = mcpUrl ? writeMcpConfig(id, mcpUrl) : null;
+    return { env: add, command: withMcpConfig(command, file), capturing: !!url && (env.ANTHROPIC_BASE_URL || add.ANTHROPIC_BASE_URL) === url };
   },
 
   async view(session) {
@@ -455,4 +494,4 @@ const harness: Harness = {
   },
 };
 
-module.exports = { harness, newTally, feedTally, tallyView, readTally, entriesFrom, transcriptFor, tokenize, parseCommand, relaunchCommand, changeFromCommand, withMaxTokens, EFFORT_LEVELS, MAX_TOKENS_ENV };
+module.exports = { harness, newTally, feedTally, tallyView, readTally, entriesFrom, transcriptFor, tokenize, parseCommand, relaunchCommand, changeFromCommand, withMaxTokens, withMcpConfig, EFFORT_LEVELS, MAX_TOKENS_ENV };

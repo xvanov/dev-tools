@@ -5,9 +5,12 @@
 // session's capture address in sessiond). opencode's HTTP API gives termhub the model, tokens, cost
 // and tool list, but not the system prompt; this hook sees it, exactly as it goes to the model.
 //
-// Observe: for each model call opencode runs `experimental.chat.system.transform` (the system prompt)
-// and then `chat.params` (agent, model, reasoning options); the pair is sent as one record. Fire and
-// forget: a capture must never slow or break the agent.
+// Observe: a provider sessiond's capture proxy sees (JARVIS_PROXIED, comma-separated; `openrouter`, whose
+// baseURL termhub points at /cf/<id>/openrouter/api/v1) is captured there, exactly as sent: nothing is sent
+// from here for it. For any other provider (opencode's own free models), opencode runs
+// `experimental.chat.system.transform` (the system prompt) and then `chat.params` (agent, model, reasoning
+// options) for each model call; the pair is sent as one record to …/_record. Fire and forget: a capture must
+// never slow or break the agent.
 //
 // Control: the session's *steer* — its core-four Change (GET …/_steer, set through POST
 // /api/sessions/:id/core-four/control from the panel, or by Build at launch) — is applied with no restart
@@ -15,31 +18,21 @@
 //   chat.message   each new user message: model, effort (opencode's variant), agent, appended system text, tools on/off
 //   system.transform  every call of the main agent: `systemPrompt` replaces opencode's whole prompt
 //                  (ia3-1's `--system-prompt`). Helper calls (title, compaction) keep theirs: the hook is
-//                  not told the agent, so they are known by their fixed opening line (HELPER below;
-//                  sessiond knows the same calls by agent name, lib/coreFour/capture.ts HELPER).
+//                  not told the agent, so they are known by their fixed opening line (HELPER below, a
+//                  copy of lib/coreFour/capture.ts HELPER_PROMPTS, which this file cannot load).
 //   chat.params    every call: `maxTokens` caps the reply's output (ia3-1's per-tier maxTokens), so a
-//                  spend-capped key is never reserved for a model's full output.
+//                  spend-capped key is never reserved for a model's full output; and the main agent's calls
+//                  get the effort variant's provider options (setting the message's variant alone is not
+//                  enough: verified against a fake OpenRouter, the request carried no reasoning setting).
 // The TUI's own header still shows the model it thinks it is using; the core-four footer shows the one
 // that answered.
 //
-// Tool: `core_four({output_dir?})` (ia3-1's tool of the same name): the agent writes its own four,
-// context.md, model.md, system-prompt.md and tools.md, rendered by sessiond (…/_dump), into a folder
-// (default tmp/core-four, relative to the session's directory). Its argument schema needs zod, which
-// opencode installs with @opencode-ai/plugin in its config folder; without it the tool takes no argument.
-
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { createRequire } from 'node:module';
+// The `core_four` tool is not here: sessiond serves it to both harnesses over MCP (/cf/<id>/mcp,
+// lib/coreFour/mcp.ts), and termhub adds that server to the session's config as `jarvis`.
 
 const URL_ = process.env.JARVIS_CF_URL || '';
+const PROXIED = new Set(String(process.env.JARVIS_PROXIED || '').split(',').map((x) => x.trim()).filter(Boolean));
 const HELPER = /^(You are a title generator|You are an anchored context summarization assistant|Summarize )/;
-
-let z = null;
-for (const base of [process.env.OPENCODE_CONFIG_DIR, path.join(os.homedir(), '.config', 'opencode')]) {
-  if (!base || z) continue;
-  try { z = createRequire(path.join(base, 'package.json'))('zod'); } catch { /* try the next */ }
-}
 
 export const JarvisCoreFour = async () => {
   if (!/^http:\/\/127\.0\.0\.1:\d+\/cf\/[A-Za-z0-9_-]+$/.test(URL_)) return {};
@@ -66,30 +59,7 @@ export const JarvisCoreFour = async () => {
     return cached.steer;
   };
 
-  const coreFour = {
-    description: 'Write your own core four (context, model, system prompt, tools) to disk as context.md, model.md, system-prompt.md and tools.md. Returns the absolute paths of the four files.',
-    args: z ? { output_dir: z.string().optional().describe('Folder to write into: relative to the session directory, absolute, or ~/…. Default tmp/core-four.') } : {},
-    async execute(args, ctx) {
-      const raw = (args && args.output_dir) || 'tmp/core-four';
-      const base = (ctx && ctx.directory) || process.cwd();
-      const dir = raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(2)) : path.resolve(base, raw);
-      const r = await fetch(`${URL_}/_dump?session=${encodeURIComponent((ctx && ctx.sessionID) || '')}`, { signal: AbortSignal.timeout(20000) });
-      if (!r.ok) return `core_four failed: sessiond answered ${r.status}`;
-      const files = (await r.json()).files || {};
-      fs.mkdirSync(dir, { recursive: true });
-      const out = [];
-      for (const name of ['context.md', 'model.md', 'system-prompt.md', 'tools.md']) {
-        if (typeof files[name] !== 'string') continue;
-        const f = path.join(dir, name);
-        fs.writeFileSync(f, files[name]);
-        out.push(f);
-      }
-      return out.join('\n');
-    },
-  };
-
   return {
-    tool: { core_four: coreFour },
     'chat.message': async (_input, output) => {
       const s = await steer();
       const m = output && output.message;
@@ -123,12 +93,21 @@ export const JarvisCoreFour = async () => {
       pending.delete(key);
       const s = await steer(2000);
       if (s && s.maxTokens && output) output.maxOutputTokens = Math.min(Number(output.maxOutputTokens) || Infinity, Number(s.maxTokens));
+      // Effort: the message's `variant` set in chat.message is not read back for the request (opencode 1.18.15:
+      // the call went out with no reasoning setting), so the variant's own provider options — opencode's,
+      // per model (`input.model.variants`, e.g. OpenRouter {reasoning: {effort}}) — are applied here, to the
+      // main agent's calls only (helpers such as title keep theirs).
+      const effort = s && (s.effort || s.variant);
+      const variants = input.model && input.model.variants;
+      if (effort && output && output.options && variants && variants[effort] && !/^(title|summary|compaction)$/.test(String(input.agent || ''))) Object.assign(output.options, variants[effort]);
+      const provider = (input.model && input.model.providerID) || null;
+      if (provider && PROXIED.has(provider)) return; // the proxy records this call, exactly as sent
       const opts = (output && output.options) || {};
       send({
         harness: 'opencode',
         sessionID: input.sessionID || null,
         agent: input.agent || null,
-        provider: (input.model && input.model.providerID) || null,
+        provider,
         model: (input.model && input.model.id) || null,
         variant: (input.message && input.message.variant) || null,
         disabled_tools: input.message && input.message.tools ? Object.keys(input.message.tools).filter((k) => input.message.tools[k] === false) : [],

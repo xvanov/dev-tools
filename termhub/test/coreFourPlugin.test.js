@@ -1,21 +1,18 @@
 'use strict';
 
 // The opencode plugin (opencode/jarvis-core-four.js) against a fake sessiond: the steer (model, effort, agent,
-// appended prompt, tools), an own system prompt, the output cap, helper calls untouched, the record it sends,
-// the core_four tool, and a sessiond that is down.
+// appended prompt, tools), an own system prompt, the output cap, helper calls untouched, the record it sends
+// (none for a provider the proxy captures), no tool of its own (core_four is MCP now), and a sessiond that is down.
 
 const assert = require('assert');
-const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const http = require('http');
 const { pathToFileURL } = require('url');
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-plugin-test-'));
 const PLUGIN = pathToFileURL(path.join(__dirname, '..', 'opencode', 'jarvis-core-four.js')).href;
 
-/** A fake sessiond serving one session's _steer, _record and _dump. */
-async function fakeSessiond(id, steer) {
+/** A fake sessiond serving one session's _steer and _record. */
+async function fakeSessiond(id, steer, proxied = '') {
   const got = [];
   const srv = http.createServer((req, res) => {
     let b = '';
@@ -23,7 +20,6 @@ async function fakeSessiond(id, steer) {
     req.on('end', () => {
       res.setHeader('content-type', 'application/json');
       if (req.url === `/cf/${id}/_steer`) return res.end(JSON.stringify(steer));
-      if (req.url.startsWith(`/cf/${id}/_dump`)) return res.end(JSON.stringify({ files: { 'context.md': 'C', 'model.md': 'M', 'system-prompt.md': 'S', 'tools.md': 'T' } }));
       if (req.url === `/cf/${id}/_record`) got.push(JSON.parse(b));
       res.statusCode = 204;
       res.end();
@@ -31,6 +27,7 @@ async function fakeSessiond(id, steer) {
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   process.env.JARVIS_CF_URL = `http://127.0.0.1:${srv.address().port}/cf/${id}`;
+  process.env.JARVIS_PROXIED = proxied;
   const mod = await import(`${PLUGIN}?t=${Date.now()}${id}`);
   return { srv, got, hooks: await mod.JarvisCoreFour() };
 }
@@ -87,14 +84,42 @@ const waitFor = async (fn) => { for (let i = 0; i < 50 && !fn(); i++) await new 
     await waitFor(() => got.length >= 2);
     assert.deepStrictEqual(got.map((g) => [g.agent, g.prompt_mode, g.max_tokens]), [['title', 'default', 1234], ['build', 'override', 1234]]);
 
-    assert.ok(hooks.tool && hooks.tool.core_four, 'the core_four tool is registered');
-    const dir = path.join(tmp, 'work');
-    const res = await hooks.tool.core_four.execute({ output_dir: 'out/four' }, { directory: dir, sessionID: 's' });
-    assert.deepStrictEqual(res.split('\n').map((f) => path.basename(f)), ['context.md', 'model.md', 'system-prompt.md', 'tools.md']);
-    assert.strictEqual(fs.readFileSync(path.join(dir, 'out', 'four', 'tools.md'), 'utf8'), 'T', 'relative to the session directory');
+    assert.strictEqual(hooks.tool, undefined, 'no tool of its own: core_four is served over MCP');
     srv.close();
   }
 
-  fs.rmSync(tmp, { recursive: true, force: true });
+  // ---- effort reaches the request through opencode's own variant options (main agent only) ----
+  {
+    const { srv, hooks } = await fakeSessiond('sE', { effort: 'max' });
+    const variants = { low: { reasoning: { effort: 'low' } }, max: { reasoning: { effort: 'max' } } };
+    const main = { options: { usage: { include: true } }, maxOutputTokens: 32000 };
+    await hooks['chat.params']({ sessionID: 'e', agent: 'build', model: { providerID: 'openrouter', id: 'x', variants }, message: {} }, main);
+    assert.deepStrictEqual(main.options, { usage: { include: true }, reasoning: { effort: 'max' } });
+    const title = { options: { reasoning: { effort: 'low' } }, maxOutputTokens: 32000 };
+    await hooks['chat.params']({ sessionID: 'e', agent: 'title', model: { providerID: 'openrouter', id: 'x', variants }, message: {} }, title);
+    assert.deepStrictEqual(title.options, { reasoning: { effort: 'low' } }, 'a helper call keeps its own effort');
+    const none = { options: {}, maxOutputTokens: 1 };
+    await hooks['chat.params']({ sessionID: 'e', agent: 'build', model: { providerID: 'p', id: 'y', variants: { low: {} } }, message: {} }, none);
+    assert.deepStrictEqual(none.options, {}, 'a model without that variant is left alone');
+    srv.close();
+  }
+
+  // ---- a provider the proxy captures: steered and capped, but no second record ----
+  {
+    const { srv, got, hooks } = await fakeSessiond('sP', { systemPrompt: 'Own.', maxTokens: 500 }, 'openrouter');
+    const sys = { system: ['You are opencode.'] };
+    await hooks['experimental.chat.system.transform']({ sessionID: 'p' }, sys);
+    assert.deepStrictEqual(sys.system, ['Own.'], 'the own prompt still applies (the proxy then sees it as sent)');
+    const out = { options: {}, maxOutputTokens: 32000 };
+    await hooks['chat.params']({ sessionID: 'p', agent: 'build', model: { providerID: 'openrouter', id: 'deepseek/x' }, message: {} }, out);
+    assert.strictEqual(out.maxOutputTokens, 500, 'the output cap still applies');
+    await hooks['experimental.chat.system.transform']({ sessionID: 'p' }, { system: ['You are opencode.'] });
+    await hooks['chat.params']({ sessionID: 'p', agent: 'build', model: { providerID: 'opencode', id: 'big-pickle' }, message: {} }, { options: {} });
+    await waitFor(() => got.length);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepStrictEqual(got.map((g) => g.provider), ['opencode'], 'only the provider the proxy does not see is recorded here');
+    srv.close();
+  }
+
   console.log('coreFourPlugin ok');
 })().catch((e) => { console.error(e); process.exit(1); });
