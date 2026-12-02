@@ -1,6 +1,6 @@
 # Core four in Jarvis (plan H)
 
-Status: in progress, 2026-12-01. Source: the `ia3-1` lesson repo ("Agentic Engineering Primitives", IndyDevDan,
+Status: done, 2026-12-01 (H1–H4). Source: the `ia3-1` lesson repo ("Agentic Engineering Primitives", IndyDevDan,
 cloned at `~/ia3-1`, `harness_engineering/core-four/`), a Pi extension that exposes an agent's **core four**:
 context, model, prompt, tools. Builds on BUILD-ENRICHMENT.md (A–G), which already made each Build agent a
 configured core four (profiles). Decision D34 in PLAN.md.
@@ -85,7 +85,7 @@ termhub's 30 days and are there for the profile eval (F).
 
 ## Steps
 
-- [ ] H1–H3 (termhub). The capture proxy in sessiond, the transcript tally, the footer and the panel
+- [x] H1–H3 (termhub) (c83963a). The capture proxy in sessiond, the transcript tally, the footer and the panel
   (Context, Model, Prompt, Tools), and the Run controls (compact live; restart-and-resume for the rest).
-- [ ] H4 (Build). Compactions in `track.ts`, the core-four section on the run card
+- [x] H4 (Build) (e87df04). Compactions in `track.ts`, the core-four section on the run card
   (`GET /api/build/:id/core-four`), the end-of-run `core-four/` snapshot.
