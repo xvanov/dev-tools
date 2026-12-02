@@ -94,7 +94,13 @@ function restoreClaudeCommand(command: any, agentSessionId: any) {
     cmd = injectAfterClaudeExe(cmd, '--resume');
   }
   // A command that picked a permission mode (a read-only Build run: dontAsk) keeps it; bypass would override it.
-  if (!/--dangerously-skip-permissions\b/.test(cmd) && !/--permission-mode\b/.test(cmd)) cmd += ' --dangerously-skip-permissions';
+  // Only claude's own arguments count, and the flag goes at their end: appended to the whole line it would land
+  // after a `&& next-command` and reach that command instead of claude.
+  const { start, end } = claudeArgRange(cmd);
+  const own = cmd.slice(start, end);
+  if (!/--dangerously-skip-permissions\b/.test(own) && !/--permission-mode\b/.test(own)) {
+    cmd = `${cmd.slice(0, end).trimEnd()} --dangerously-skip-permissions${cmd.slice(end)}`;
+  }
   return cmd;
 }
 

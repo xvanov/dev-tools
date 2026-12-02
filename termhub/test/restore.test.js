@@ -92,6 +92,14 @@ eq('a chosen permission mode survives a restore (bypass would override a read-on
   restoreClaudeCommand(`claude --permission-mode dontAsk --session-id ${ID}`, ID),
   `claude --resume ${ID} --permission-mode dontAsk`);
 
+eq('the bypass flag goes to claude, not to a command chained after it',
+  restoreClaudeCommand(`claude --session-id ${ID} && echo done`, ID),
+  `claude --resume ${ID} --dangerously-skip-permissions && echo done`);
+
+eq('a later command\'s own --permission-mode does not stop claude getting bypass',
+  restoreClaudeCommand(`claude ; other --permission-mode x`, ID),
+  `claude --resume ${ID} --dangerously-skip-permissions ; other --permission-mode x`);
+
 eq('=-form flag values are stripped too',
   restoreClaudeCommand(`claude --session-id=${ID}`, ID),
   `claude --resume ${ID} --dangerously-skip-permissions`);
