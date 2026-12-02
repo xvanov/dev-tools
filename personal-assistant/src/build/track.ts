@@ -267,10 +267,11 @@ function activityMs(run: Row): number | null {
  * and a summary.json under <data>/build-runs/run-<id>/. Claude Code prunes its
  * own transcripts (cleanupPeriodDays); this copy is the durable one. Idempotent.
  */
-async function archive(run: Row, view: Json | null): Promise<string | null> {
+async function archive(run: Row, view: Json | null, full: Json | null = null): Promise<string | null> {
   const dest = path.join(config.dataDir, 'build-runs', `run-${run.id}`);
   try {
     fs.mkdirSync(dest, { recursive: true });
+    require('./harness.ts').archive(full, dest); // an opencode run's raw sessions (main + subagents)
     const main = findTranscript(run);
     if (main) {
       fs.copyFileSync(main, path.join(dest, path.basename(main)));
@@ -284,7 +285,7 @@ async function archive(run: Row, view: Json | null): Promise<string | null> {
     for (const a of agents) for (const [k, v] of Object.entries(a.by_name || {})) by[k] = (by[k] || 0) + Number(v);
     const ended = run.ended_at ? Date.parse(String(run.ended_at)) : Date.now();
     const summary = {
-      run: Number(run.id), card: run.commitment_id || null, task: run.task, model: run.model, profile: run.profile || null, effort: run.effort || null, permission_mode: run.permission_mode || null, origin: require('./origin.ts').label(run.origin), routine: require('./origin.ts').parse(run.origin)?.routine ?? null, repo: run.repo_path || null, branch: run.branch || null, base_sha: run.base_sha || null,
+      run: Number(run.id), card: run.commitment_id || null, task: run.task, model: run.model, harness: require('./harness.ts').harnessOf(run), profile: run.profile || null, effort: run.effort || null, permission_mode: run.permission_mode || null, origin: require('./origin.ts').label(run.origin), routine: require('./origin.ts').parse(run.origin)?.routine ?? null, repo: run.repo_path || null, branch: run.branch || null, base_sha: run.base_sha || null,
       state: run.state, result: run.result || null, error: run.error || null, started_at: run.started_at, ended_at: run.ended_at || null,
       elapsed_s: Math.max(0, Math.round((ended - Date.parse(String(run.started_at))) / 1000)),
       tokens: { in: Number(run.tokens_in || 0), out: Number(run.tokens_out || 0), cache_read: Number(run.tokens_cache_read || 0), cache_write: Number(run.tokens_cache_write || 0) },
@@ -343,7 +344,12 @@ async function tick(now = Date.now()): Promise<{ updated: number; stopped: numbe
     const live = B.LIVE.includes(String(run.state));
     if (!live && !run.claude_session && !run.ended_at) continue;
     if (!live && fs.existsSync(path.join(config.dataDir, 'build-runs', `run-${run.id}`, 'summary.json'))) continue;
-    const view = readRun(run);
+    // An opencode run (src/build/harness.ts) is read from opencode's own store; its session id is found by folder once.
+    const H = require('./harness.ts');
+    const oc = H.harnessOf(run) === 'opencode';
+    const full: Json | null = oc ? await H.readRun(run).catch((err: Error) => { log.warn('could not read the opencode run', { run: run.id, message: err.message }); return null; }) : readRun(run);
+    if (oc && full?.found) { await repo().update(run.id, { claude_session: full.found }); run.claude_session = full.found; }
+    const view: Json | null = full ? (({ exports: _e, found: _f, ...rest }) => rest)(full) : null;
     if (!view) {
       if (!live) { await archive(run, null); continue; }
       if (live) {
@@ -363,7 +369,7 @@ async function tick(now = Date.now()): Promise<{ updated: number; stopped: numbe
     const sm = require('./summaries.ts');
     if (live) void sm.maybe(run, view, { final: false });
     else await sm.maybe(run, view, { final: true });
-    if (!live) { await archive(run, view); continue; }
+    if (!live) { await archive(run, view, full); continue; }
     const why = overCap(run, t, now);
     if (why) {
       log.warn('stopping a run over its cap', { run: run.id, why });

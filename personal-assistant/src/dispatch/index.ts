@@ -216,7 +216,7 @@ async function briefFor(
  * pipeline, a runtime) has no meaning there and is ignored.
  */
 async function start(o: StartOptions): Promise<Json> {
-  const model = o.model && require('../build/index.ts').MODELS.includes(String(o.model)) ? String(o.model) : null;
+  const model = o.model ? require('../build/harness.ts').modelName(o.model) : null;
   const run: Json = await require('../build/index.ts').start({
     commitmentId: o.commitmentId || null, task: o.task || null, model, repoPath: o.repoPath || null,
     // The planner's research runs say mode 'plan' (read-only): Build honours it through the research profile.

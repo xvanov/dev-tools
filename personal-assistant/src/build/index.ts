@@ -1,7 +1,8 @@
 'use strict';
 
 // Build, the step after Plan (PLAN.md D30): ONE interactive Claude Code agent
-// per task, in a termhub session, on the claude.ai subscription. `start`
+// per task, in a termhub session, on the claude.ai subscription — or, for an
+// opencode model or model-stack tier, one opencode agent (D36, src/build/harness.ts). `start`
 // composes the brief, makes a git worktree on a new branch when the card names
 // a repo, opens the session and types a short prompt that points at the agent
 // prompt (src/build/agent-prompt.md, the one file to edit). The agent talks to
@@ -48,11 +49,11 @@ const sh = (cwd: string, cmd: string, args: string[]): Promise<string> =>
       err ? reject(new Error(`${cmd} ${args.join(' ')}: ${(errOut || err.message).trim().slice(0, 300)}`)) : resolve(String(out)));
   });
 
-/** Pure: a model name checked against haiku|sonnet|opus|fable (the full fable id is accepted). */
+/** Pure: a model name: haiku|sonnet|opus|fable (the full fable id is accepted), an opencode provider/model, or a
+ *  tier of termhub's model stack (src/build/harness.ts; a tier is checked against the stack when the run starts). */
 function checkModel(m: unknown): string {
-  let v = String(m ?? '').trim().toLowerCase();
-  if (v === MODEL_IDS.fable || v === 'claude-fable-5-1') v = 'fable';
-  if (!MODELS.includes(v)) throw Object.assign(new Error(`model must be ${MODELS.join(', ')}`), { status: 400 });
+  const v = require('./harness.ts').modelName(m);
+  if (!v) throw Object.assign(new Error(`model must be ${MODELS.join(', ')}, an opencode provider/model, or a model-stack tier`), { status: 400 });
   return v;
 }
 
@@ -234,7 +235,10 @@ async function start(o: { commitmentId?: number | string | null; task?: string |
   }
   if (o.effort && !P().EFFORTS.includes(String(o.effort))) throw Object.assign(new Error(`effort must be ${P().EFFORTS.join(', ')}`), { status: 400 });
   const r = P().resolve({ explicit: { model: o.model, effort: o.effort, costCapUsd: o.costCapUsd, wallCapMin: o.wallCapMin, idleAfterS: o.idleAfterS }, card, profile, defaults: d });
-  const model = checkModel(r.model);
+  // The harness (src/build/harness.ts): Claude Code for a Claude model, opencode for a provider/model or an opencode tier.
+  const H = require('./harness.ts');
+  const resolved = await H.resolveModel(checkModel(r.model));
+  const model: string = resolved.model;
   const costCapUsd = num(r.costCapUsd, d.costCapUsd);
   const wallCapMin = num(r.wallCapMin, d.wallCapMin);
   const idleAfterS = Math.min(21600, Math.max(30, num(r.idleAfterS, d.idleAfterS)));
@@ -303,7 +307,7 @@ ${renderPrompt(r.prompt, vars)}
       fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: mcp }), 'utf8');
     }
     const extra = P().launchFlags(r, { mcpFile, pa: paCommand() });
-    await writeSubagents(cwd, extra.files, isRepo);
+    if (resolved.harness === 'claude') await writeSubagents(cwd, extra.files, isRepo);
     try {
       require('../dispatch/trust.ts').ensureTrusted(config.worktreesRoot);
       require('../dispatch/trust.ts').ensureTrusted(cwd);
@@ -311,29 +315,44 @@ ${renderPrompt(r.prompt, vars)}
       log.warn('could not mark the folders trusted', { message: (err as Error).message });
     }
     mark('prompt_ms');
-    const claudeSession = crypto.randomUUID();
-    const launch = require('../dispatch/agent.ts').dispatchCommand({ agent: 'claude', model: MODEL_IDS[model] || model, prompt: null });
-    const line = P().withPermissionMode(launch.command, r.permissionMode);
+    let claudeSession: string | null = null;
+    let command: string;
+    let env: Record<string, string> = { JARVIS_RUN_ID: String(run.id), PA_DISPATCHED_RUN: `build-${run.id}` };
+    if (resolved.harness === 'opencode') {
+      // opencode (D36): the profile's rules, MCP servers and subagents in its config; effort and output cap as the
+      // steer termhub's plugin applies; the session id is opencode's own, found by the run's folder (harness.readRun).
+      const oc = H.opencodeConfig(r, { mcp, pa: paCommand(), readOnly: P().readOnly(r) });
+      for (const note of oc.notes) log.warn('build run on opencode', { run: run.id, note });
+      const l = H.launch(resolved, { promptPath, config: oc.config, effort: r.effort, variants: resolved.variants });
+      command = l.command;
+      env = { ...env, ...l.env };
+    } else {
+      claudeSession = crypto.randomUUID();
+      const launch = require('../dispatch/agent.ts').dispatchCommand({ agent: 'claude', model: MODEL_IDS[model] || model, prompt: null });
+      const line = P().withPermissionMode(launch.command, r.permissionMode);
+      // The opening prompt is the command's argument: no waiting for the input box, no typing, no 6 s settle.
+      command = `${line}${leanFlags(line)}${extra.flags}${settingsFlag(run.id, extra.permissions)} --session-id ${claudeSession} "Read ${promptPath} for your full instructions, then do the task it describes."`;
+      env = { ...env, ...extra.env };
+    }
     const session = await termhub.createSession({
       cwd,
-      // The opening prompt is the command's argument: no waiting for the input box, no typing, no 6 s settle.
-      command: `${line}${leanFlags(line)}${extra.flags}${settingsFlag(run.id, extra.permissions)} --session-id ${claudeSession} "Read ${promptPath} for your full instructions, then do the task it describes."`,
+      command,
       title: `jarvis#${run.id} ${task.slice(0, 40)}`,
-      env: { JARVIS_RUN_ID: String(run.id), PA_DISPATCHED_RUN: `build-${run.id}`, ...extra.env },
+      env,
       links: { card: commitmentId, external: `build-${run.id}` },
     });
     sessionId = session.id;
     mark('session_ms');
     await repo().update(run.id, {
       state: 'running', session_id: session.id, claude_session: claudeSession, cwd, worktree_path: isRepo ? cwd : null, branch, base_sha: baseSha,
-      transcript_path: transcriptPathFor(cwd, claudeSession),
+      transcript_path: claudeSession ? transcriptPathFor(cwd, claudeSession) : null,
     });
     if (commitmentId) {
       await require('../ledger').transition({ commitmentId, to: 'dispatched', actor: 'dispatch', reason: `build run #${run.id}`, from: ['open'] })
         .catch((err: Error) => log.warn('card not moved to dispatched', { message: err.message }));
     }
-    // Only the folder-trust question can still stop it (ensureTrusted normally pre-empts it): watched in the background.
-    void termhub.answerTrust(termhub, session.id).catch((err: Error) => log.warn('trust watch failed', { run: run.id, message: err.message }));
+    // Only Claude's folder-trust question can still stop it (ensureTrusted normally pre-empts it): watched in the background.
+    if (claudeSession) void termhub.answerTrust(termhub, session.id).catch((err: Error) => log.warn('trust watch failed', { run: run.id, message: err.message }));
     mark('total_ms');
   } catch (err) {
     await repo().update(run.id, { state: 'failed', error: (err as Error).message, ended_at: new Date().toISOString() }).catch(() => {});
@@ -344,7 +363,7 @@ ${renderPrompt(r.prompt, vars)}
     }
     throw err;
   }
-  log.info('build run started', { run: run.id, model, profile: r.profile, effort: r.effort, mode: r.permissionMode, repo: isRepo ? wanted : null, branch, ...timings });
+  log.info('build run started', { run: run.id, model, harness: resolved.harness, tier: resolved.tier, profile: r.profile, effort: r.effort, mode: r.permissionMode, repo: isRepo ? wanted : null, branch, ...timings });
   return { ...(await withUrl(await repo().byId(run.id))), timings };
 }
 

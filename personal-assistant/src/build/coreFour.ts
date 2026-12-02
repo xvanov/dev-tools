@@ -122,6 +122,18 @@ async function snapshot(run: Row, track: Json | null, dir: string): Promise<stri
     const main = v?.capture?.main ? await view(run, v.capture.main) : null;
     const out = path.join(dir, 'core-four');
     fs.mkdirSync(out, { recursive: true });
+    // An opencode run: termhub renders the four from opencode's store and the plugin's capture (lib/coreFourDump.ts).
+    const ses = String(run.claude_session || '');
+    if (require('./harness.ts').harnessOf(run) === 'opencode' && ses.startsWith('ses_') && run.session_id) {
+      const hub = require('../dispatch/termhub.ts').forMachine(run.machine);
+      const q = `opencode=${encodeURIComponent(ses)}&capture=${encodeURIComponent(String(run.session_id))}&cwd=${encodeURIComponent(String(run.cwd || ''))}`;
+      const got = await hub.api(`/api/core-four/dump?${q}`, { timeoutMs: 90_000 }).catch((err: Error) => { log.warn('core four: termhub could not render the opencode run', { run: run.id, message: err.message }); return null; });
+      if (got?.files) {
+        for (const name of ['context.md', 'model.md', 'system-prompt.md', 'tools.md']) if (typeof got.files[name] === 'string') fs.writeFileSync(path.join(out, name), got.files[name]);
+        if (v?.capture) fs.writeFileSync(path.join(out, 'capture.json'), JSON.stringify({ capture: v.capture, main }, null, 2));
+        return out;
+      }
+    }
     fs.writeFileSync(path.join(out, 'context.md'), renderContext(run, track, v));
     fs.writeFileSync(path.join(out, 'model.md'), renderModel(run, track, v));
     fs.writeFileSync(path.join(out, 'system-prompt.md'), renderPrompt(run, main));

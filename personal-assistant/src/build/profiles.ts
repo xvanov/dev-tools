@@ -72,7 +72,7 @@ function checkSubagents(v: unknown): Profile['subagents'] {
     if (seen.has(name)) throw bad(`subagent "${name}" is listed twice`);
     seen.add(name);
     const model = s.model ? String(s.model).trim().toLowerCase() : null;
-    if (model && ![...MODELS, 'inherit'].includes(model)) throw bad(`subagent ${name}: model must be ${MODELS.join(', ')} or inherit`);
+    if (model && model !== 'inherit' && !MODELS.includes(model) && !model.includes('/')) throw bad(`subagent ${name}: model must be ${MODELS.join(', ')}, inherit, or (opencode runs) a provider/model`);
     return { name, description: String(s.description || name).replace(/\s+/g, ' ').trim(), model, prompt: String(s.prompt || '').trim(), tools: strs(s.tools) };
   });
 }
@@ -103,7 +103,14 @@ function normalize(name: string, v: Json): Profile {
   return {
     name: n,
     description: String(v.description || '').trim(),
-    model: pick('model', MODELS, 'model'),
+    // A Claude model, an opencode provider/model or a model-stack tier (src/build/harness.ts; the tier is checked at start).
+    model: (() => {
+      const raw = v.model ?? null;
+      if (raw === null || raw === '') return null;
+      const m = require('./harness.ts').modelName(raw);
+      if (!m) throw bad(`model must be ${MODELS.join(', ')}, an opencode provider/model, or a model-stack tier`);
+      return m;
+    })(),
     effort: pick('effort', EFFORTS, 'effort'),
     permissionMode,
     prompt: String(v.prompt || '').trim(),

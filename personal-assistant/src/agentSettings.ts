@@ -53,7 +53,8 @@ async function get(): Promise<Json> {
     passes,
     settings: models().numbers(),
     options: {
-      models: P.MODELS,
+      // Claude models, then the model stack's tiers (termhub; opencode tiers run the profile in opencode).
+      models: [...P.MODELS, ...(((await require('./build/harness.ts').stack())?.tiers || []) as Json[]).filter((t) => t.harness === 'opencode' && t.available !== false).map((t) => String(t.alias))],
       subagentModels: [...P.MODELS, 'inherit'],
       efforts: P.EFFORTS,
       permissionModes: P.PERMISSION_MODES,

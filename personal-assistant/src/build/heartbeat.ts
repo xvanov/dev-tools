@@ -28,6 +28,10 @@ const termhub = require('../dispatch/termhub.ts');
 
 /** Stat only: newest mtime (ms) of a run's transcript and its subagents', or 0. */
 function transcriptMtime(run: Row): number {
+  // An opencode run has no transcript file: its newest message time is in the track the 15 s tick stores.
+  if (require('./harness.ts').harnessOf(run) === 'opencode') {
+    try { return Date.parse(String(JSON.parse(String(run.track)).last_at)) || 0; } catch { return 0; }
+  }
   const main = require('./track.ts').findTranscript(run);
   if (!main) return 0;
   let t = 0;

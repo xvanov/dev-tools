@@ -1,6 +1,6 @@
 # Core four in Jarvis (plan H)
 
-Status: done, 2026-12-01 (H1–H5). Source: the `ia3-1` lesson repo ("Agentic Engineering Primitives", IndyDevDan,
+Status: done, 2026-12-02 (H1–H7). Source: the `ia3-1` lesson repo ("Agentic Engineering Primitives", IndyDevDan,
 cloned at `~/ia3-1`, `harness_engineering/core-four/`), a Pi extension that exposes an agent's **core four**:
 context, model, prompt, tools. Builds on BUILD-ENRICHMENT.md (A–G), which already made each Build agent a
 configured core four (profiles). Decision D34 in PLAN.md.
@@ -28,9 +28,9 @@ ia3-1's own split matches ours:
 | `/system-prompt` | the effective system prompt, verbatim, with size | Only the part Jarvis appends (`agent-prompt.md` + profile text). Claude Code builds the rest and does not expose it | **Yes, verbatim**, through the capture proxy (below) |
 | `/tools` | every wired tool, rendered as TypeScript declarations | Tool *calls* from the transcript; the allow/deny rules we set. Not the list the model was offered | **Yes**: the exact tool list from the request, rendered as TypeScript declarations, with which ones were used |
 | `/model-stack` | models as **tiers** (perf, $ in/out, context), alias instead of brand; switch by alias | Profiles pick `haiku/sonnet/opus/fable` + effort; termhub read the model (badge since removed) | **Yes, in Run** (D35): `termhub/model-stack.json` tiers across Claude Code and opencode (~40 models), price and context from opencode's registry. Build stays Claude Code on the subscription |
-| footer | `tier  TPS \| cost \| [###---] ctx%` always visible | model badge in the termhub sidebar | **Yes**: a footer under the active Claude terminal: model, effort, ctx %, cost, tokens/s, compactions |
+| footer | `tier  TPS \| cost \| [###---] ctx%` always visible | model badge in the termhub sidebar | **Yes**: a footer under the active terminal: tier (or the model, `(not in stack)`), effort, ctx %, cost, tokens/s, compactions |
 | auto-dump on `agent_end` / shutdown | writes context.md, model.md, system-prompt.md, tools.md | end of run copies transcripts + summary.json to `<data>/build-runs/run-<id>/` | **Yes**: the run folder also gets the four (`core-four/`), which also feeds the profile eval (F) |
-| `core_four` tool | the agent writes its own four to disk | — | No: an agent reading its own system prompt buys nothing here; the four are on disk per run already |
+| `core_four` tool | the agent writes its own four to disk | — | **Yes, in opencode** (H6): the plugin registers it; sessiond renders the four. Claude Code has no plugin tool hook, so its sessions get the same files from the panel |
 | in-loop vs out-loop | `just agent-in-loop` / `agent-out-loop` | Run / Build | Same split, used to decide where control lives |
 | `/commands`, `/install` `/prime` `/explain` skills | discovery and onboarding | `pa` verbs, AGENT.md | No |
 
@@ -108,6 +108,34 @@ The **model stack** (`termhub/model-stack.json`) is ia3-1's tier idea across bot
 tiers (subscription) and opencode tiers, price and context filled from opencode's registry. The panel's
 Model tab and the New terminal dialog offer them.
 
+### ia3-1's mini example, all of it (H6, D36)
+
+ia3-1 runs Pi on OpenRouter with its core-four extension, in-loop (`just agent-in-loop`) and out-loop
+(`just agent-out-loop`). Each of its features and where it is in Jarvis:
+
+- **OpenRouter as the provider**: `OPENROUTER_KEY` in the repo `.env`, passed by termhub to every opencode session
+  as `OPENROUTER_API_KEY`.
+- **The model stack** (eleven tiers, perf normalised to 100, price and context from the registry, thinking and
+  `maxTokens` per tier, a tier auto-activated at start, unavailable tiers labelled with why): `termhub/model-stack.json`,
+  ia3-1's tiers verbatim plus Claude Code tiers; the default is WORKHORSE (B-) (DeepSeek V4.1 Flash, $0.02/$0.20 per
+  million) rather than ia3-1's WORKHORSE (A), to spend little. Switching by alias = the panel's tier buttons, or
+  `POST …/core-four/live {tier}`; `reveal` = `model.md` with or without model names; the footer shows the tier.
+- **`--system-prompt` (full override)**: the steer's `systemPrompt`, applied by the plugin to the main agent's calls.
+- **`/context`, `/system-prompt`, `/tools`, `/model-stack list` and the `core_four` tool**: `lib/coreFourDump.ts`,
+  same formats (header, per-reply token/cost line with running total, 4,000-character cap unless full, TS
+  declarations); the panel's Copy / Download per tab and Download all four; the plugin's `core_four` tool.
+- **The footer** (tier, average TPS, cost, context meter): as above; TPS is output tokens over reply time minus tool time.
+- **Out-loop agent with its own prompt, excluded tools and a report**: Build. A Build run on an opencode model or tier
+  (H7) runs in opencode with its profile as opencode config, is tracked from opencode's store with the real cost, and
+  keeps the four in its run folder.
+- Not taken: `/commands` and `/core-four` (the panel's tabs are the index), the `/install` `/prime` `/explain` skills
+  (opencode already reads `.claude/skills`).
+
+Verified 2026-12-02 against OpenRouter (total spend under a cent): the default tier activated on a bare `opencode`;
+an own system prompt cut the 32 KB prompt to 87 characters and the model obeyed it; a 400-token cap reached the
+request; a Build-style run wrote its file, called `core_four` (four files written) and Build's tracking read its
+three tool calls and $0.0007 from opencode's store.
+
 ### Pi vs opencode (research, 2026-12-01)
 
 Not interchangeable. **Pi** exposes the core four most completely from inside (`getSystemPrompt`,
@@ -117,8 +145,9 @@ RPC mode, and it has no built-in subagents or permission rules. **opencode** is 
 (HTTP server and event stream that termhub already uses, subagents, per-agent permissions, MCP) but hides
 the system prompt from its API and its v2 server API is still marked experimental; termhub uses its v1
 routes plus the plugin. Neither replaces Claude Code on the subscription (Pi bills a Pro/Max login as
-per-token extra usage; opencode's Claude provider runs Claude Code underneath). Decision for now: opencode
-in Run (what is installed and integrated); revisit Pi if Build gets a multi-provider harness.
+per-token extra usage; opencode's Claude provider runs Claude Code underneath). opencode can replace its system
+prompt fully (an agent's `prompt` in config, or the plugin), so "hides the system prompt" is about reading it,
+which the plugin covers. Decision (D36): opencode is the multi-provider harness for Run and Build.
 
 ## Steps
 
@@ -128,3 +157,7 @@ in Run (what is installed and integrated); revisit Pi if Build gets a multi-prov
   (`GET /api/build/:id/core-four`), the end-of-run `core-four/` snapshot.
 - [x] H5 (opencode + model stack) (4ac8013). The opencode plugin (prompt capture, steer), the opencode core-four
   view and live controls, the model stack and its New terminal presets.
+- [ ] H6 (ia3-1 parity in Run). OpenRouter key, ia3-1's stack with default tier, thinking and output caps, own
+  system prompt, the four as markdown (panel, plugin `core_four` tool), tier footer with TPS.
+- [ ] H7 (Build on opencode). Runs on an opencode model or tier: launch with the profile as opencode config,
+  tracking from opencode's store with real cost, the four in the run folder.

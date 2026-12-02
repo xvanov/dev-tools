@@ -931,7 +931,9 @@ that is off or unreachable is an `ERROR` line on that cursor in `pa doctor`, not
 `pa do`, a card's **Do**, the planner, an accepted card and the chat's `build_start` / `session_start` all end in
 `dispatch.start`, which hands the task to **Build** (`src/build`, decision D30): one interactive Claude Code
 session in termhub on your subscription, model haiku, sonnet (default), opus or fable (a profile or card setting), in a fresh
-worktree on a new branch when the card names a repo. Everything about it — the agent prompt, `pa run
+worktree on a new branch when the card names a repo. Any other model runs the same task in **opencode**: give a
+model-stack tier (`workhorse-bm`, ia3-1's tiers via OpenRouter; termhub's `model-stack.json`) or a
+`provider/model` as the run's or profile's model; cost is then real provider money, capped as usual. Everything about it — the agent prompt, `pa run
 note|ask|done`, the heartbeat, kept runs, the Build page — is in AGENT.md, "Build: one Claude Code agent per task".
 
 `pa do <id> [--repo p] [--model m] [--profile chore|feature|research|quick] [--effort e]` and `pa do --task "…"` start one. A

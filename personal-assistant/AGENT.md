@@ -605,7 +605,19 @@ Postgres and nowhere else. Tests use invented names; fixtures never hold a real 
 Do on a card (and `pa do`, the planner, accepted cards, the chat's start tools) calls `dispatch.start`, which
 hands to `src/build`: one interactive Claude Code session in termhub on the subscription, model haiku | sonnet |
 opus | fable (a profile or card setting, default sonnet), in a fresh worktree on a new branch when the card names a repo. The agent
-prompt is one file, `src/build/agent-prompt.md`; edit it there. The software factory that used to sit beside it was removed in D32 (git history, `4eee22f`).
+prompt is one file, `src/build/agent-prompt.md`; edit it there.
+
+**Other models (D36):** a model that is an opencode `provider/model` (`openrouter/deepseek/deepseek-v4.1-flash-1017`)
+or an opencode tier of termhub's model stack (`workhorse-bm`; `termhub/model-stack.json`) runs the same task in
+**opencode** instead (`src/build/harness.ts`): `opencode --auto -m <model> --prompt "Read <PROMPT.md>…"` in termhub,
+with the profile carried in `OPENCODE_CONFIG_CONTENT` — allow/deny rules as opencode permissions (`Bash(x:*)` → a
+bash pattern; a read-only mode denies edits and every command but read-only ones and `pa run …`), MCP servers,
+subagents (a Claude model in a subagent falls back to the run's model) — and effort (mapped onto the model's
+variants) and the tier's output cap as `JARVIS_STEER`, which termhub's core-four plugin applies. The run's
+opencode session is found by its folder; `track.ts` reads it and its subagent sessions from opencode's store
+(`opencode db`, `opencode export`) with the **real** provider cost, so the cost cap is real money; the kept run
+folder gets the raw exports and termhub renders its `core-four/` files. A claude tier (`cc-sonnet`) is that Claude
+model. Not for opencode runs: the subscription limit meters and the folder-trust answer (opencode has neither). The software factory that used to sit beside it was removed in D32 (git history, `4eee22f`).
 
 - Rows: `build_run`, `build_msg` (`src/repo/buildRuns.ts`; the SQLite twin re-exports it, the SQL is portable).
 - **Profiles** (`src/build/profiles.ts`, table `build_profile`, `src/repo/buildProfiles.ts`; BUILD-ENRICHMENT.md A): a
