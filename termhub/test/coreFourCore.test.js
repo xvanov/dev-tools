@@ -113,6 +113,9 @@ const usage = (i, o, cr, cw) => ({ input_tokens: i, output_tokens: o, cache_read
   assert.ok(sp.includes('- mode    | full override'));
   assert.ok(sp.includes('````markdown'), 'a prompt holding a code fence gets a longer fence');
   assert.ok(render.systemPromptMd(null, { cwd: '/w' }).includes('not captured yet'));
+  assert.ok(render.systemPromptMd(null, { cwd: '/w', capturing: false }).includes('Restart to capture'), 'a session started without capture says how to get it, not "yet"');
+  assert.ok(!render.systemPromptMd(null, { cwd: '/w', capturing: false }).includes('not captured yet'));
+  assert.match(render.toolsMd(null, { used: { Bash: 3, Read: 5 }, capturing: false }), /used {4}\| Read ×5, Bash ×3 \(from the transcript\)/, 'the tools used are still listed');
   const tm = render.toolsMd({ tool_names: ['bash', 'read'], tools_ts: 'declare function bash(): void;', tools_tokens_est: 120 }, { used: { bash: 3 }, disabled: ['webfetch'] });
   assert.ok(tm.includes('- offered | 2 tools') && tm.includes('bash ×3') && tm.includes('- off     | webfetch') && tm.includes('```ts'));
   assert.strictEqual(render.argsOf({ command: 'ls   -la', n: 2 }), 'command="ls -la", n="2"');

@@ -630,6 +630,7 @@ body.focus .term-pane { padding: 4px 6px; }
 .cf-f-model { color: var(--fg); font-weight: 600; }
 .cf-f-ctx { display: inline-flex; align-items: center; gap: 6px; }
 .cf-f-open { margin-left: auto; color: var(--accent); }
+.cf-dump-help { flex-basis: 100%; font-size: 12px; color: var(--fg-dim); }
 .cf-bar { display: inline-block; width: 70px; height: 7px; border-radius: 4px; background: var(--bg-3); overflow: hidden; }
 .cf-bar-fill { display: block; height: 100%; background: var(--ok); }
 .cf-bar-fill.warn { background: var(--amber); }

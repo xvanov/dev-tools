@@ -102,8 +102,19 @@ function modelMd(stack: Json, active: { model: string | null; tier: string | nul
 }
 
 /** Pure: ia3-1's /system-prompt: size, working directory and mode, then the prompt verbatim, fenced. */
-function systemPromptMd(d: Json | null, o: { cwd: string; agent?: string | null }): string {
-  if (!d) return `- prompt  | not captured yet (it is recorded on the agent's first model call)\n- cwd     | ${o.cwd}\n`;
+/**
+ * Pure: why there is no captured prompt or tool list. `capturing` false: the live session was started without
+ * the capture proxy (before it existed, or with TERMHUB_CORE_FOUR=off), so nothing will ever be recorded until
+ * it is restarted; otherwise it is simply waiting for its first model call.
+ */
+function notCaptured(capturing: boolean | null | undefined): string {
+  return capturing === false
+    ? "not captured: this session was started without Jarvis's capture (before it existed, or with it off), so its prompt and tools are never recorded. Use \"Restart to capture\" in the core-four panel: Claude Code restarts and resumes this same conversation"
+    : "not captured yet: it is recorded on the agent's next model call (send it a message, then download again)";
+}
+
+function systemPromptMd(d: Json | null, o: { cwd: string; agent?: string | null; capturing?: boolean | null }): string {
+  if (!d) return `- prompt  | ${notCaptured(o.capturing)}\n- cwd     | ${o.cwd}\n`;
   const sys = String(d.system || '');
   const mode = d.prompt_mode === 'override' ? 'full override' : d.prompt_mode === 'append' ? 'default + appended' : d.prompt_mode === 'default' ? 'default' : 'unknown';
   const fence = sys.includes('```') ? '````' : '```';
@@ -123,8 +134,12 @@ function systemPromptMd(d: Json | null, o: { cwd: string; agent?: string | null 
 }
 
 /** Pure: ia3-1's /tools: every tool offered on the agent's latest call as TypeScript declarations. */
-function toolsMd(d: Json | null, o: { used?: Record<string, number>; disabled?: string[] | undefined }): string {
-  if (!d) return '- tools   | not captured yet\n';
+function toolsMd(d: Json | null, o: { used?: Record<string, number>; disabled?: string[] | undefined; capturing?: boolean | null }): string {
+  if (!d) {
+    // The transcript still says which tools were *used*, just not the full list offered.
+    const used = Object.entries(o.used || {}).sort((a, b) => b[1] - a[1]);
+    return `- tools   | ${notCaptured(o.capturing)}\n${used.length ? `- used    | ${used.map(([n, c]) => `${n} ×${c}`).join(', ')} (from the transcript)\n` : ''}`;
+  }
   const used = o.used || {};
   const names: string[] = d.tool_names || [];
   return [

@@ -226,6 +226,7 @@
 
   // ia3-1's dumps: this tab as markdown (copy or download), or all four files (GET …/core-four/dump).
   var DUMP_FILE = { context: 'context.md', model: 'model.md', prompt: 'system-prompt.md', tools: 'tools.md' };
+  var DUMP_WHAT = { context: 'the conversation', model: 'the model and tiers', prompt: 'the system prompt', tools: 'the tool list' };
   function fetchDump(full) {
     return api('/api/sessions/' + encodeURIComponent(ui.id) + '/core-four/dump' + (full ? '?full=1' : '')).then(function (r) { return r.files || {}; });
   }
@@ -246,14 +247,22 @@
         fetchDump(full).then(fn).catch(function (e) { ui.msg = e.message; }).then(function () { ui.busy = false; render(); });
       };
     };
-    row.appendChild(button('Copy ' + name, run(function (f) {
-      return navigator.clipboard ? navigator.clipboard.writeText(f[name] || '').then(function () { ui.msg = 'Copied ' + name + '.'; }) : null;
-    })));
-    row.appendChild(button('Download ' + name, run(function (f) { save(name, f[name] || ''); ui.msg = 'Saved ' + name + '.'; })));
-    row.appendChild(button('Download all four', run(function (f) {
+    var what = DUMP_WHAT[ui.tab] || 'this tab';
+    var copy = button('Copy as markdown', run(function (f) {
+      return navigator.clipboard ? navigator.clipboard.writeText(f[name] || '').then(function () { ui.msg = 'Copied ' + what + ' (' + name + ').'; }) : null;
+    }));
+    copy.title = 'Copy ' + what + ' to the clipboard as markdown (' + name + ')';
+    row.appendChild(copy);
+    var one = button('Download ' + name, run(function (f) { save(name, f[name] || ''); ui.msg = 'Saved ' + name + '.'; }));
+    one.title = 'Save ' + what + ' as a markdown file';
+    row.appendChild(one);
+    var all = button('Download all 4 files', run(function (f) {
       Object.keys(f).forEach(function (n) { save(n, f[n]); });
       ui.msg = 'Saved ' + Object.keys(f).join(', ') + '.';
-    })));
+    }));
+    all.title = 'Save the four tabs at once: context.md (the conversation), model.md (model and tiers), system-prompt.md, tools.md';
+    row.appendChild(all);
+    row.appendChild(el('span', 'cf-dump-help', 'The 4 files are these four tabs as markdown: the conversation, the model, the system prompt and the tool list.'));
     return row;
   }
 
