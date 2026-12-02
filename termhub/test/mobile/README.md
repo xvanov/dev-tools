@@ -26,9 +26,12 @@ TERMHUB_PLAYWRIGHT=/tmp/pw/node_modules/playwright-core node test/mobile/voice.e
 ```
 
 The probe changes nothing and asserts nothing — it's the counterpart to `watchdog/watchdog.sh
---probe`: a diagnosis you read. It boots a throwaway termhub on ports **7180/7190** with its own
-data dir, so it can never touch the real deployment's `sessions.json` or the live terminals on
-this machine.
+--probe`: a diagnosis you read. It boots a throwaway termhub on ports **7180/7190**
+(`TERMHUB_MOBILE_PORT`, `TERMHUB_MOBILE_SESSIOND_PORT`) with its own data dir, so it never touches
+the real deployment's `sessions.json`. It does not start its own ptyd: on a machine whose ptyd
+answers on 7020 its sessiond connects to that one, which holds the live terminals, so set
+`TERMHUB_PTYD_PORT` to a spare port there. `TERMHUB_MOBILE_BROWSER` picks the browser (default
+`chromium`).
 
 ## What it can see
 
@@ -106,8 +109,9 @@ the same time.
 
 ## `window.__termhub`
 
-The page exposes `{state, voice, rec, openTerminal, refitActive, appWantsMouse, isMobile}` at the
-end of `web/app.js`. The harness drives the real UI through that rather than through selectors that
+The page exposes `{state, voice, rec, openTerminal, refitActive, appWantsMouse, isMobile, …}` (also
+`stt`, `scrollMode`, `jumpToBottom`, `focusTerminal`, `terminalText`, the copy sheet and `pasteInto`) at
+the end of `web/app.js`. The harness drives the real UI through that rather than through selectors that
 break for reasons unrelated to the thing being measured, and it's the only way to ask the page
 questions — *"how many rows does xterm think it has?"* — that no amount of screenshotting answers.
 

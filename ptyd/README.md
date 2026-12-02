@@ -7,7 +7,7 @@ talk to ptyd instead.
 
 **Status: the only PTY host.** sessiond keeps every terminal here. Unset and
 `TERMHUB_PTYD=1` both select it; `TERMHUB_PTYD=0` is an error (node-pty was retired,
-Exit 5). The lead still deploys that commit on both stacks before Exit 5 is ticked.
+Exit 5, ticked in the plan: b2dda4c, deployed on both stacks 2026-11-09).
 
 ## Build and run
 
@@ -27,7 +27,7 @@ in use is a refusal with exit 3, like sessiond.
 
 ## Protocol
 
-The same as sessiond (`termhub/AGENT.md`, *HTTP API*), for these routes:
+The same as sessiond (`termhub/AGENT.md`, the route list under *Manual run / smoke test*), for these routes:
 
 | route | notes |
 |---|---|
@@ -101,8 +101,8 @@ On Unix it is unchanged: `SIGHUP` to the shell's process group, then wait for th
 ## Conformance
 
 `termhub/test/ptydConformance.test.js` is one black-box suite (HTTP + WebSocket only) run against
-three targets: sessiond, ptyd, and sessiond on ptyd (`TERMHUB_PTYD=1`). Passing on all three is
-what makes the cutover provable. Without a built binary the ptyd legs SKIP; `PTYD_REQUIRED=1`
+two targets: ptyd, and sessiond on ptyd (`TERMHUB_PTYD=1`); the node-pty `sessiond` leg was retired
+with Exit 5 and is refused. Without a built binary the ptyd legs SKIP; `PTYD_REQUIRED=1`
 (CI's ptyd job) makes that a failure. `CONFORMANCE_TARGETS=ptyd` runs one leg,
 `CONFORMANCE_TRACE=1` prints how long each wait took.
 
@@ -117,7 +117,7 @@ node scripts/build.js --only ptyd   # from the repo root; cargo build --release 
 # then (re)start sessiond. Unset already means ptyd.
 ```
 
-sessiond (`termhub/lib/ptydClient.js`) creates every PTY in the ptyd on
+sessiond (`termhub/lib/ptydClient.ts`) creates every PTY in the ptyd on
 `TERMHUB_PTYD_PORT` (7020). Production sets `TERMHUB_PTYD=1` (`lib/ptyHost.js`). If nothing
 answers, sessiond starts one (`TERMHUB_PTYD_BIN`, else the installed copy, `dist/<os>-<arch>/`,
 then `ptyd/target/{release,local,debug}`) and exits if it never answers. Its output goes to

@@ -24,8 +24,9 @@
 #
 # THE ONE RULE THAT MATTERS MOST HERE
 #
-# Restarting termhub on Linux DESTROYS EVERY LIVE TERMINAL — PTYs live in the same
-# process. On Windows the watchdog can swap the front and keep them; here it cannot.
+# Restarting termhub on Linux DROPS EVERY LIVE VIEW — front and sessiond are one
+# process (the shells survive in ptyd, but every screen goes mid-work). On Windows the
+# watchdog can swap the front alone; here it cannot.
 # So a restart is only ever allowed when nothing is being served anyway (the service
 # is down), and a merely *unhealthy* service escalates instead of being restarted.
 # Killing somebody's running work to fix a health blip is not a repair.
@@ -410,9 +411,9 @@ escalation_prompt() {   # remedy_note
   local sessiond_rule
   case "$SIGNATURE" in
     service-missing|service-inactive|service-failed)
-      sessiond_rule="This signature means termhub is NOT currently serving, so starting or restarting the service is in scope and costs nothing: there are no live PTYs to lose." ;;
+      sessiond_rule="This signature means termhub is NOT currently serving, so starting or restarting the service is in scope and costs nothing: there are no live views to lose." ;;
     *)
-      sessiond_rule="The service is ACTIVE and its PTYs are the user's live terminals — on Linux termhub is ONE process, so \`systemctl --user restart $SERVICE\` DESTROYS every running terminal. Do not restart it to fix a health or binding problem unless you have established there is no other way, and say plainly in your summary that you did and why." ;;
+      sessiond_rule="The service is ACTIVE and serving the user's live terminals — on Linux termhub's front and sessiond are ONE process, so \`systemctl --user restart $SERVICE\` drops every live view mid-work (the shells survive in ptyd). Do not restart it to fix a health or binding problem unless you have established there is no other way, and say plainly in your summary that you did and why." ;;
   esac
 
   cat <<PROMPT

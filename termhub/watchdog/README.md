@@ -10,14 +10,14 @@ thing being watched is not the same thing:
 
 | | Windows | Linux |
 |---|---|---|
-| deployment | two tiers: `sessiond` (PTYs) + swappable `front` | **one** process, `server.js` |
+| deployment | two tiers: `sessiond` + swappable `front`; PTYs in `ptyd` | **one** process, `server.js` (front + sessiond); PTYs in `termhub-ptyd.service` |
 | supervisor | `Termhub` scheduled task, at logon | systemd `--user` unit, `Restart=on-failure` |
 | watchdog | `watchdog.ps1` + scheduled task, every 2 min | `watchdog.sh` + systemd timer, every 2 min |
 | remedies | `remedies/*.ps1` | `remedies/*.sh` |
-| cost of a restart | **none** — the front is replaced, PTYs live in `sessiond` | **every live terminal** — PTYs are in that one process |
+| cost of a restart | **none** — the front is replaced, sessions live in `sessiond` | **every live view** — the shells survive in ptyd, but every screen drops mid-work |
 
 That last row is the important one. On Windows the watchdog can replace the broken tier and
-keep your terminals; on Linux it cannot, so it only restarts when **nothing is being served
+keep your view; on Linux it cannot, so it only restarts when **nothing is being served
 anyway** (`service-inactive`, `service-failed`, `service-missing`). A service that is up but
 merely *unhealthy* escalates instead of being restarted — killing someone's running work to
 fix a health blip is not a repair. Linux also already has `Restart=on-failure`, so the
@@ -94,7 +94,7 @@ so the installer and updater cannot disagree about it; the Linux one is the temp
 
 ### How the ⟳ Update button ends up doing this
 
-`lib/update.js` composes the command that button runs — and it is composed by the **running**
+`lib/update.ts` composes the command that button runs — and it is composed by the **running**
 build, so it always describes the *old* version's idea of how to update. Both platforms therefore
 delegate to a script **in the repo** (`windows/update.ps1`, `linux/update.sh`), so the pull brings
 the new procedure with it. Linux was an inline one-liner until this change, which is exactly why
@@ -102,7 +102,7 @@ it could never pick up a new step.
 
 The remaining gap is the *first* update on a Linux machine still running the old inline command:
 that command can't know about the watchdog. It does end in `systemctl --user restart termhub`,
-though, which starts the **new** code — so `lib/watchdogSetup.js` installs the watchdog from
+though, which starts the **new** code — so `lib/watchdogSetup.ts` installs the watchdog from
 termhub's own startup (Linux only, 5 s after listen, non-fatal, silent when nothing changed). That
 hook is what makes the first click work, and afterwards it is a no-op that also re-asserts the
 watchdog after every reboot. Opt out with `TERMHUB_NO_WATCHDOG_SETUP=1`.
@@ -128,7 +128,7 @@ and all try to repair it at once.
 Start-ScheduledTask TermhubWatchdog     # run a cycle now
 ```
 
-State lives in `%LOCALAPPDATA%\termhub\watchdog\`:
+State lives in `%LOCALAPPDATA%\termhub\watchdog\` (Linux: `~/.local/termhub/watchdog/`):
 
 | file | what |
 |---|---|
@@ -153,9 +153,9 @@ ones are deliberately left to escalate is in [remedies/README.md](remedies/READM
 
 ## What it will not do
 
-- **Restart `sessiond` to fix a front problem.** `sessiond` holds every live terminal as an
-  in-memory PTY. Restarting it ends the user's running work and the sessions come back only
-  as *Restorable*. Only signatures that say sessiond is already gone may start one.
+- **Restart `sessiond` to fix a front problem.** `sessiond` serves every live terminal (the
+  PTYs are in ptyd). Restarting it adopts them again, but drops every view mid-work, and a
+  sessiond still on node-pty would end them. Only signatures that say sessiond is already gone may start one.
 - **Kill an unidentified process to free a port.** An unrecognised listener is far more
   likely to be something else on the machine than a termhub tier, so
   `publish-port-squatted` escalates every time instead of self-healing. Same judgement as

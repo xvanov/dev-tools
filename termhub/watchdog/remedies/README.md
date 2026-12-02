@@ -13,7 +13,7 @@ anything. Write the file for **the platform you are running on**:
 | Linux | `../watchdog.sh` (`diagnose`) | `<signature>.sh` | *Bash* section below |
 
 The signature namespaces are separate because the deployments are: Windows runs two tiers
-(`sessiond` + `front`), Linux runs one process under systemd. A `front-down-sessiond-up` has no
+(`sessiond` + `front`), Linux runs one process under systemd (and ptyd in its own unit). A `front-down-sessiond-up` has no
 meaning on Linux and a `service-failed` has none on Windows.
 
 ## Parameters — Bash (Linux)
@@ -67,9 +67,9 @@ non-interactively with no console.
    `GET <front url>/api/health` must return `ok:true` with `self.entry == 'front'`.
    The watchdog re-verifies independently and does not trust the exit code, but a
    remedy that reports success on a port merely answering makes the log lie.
-2. **Never touch `sessiond` unless the signature says it is already down.** It holds
-   every live terminal as an in-memory PTY. Restarting it to fix a front problem
-   destroys the user's running work; those sessions come back only as *Restorable*.
+2. **Never touch `sessiond` unless the signature says it is already down.** It serves
+   every live terminal (the PTYs are in ptyd). Restarting it to fix a front problem
+   drops every view mid-work, and a sessiond still on node-pty would end the terminals.
    Signatures where starting one is in scope: `both-down`, `sessiond-down-front-up`.
 3. **Idempotent.** It will be run again on the next occurrence, and possibly twice in
    a row if the first attempt half-worked. Re-running a healthy machine must be a
@@ -99,15 +99,15 @@ Dot-source these; do not re-derive their logic.
 
 ## Signatures — Linux
 
-Restarting termhub on Linux **destroys every live terminal**, because the PTYs live in the same
-process. So the split below is not about difficulty, it is about cost:
+Restarting termhub on Linux **drops every live view** (front and sessiond are one process; the
+shells survive in ptyd). So the split below is not about difficulty, it is about cost:
 
 | signature | meaning | remedy? |
 |---|---|---|
 | `service-inactive` | unit exists, not running — stopped, or systemd gave up after the start limit | ✅ `reset-failed` + `start`. Nothing was being served, so nothing is lost |
 | `service-failed` | unit in `failed` state | ✅ same repair; escalates with the journal if the cause persists |
 | `service-missing` | no unit file at all | ✋ escalates — reinstalling is a judgement call, not a reflex |
-| `not-listening` | unit active, nothing bound (usually `TERMHUB_BIND` names an address the machine no longer has) | ✋ escalates: **live PTYs exist**, and a restart would kill them |
+| `not-listening` | unit active, nothing bound (usually `TERMHUB_BIND` names an address the machine no longer has) | ✋ escalates: **live terminals exist**, and a restart would drop their views |
 | `http-unhealthy` | unit active, `/api/health` not ok | ✋ escalates for the same reason — killing running work to fix a health blip is not a repair |
 | `port-squatted` | the port is held by something that is not termhub's main process | ✅ **only** when the holder is proven to be termhub's own jarvisd front (child of MainPID, in the unit's cgroup, `front --port <port>` command line) stuck on an address the machine no longer has — e.g. after the tailnet IP changed. SIGTERM it; `server.js` respawns it on the current address, and the PTYs (in ptyd) are untouched. Any other holder: ✋ escalates, killing an unidentified process is worse than the outage |
 

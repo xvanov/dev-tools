@@ -32,7 +32,7 @@ browser tab ──http+ws──►  front  (UI + proxy, 127.0.0.1:7000)   ◄─
   tab per machine, the app name is the one part that can't tell them apart. `index.html` still
   ships `termhub` as the static title for the moment before the first poll answers.
 - A session = one PTY living in **`sessiond`**, with a server-side copy of its screen (a headless
-  xterm, `lib/screenMirror.js`). Browser (re)connections attach to it via the `front` proxy and get
+  xterm, `lib/screenMirror.ts`). Browser (re)connections attach to it via the `front` proxy and get
   that screen serialized at the PTY's current size, then live output. See *One PTY, several
   screens* below for why it isn't a raw byte replay, and who decides the size.
 - **One port means one thing.** Serve binds only the *tailnet* IP, so the front can hold
@@ -44,8 +44,8 @@ browser tab ──http+ws──►  front  (UI + proxy, 127.0.0.1:7000)   ◄─
   updates* below. `test/frontSwap.test.js` proves it (plan Z5): a session prints ticks while its
   front is killed and another started; the reconnect through the new front replays every tick and
   sessiond's pid is unchanged. `test/spareTermhub.js` starts that throwaway two-tier termhub (the
-  PA's deploy test uses it too). On Linux termhub is one process, so an update there still ends
-  its terminals.
+  PA's deploy test uses it too). On Linux the front and sessiond are one process, so an update
+  restarts both and drops every view; the shells live in ptyd and survive it.
 - For **local dev**, `node server.js` runs both tiers in one process on `:7000`. It **refuses to
   start** when a real deployment is already up, because it would shadow it — see *One process per
   port* below.
@@ -109,7 +109,7 @@ Every request that changes something (any method but GET/HEAD/OPTIONS under `/ap
 
 HTTP API (served by `sessiond`, proxied by `front`): `GET /api/info`, `GET /api/resources` (RAM/swap/disk/GPU for the sidebar strip, `lib/resources.ts`), `GET /api/sessions/:id/core-four` (`?variant=<hash>` for one captured prompt + tools in full; answers from the saved capture after the session closed; a view carries `memory` (memory files and skills, `lib/coreFour/memory.ts`), a live view carries `harness`, `controls` (each Change field `live`, `restart` or `unsupported`) and `change`, the Change in force), `POST /api/sessions/:id/core-four/control` (one route for both harnesses: a Change `{tier?, model?, effort?, agent?, systemPrompt?, appendPrompt?, maxTokens?, tools?: {name: bool}, permissionMode?, clear?}` (`null` takes a field back to the harness's default; `variant` is read as `effort`) plus `compact?` (`true`, or a focus text for claude), `restart?` (claude, as is) and `force?`; opencode applies it live through its plugin's steer, kept in the archive entry (`coreFourChange`) across a sessiond restart and a restore, permissionMode unsupported; claude restarts the CLI with `--model`/`--effort`/`--agent`/`--system-prompt-file`/`--append-system-prompt-file` (+ `--system-prompt-snapshot off`)/`--disallowedTools`/`--permission-mode` and `CLAUDE_CODE_MAX_OUTPUT_TOKENS` in the env spec, `--resume` the same conversation, answered 201 with the new session and `replaced`; 409 for a Build run without `force`; a new opencode session starts with `JARVIS_STEER` from its env, else the stack's default tier) — `lib/coreFour/` (facade `index.ts`, harnesses in `harness/`), see README "Core four"; sessiond also serves `/cf/<id>/<upstream>/*`, the pass-through proxy (`lib/coreFour/proxy.ts`; a claude session's `ANTHROPIC_BASE_URL` is `/cf/<id>/anthropic`, and `/cf/<id>/v1/…` with no upstream goes to Anthropic too; an opencode session's OpenRouter provider has `baseURL` `/cf/<id>/openrouter/api/v1`, forwarded to `https://openrouter.ai/api/v1/…`, read with `wire/openai.ts`; headers, Authorization included, are forwarded and never recorded), `POST /cf/<id>/mcp`, the `core_four` tool as a tiny MCP server for a live claude or opencode session (`lib/coreFour/mcp.ts`; JSON-RPC over Streamable HTTP POST with plain JSON answers, protocol versions 2025-11-25 / 2025-06-18 / 2025-03-26 / 2024-11-05, the client's echoed; a request with an Origin header is refused; Claude Code gets it by one `--mcp-config "<data>/core-four/<id>.jarvis-mcp.json"` added at spawn and kept exactly once across a restart, as `mcp__jarvis__core_four`; opencode by `mcp.jarvis` in its config, as `jarvis_core_four`), plus `POST /cf/<id>/_record` and `GET /cf/<id>/_steer` for the opencode plugin (it records only calls to providers not in `JARVIS_PROXIED`) (not under `/api/`, so not proxied by the front); `GET /api/sessions/:id/core-four/dump[?part=context|model|system-prompt|tools][&full=1][&reveal=0]` (the four as markdown, `lib/coreFour/render.ts` + `files.ts`) and `GET /api/core-four/dump?harness=claude|opencode&agent_session=<uuid or ses_…>&capture=<session id>&cwd=<dir>[&full=1][&tier=]` (the same for a closed session: Claude's transcript found under `~/.claude/projects/*/<uuid>.jsonl`, opencode's via `opencode export`; `opencode=<ses_…>` is still read as harness=opencode&agent_session=) and `GET /api/model-stack[?session=<opencode id>]` (the tiers with price/context from opencode's registry and `equivalents`, a Claude alias → an opencode provider/model; with a session also every model and agent it offers) — `lib/coreFour/stack.ts`, `GET /api/sessions`
 (returns `{sessions, restorable}` — live PTYs plus archived sessions from a previous run),
-`POST /api/sessions` (`{cwd?, command?, title?, cols, rows, links?}` — `links` is what the session belongs to, `{card?, run?, job?, step?, story?, external?, pr?}`, ids only, unknown or malformed entries dropped (`lib/sessionLinks.js`); returned on every session in `GET /api/sessions` and rendered as Plan/Build links under its name in Run), `POST /api/sessions/:id/restore`
+`POST /api/sessions` (`{cwd?, command?, title?, cols, rows, links?}` — `links` is what the session belongs to, `{card?, run?, job?, step?, story?, external?, pr?}`, ids only, unknown or malformed entries dropped (`lib/sessionLinks.ts`); returned on every session in `GET /api/sessions` and rendered as Plan/Build links under its name in Run), `POST /api/sessions/:id/restore`
 (re-open an archived session), `DELETE /api/sessions/:id` (kill a live session and/or forget an
 archived one), `PATCH /api/sessions/:id` (`{title?, paused?, links?}` — `links` adds keys, `null` removes one; `paused` opts a session out of
 idle tracking without touching its PTY; see *Agent time & idle tracking* below),
@@ -163,7 +163,7 @@ the data dir (`%LOCALAPPDATA%\termhub` on Windows, `~/.local/termhub` on Linux):
 - `sessiond.pid`, `front-<port>.pid` — two-line (`PID`\n`PORT`) files each process writes **after
   winning its port bind** and removes on a clean exit; the scripts read them to find/stop the right
   process. They are *bookkeeping*, never authority — see "One process per port" below.
-- `sessions.json` — the session archive (`lib/archive.js`). Mirrors each session's metadata
+- `sessions.json` — the session archive (`lib/archive.ts`). Mirrors each session's metadata
   (cwd, command, `kind`, and — for shell sessions — the command lines typed in it) so it
   survives a reboot. Written by `sessiond` on create / rename / exit / input, from memory and off
 the event loop (coalesced, ~100 ms; flushed on an orderly exit): synchronous writes here took
@@ -186,7 +186,7 @@ the event loop (coalesced, ~100 ms; flushed on an orderly exit): synchronous wri
 ### One process per port (and why a pid file is never the proof)
 
 The port bind is the only authority on "is this tier already running". A pid file goes stale, and
-pids get reused, so `lib/state.js` treats it as a record to be kept honest rather than a lock:
+pids get reused, so `lib/state.ts` treats it as a record to be kept honest rather than a lock:
 
 - **Claim after listen.** `startSessiond`/`startFront` write the pid file inside the `listen`
   callback, and only when passed `claimPid: true`. A process that loses the bind never records
@@ -211,7 +211,7 @@ symptom to read. Covered by `test/state.test.js`.
 
 So `/api/ping` and `/api/health` now carry **identity**, not just liveness: `entry`
 (`sessiond` | `server` | `front`), `pid`, `port`, `commit` (the commit the *process* runs, from
-`lib/build.js`), and `startedAt`. `Confirm-Sessiond` uses it to tell a real supervisor from the
+`lib/build.ts`), and `startedAt`. `Confirm-Sessiond` uses it to tell a real supervisor from the
 monolith, and to verify the pid answering is the pid it just spawned; `update.ps1` uses it to
 confirm green is the process it started, running the commit it just pulled.
 
@@ -311,7 +311,7 @@ launcher do it). Inspect with `(Get-ScheduledTask Termhub).Actions | Format-List
 `windows/restart-sessiond.ps1` is the deliberate counterpart to the safe update. The shells live
 in ptyd, so the restart adopts them (same id, output kept) and does not restart ptyd. It still
 refuses to run from inside a termhub terminal — `TERMHUB_SESSION_ID` is set in every spawned PTY
-(`lib/session.js`) — because the front restart drops that view. Use it for sessiond-side changes;
+(`lib/session.ts`) — because the front restart drops that view. Use it for sessiond-side changes;
 `update.ps1` prints a reminder when a pull touched `sessiond.js` or `lib/` while the running
 supervisor is still on the old commit. A sessiond that is not yet on ptyd (a process from before
 the node-pty retirement) ends its terminals once; they come back as *Restorable*.
@@ -320,7 +320,7 @@ the node-pty retirement) ends its terminals once; they come back as *Restorable*
 
 The PTYs live in **ptyd**, the Rust terminal host in [`../ptyd`](../ptyd/README.md). sessiond
 keeps everything else (screen mirror, voice, idle tracking, uploads, the archive) and drives ptyd
-over the same session protocol it serves (`lib/ptydClient.js`, a `RemotePty`). On start it adopts
+over the same session protocol it serves (`lib/ptydClient.ts`, a `RemotePty`). On start it adopts
 the sessions ptyd still has, under the same ids and with the archive's metadata, so a sessiond
 restart does not end terminals. `/api/ping` reports `ptyHost: 'ptyd'` (or `'unavailable'` if
 `TERMHUB_PTYD` is not 1, which production never leaves that way). `TERMHUB_PTYD_PORT` (7020) and
@@ -354,18 +354,20 @@ adopts the session without losing output.
 
 ### Session persistence (surviving reboots)
 
-PTYs live only in `sessiond`'s memory, so a machine reboot kills every terminal and the sidebar
+PTYs live only in memory (ptyd's), so a machine reboot kills every terminal and the sidebar
 comes up empty. `sessiond` mirrors session *metadata* to `sessions.json`; on the next start those
 entries (no longer matched by a live PTY) are returned as `restorable` and the sidebar shows a
 **Restorable (after restart)** section. The processes themselves can't be resurrected, so
 "restore" re-spawns: a `claude` session re-opens as `claude --resume <uuid>
---dangerously-skip-permissions` in its old cwd, resuming *that exact conversation* — the uuid
+--dangerously-skip-permissions` in its old cwd (the bypass flag only when claude's own arguments
+pick no permission mode — a read-only Build run's `--permission-mode` is kept — and placed at the end
+of claude's arguments, before any `&&`/`||`/`;`/`|`, so it never reaches the next command), resuming *that exact conversation* — the uuid
 termhub pinned with `--session-id` at launch (bare `--resume`, i.e. Claude's cwd-scoped picker, is
 only the fallback for a session whose id was never tracked); any other session re-opens as a plain
 shell in its old cwd with its recorded command history printed in as a dim, commented block to
 re-run by hand.
 
-The restore command is built in `lib/restore.js`, and its one job is that the command carry
+The restore command is built in `lib/restore.ts`, and its one job is that the command carry
 **exactly one** conversation-identity flag. It didn't, for a while, and the bug is worth
 remembering because of how it presented: termhub archives the command it actually launched, which
 already contains `--session-id <uuid>`, and restore *appended* `--resume <uuid>` to it. Current
@@ -555,7 +557,7 @@ on a machine with an older CLI and failed on an up-to-date one, which is the wor
 learn that the coupling exists. So the version is treated as a dependency:
 
 - **The pin** lives in `package.json` under `termhub.claudeCli` (`minVersion`, `verifiedVersion`) so
-  a bump is a reviewable one-line diff. `lib/claudeCli.js` finds the CLI, reads `claude --version`,
+  a bump is a reviewable one-line diff. `lib/claudeCli.ts` finds the CLI, reads `claude --version`,
   and compares numerically (a string compare would rank `2.1.220` *below* `2.1.3` and nag about a
   perfectly current CLI). Lookup order: `TERMHUB_CLAUDE_BIN`, `claude` on `PATH`, then the
   installers' known locations — the front can run from a systemd `--user` service whose `PATH`
@@ -581,22 +583,22 @@ A command whose first token is Cursor's CLI (`agent`, `cursor-agent`, with `.exe
 or a path) is a `cursor` session, handled like a Claude one through its on-disk transcript rather
 than over HTTP:
 
-- **Session id.** On start, termhub runs `agent create-chat` (sync, `lib/cursorModel.js`) and
+- **Session id.** On start, termhub runs `agent create-chat` (sync, `lib/cursorModel.ts`) and
   launches with `--resume <uuid> --trust`, so the conversation is pinned the way `--session-id`
   pins Claude's. If `create-chat` fails the session still starts and the transcript is found by cwd.
 - **Transcript.** `~/.cursor/projects/<slug>/agent-transcripts/<id>/<id>.jsonl`, where the slug is
-  the cwd with `:`, `\` and `/` turned into `-`. `lib/transcriptRead.js` picks the Claude or Cursor
+  the cwd with `:`, `\` and `/` turned into `-`. `lib/transcriptRead.ts` picks the Claude or Cursor
   reader by kind, so the model badge, idle tracking and 🔊 announcements share one code path.
-- **Restore.** `restoreCursorCommand` (`lib/restore.js`) strips any old `--resume`/`--continue`,
+- **Restore.** `restoreCursorCommand` (`lib/restore.ts`) strips any old `--resume`/`--continue`,
   injects `--resume <id>` and keeps `--trust`.
 - **Remote ingest.** The front serves `GET /api/cursor/transcripts` and `/api/cursor/transcript`
-  read-only for the personal assistant (`lib/cursorTranscripts.js`), beside the Claude ones.
+  read-only for the personal assistant (`lib/cursorTranscripts.ts`), beside the Claude ones.
 
 ## opencode talks over HTTP, not over its transcript
 
 termhub launches every opencode session with `--port <n> --hostname 127.0.0.1` spliced in right
 after the executable token (`injectAfterOpencodeExe`), because **opencode's TUI serves the same API
-`opencode serve` does — for that running instance**. `lib/opencodeApi.js` is the client. That one
+`opencode serve` does — for that running instance**. `lib/opencodeApi.ts` is the client. That one
 flag is what buys parity with Claude Code, and on three of four counts it is a better deal than the
 Claude side gets:
 
@@ -637,7 +639,7 @@ took it over. Covered by `test/restore.test.js`.
 
 **The model badge no longer shells out.** `_opencodeModel()` returns straight from a cache the event
 stream keeps current, so a model switch shows up immediately instead of within 10 s, and the 1.4 s
-`opencode export` subprocess is gone from the hot path. `lib/opencodeModel.js` stays as the fallback
+`opencode export` subprocess is gone from the hot path. `lib/opencodeModel.ts` stays as the fallback
 for a session with no port — one launched by an older build, or one whose TUI never opened its API.
 
 **The event stream is the lifecycle.** `subscribe()` reconnects with the same backoff shape the
@@ -654,7 +656,7 @@ the symptom: the API attach failed and nothing said so.
 
 ### Arming 🔊 is no longer "is it claude"
 
-`Session.canSpeak()` is the single answer — `claude`, or an `opencode` termhub gave a port to — and
+`Session.canSpeak()` is the single answer — `claude`, `cursor`, or an `opencode` termhub gave a port to — and
 it is reported in `GET /api/sessions` as `canSpeak`. `VoiceHub.canArm` delegates to it, and the
 browser reads the field rather than re-deriving the rule from `kind`, where it would drift. An
 opencode session started by an older build genuinely cannot be armed, and the 🔊 tooltip says so
@@ -699,10 +701,11 @@ back to an empty string. Any argument that can legitimately be empty needs the s
 `watchdog.ps1` and `watchdog.sh` share the *design* — signature → remedy → escalation, the
 budget, the kill switch — and almost no code, because what they watch is not the same thing.
 Windows has two tiers and can replace the broken one; **Linux is a single `server.js` under a
-systemd `--user` unit**, so its PTYs are in the same process as its HTTP server.
+systemd `--user` unit** (front and sessiond in one process; the PTYs are in `termhub-ptyd.service`).
 
 That has one consequence worth stating loudly, because it inverts a Windows assumption: on Linux
-**restarting termhub destroys every live terminal**. So the Linux watchdog only restarts when
+**restarting termhub drops every live view** (the shells survive in ptyd, but the user loses the
+screen mid-work). So the Linux watchdog only restarts when
 nothing is being served anyway (`service-inactive`, `service-failed`) and *escalates* a service
 that is up but unhealthy or unbound, where the Windows watchdog would happily swap the front.
 Killing the user's running work to clear a health blip is not a repair. Linux also already has
@@ -720,7 +723,7 @@ asks "is termhub up?" on Linux must check the set, not a guess.
 
 ### The ⟳ Update button installs the watchdog (and why that was hard)
 
-`lib/update.js:updateCommand()` is composed by the **running** front, so it always encodes the
+`lib/update.ts:updateCommand()` is composed by the **running** front, so it always encodes the
 *old* build's idea of how to update. An inline command therefore can never carry a change to the
 update procedure itself. Windows always delegated to `windows/update.ps1`; Linux was an inline
 `git pull && claude update && systemctl --user restart termhub`, which is exactly why no new step
@@ -729,7 +732,8 @@ the procedure with it. `test/update.test.js` guards this, including the absence 
 tells — if `git pull` reappears in that string, self-application is broken again.
 
 `linux/update.sh` is shaped by one constraint: the updater runs **inside a termhub PTY**, and on
-Linux the restart kills that PTY mid-script. Anything sequenced after the restart never happens.
+Linux the restart cuts that terminal's view mid-script (the shell survives in ptyd, but this
+process, which drives the script's output, is gone). Anything sequenced after the restart never happens.
 So the watchdog step comes *before* it (also asserted by the test), and the restart is handed to a
 **detached `--finish` re-exec** which is the only thing left alive to verify the new build and
 `git reset --hard` back if it never becomes healthy. The old inline command had the same ordering
@@ -770,7 +774,7 @@ regress unnoticed.
 
 The first click on a machine still running the old inline command can't know about any of this —
 but it ends in `systemctl --user restart termhub`, which starts the **new** code. So
-`lib/watchdogSetup.js` installs the watchdog from termhub's own startup: Linux only, 5 s after
+`lib/watchdogSetup.ts` installs the watchdog from termhub's own startup: Linux only, 5 s after
 listen, non-fatal, silent unless it changed something, skipped for a dev instance on a non-7000
 port, and opt-out via `TERMHUB_NO_WATCHDOG_SETUP=1`. It is deliberately **not** enabled on Windows:
 `update.ps1` restarts the front itself, so the new front would race the updater over one
@@ -866,9 +870,9 @@ session — the sidebar's 🔊 toggle was removed to keep rows to title/rename/c
 waiting on you, the browser speaks a short summary of what it said. Everything runs locally.
 
 **Where the signal comes from.** Not the terminal — reading a TUI's repainted screen is
-hopeless. `lib/voiceHub.js` tails Claude Code's own conversation transcript
+hopeless. `lib/voiceHub.ts` tails Claude Code's own conversation transcript
 (`~/.claude/projects/<encoded cwd>/<session-uuid>.jsonl`), the same file the model badge reads,
-located by the shared `resolveTranscript()` in `lib/claudeModel.js`. Sessions termhub launched
+located by the shared `resolveTranscript()` in `lib/claudeModel.ts`. Sessions termhub launched
 have `--session-id <uuid>` spliced in, so their transcript path is known exactly; a
 hand-launched `claude` falls back to the newest transcript in that cwd.
 
@@ -888,7 +892,7 @@ They're the newest assistant entry right after any interrupt, so `readLastModel(
 angle-bracket placeholders and keeps walking back to the last real turn; otherwise the badge reads
 `<synthetic>` until the next real response.
 
-**What counts as "waiting"** (`lib/claudeTranscript.js`): the last real turn is an *assistant*
+**What counts as "waiting"** (`lib/claudeTranscript.ts`): the last real turn is an *assistant*
 turn whose `stop_reason` is `end_turn`, `stop_sequence` or `null`, and which has something
 speakable. A `tool_use` stop is mid-work and is **not** announced. `thinking` blocks never make
 it into the spoken text.
@@ -931,7 +935,7 @@ it. If the user replies while a summary is still being generated, the announceme
 typing — seconds before a new turn is recorded — which is what lets the browser cancel a
 queued announcement.
 
-**Summarising** (`lib/summarize.js`). Turns under ~240 characters are spoken as-is after
+**Summarising** (`lib/summarize.ts`). Turns under ~240 characters are spoken as-is after
 markdown flattening: they need no summary, and handed something that short `claude -p` tends
 to answer it rather than condense it. Longer turns go to `claude -p --model haiku` on stdin
 (~4 s, free on the subscription, no API key), run detached with piped stdio in
@@ -941,7 +945,7 @@ mistaken for "the active transcript in /tmp" by the cwd fallback above. Claude C
 local markdown-stripping reduction; it never throws. Each run leaves transcripts of its own
 behind, so all but the newest 10 are deleted after every call.
 
-**Speech** (`lib/tts.js`) — two engines behind one door, chosen by `TERMHUB_TTS_ENGINE` and
+**Speech** (`lib/tts.ts`) — two engines behind one door, chosen by `TERMHUB_TTS_ENGINE` and
 defaulting to whichever is installed, kokoro first. Neither being present is not an error:
 `available()` goes false, `/api/tts` 503s, and the UI already handles that. An engine named
 explicitly but not installed silently yields to the other one, because a robotic announcement
@@ -987,7 +991,7 @@ so re-reads are free. `TERMHUB_TTS_VOICE` selects within the *active* engine and
 it names something that engine doesn't have; this is what stops `~/.claude/tts-voice.txt`
 (a piper model name) from being handed to kokoro as a voice id.
 
-**Bounded child processes** (`lib/limit.js`). Both subprocess paths are reachable by any
+**Bounded child processes** (`lib/limit.ts`). Both subprocess paths are reachable by any
 tailnet peer through the front's generic `/api/*` proxy, in the process that owns the PTYs, so
 concurrency is capped rather than merely typical: **2** concurrent `piper` (queue 8) and **2**
 concurrent `claude -p` (queue 6). Past the queue depth callers get a 503 with `Retry-After` —
@@ -1067,7 +1071,7 @@ so past two queued announcements the rest collapse into "3 more sessions are wai
 - A summary can come back empty (a reply that was only a code block flattens to `""`, and
   `/api/tts` rejects that with a 400). It falls back to "<title> is waiting on you."
 
-### Client log (`lib/clientLog.js`)
+### Client log (`lib/clientLog.ts`)
 
 A phone has no console, so the page reports its own failures: `clientLog(event, fields)` in
 `web/app.js` posts speech-recognition error codes (`speech-error`, with `attempt`), a recogniser
@@ -1080,7 +1084,7 @@ tailnet page can write to it: 8 KB body, 24 clipped fields, 60 lines/minute acro
 and the usual CSRF guard on the POST. The page caps itself at 40 posts per load. Fire and forget:
 an old front without the route 404s it and nothing else happens.
 
-### Recorded speech (`/api/transcribe`, `lib/transcribe.js`, `web/voiceCapture.js`)
+### Recorded speech (`/api/transcribe`, `lib/transcribe.ts`, `web/voiceCapture.js`)
 
 On a phone the browser's `SpeechRecognition` fails in too many ways termhub can't fix (Dictation
 off, the home-screen app, the phone's language, Android's beep on every `start()`, no route to
@@ -1126,7 +1130,7 @@ needs no gesture. The file is deliberately free of termhub so the PA's `/talk` p
 - **Insecure origin**: neither engine exists there; the toast carries the `/api/secure-url`
   address as a link.
 
-**The server** (`lib/transcribe.js`, front-only, `test/transcribe.test.js` with a fake whisper
+**The server** (`lib/transcribe.ts`, front-only, `test/transcribe.test.js` with a fake whisper
 speaking the real TCP protocol and a fake peer):
 
     GET  /api/transcribe[?local=1] -> {available, backend:'local'|'peer'|null, local:{available,host,port}, peer, reason}
@@ -1140,7 +1144,7 @@ Backend, first that works: **(1) local** — voice-dictation's `transcribe_serve
 absolute path sent, half-closed, the text read to EOF, the file removed — so it must run on the same
 machine. Reachability is a bare connect (the server answers an empty request with nothing),
 cached 10 s, and a local server that vanishes mid-request is re-checked once before trying a peer.
-**(2) peer** — a configured peer (`lib/peers.js` list only, never a URL from the request; narrowed by
+**(2) peer** — a configured peer (`lib/peers.ts` list only, never a URL from the request; narrowed by
 `TERMHUB_TRANSCRIBE_PEER`, `off` disables) whose `GET /api/transcribe?local=1` says it has a local
 whisper (cached 60 s). The WAV is POSTed there as a program (no Origin, `X-Termhub: 1`,
 `audio/wav`, TLS verified against the ts.net name) with `X-Termhub-Transcribe-Hop: 1`, which makes
@@ -1262,7 +1266,7 @@ whatever `tailscale serve --https=<port>` was given, and it is routinely *not* t
 (this checkout's Linux box publishes `:7443` in front of a front on `:7000`, while the Windows
 single-port layout publishes `:7000` in front of `:7000`).
 
-`lib/serveUrl.js` reads both halves off Serve's own config instead. `tailscale serve status --json`
+`lib/serveUrl.ts` reads both halves off Serve's own config instead. `tailscale serve status --json`
 keys its `Web` map by exactly the `"<magicdns-host>:<port>"` string needed, so the answer is read
 off the key rather than reassembled; the match is made on the handler's proxy **port**, host
 deliberately ignored, because Serve targets `127.0.0.1` in the Windows layout and the tailnet IP
@@ -1289,7 +1293,7 @@ layouts.
 `{type:'waiting', sessionId, title, turnUuid, summary}`, `{type:'busy', sessionId}`,
 `{type:'armed', sessionId, armed}` and `{type:'session-state', sessionId, state, reason}` (every idle-hub
 state change, `working` / `waiting` / `limited`, and `exited`, for any agent session, armed or not:
-the page redraws its sidebar on it instead of waiting for its 2 s poll; `lib/idleHub.js`
+the page redraws its sidebar on it instead of waiting for its 2 s poll; `lib/idleHub.ts`
 `forwardSessionStates`). The page also flips the row's `needs-you` class (gray wash, `styles.css`)
 on `waiting`/`limited` straight from that message (`setAgentState` in `web/app.js`, one class
 toggle, no fetch), seeded and corrected by the 5 s `/api/idle` snapshot; shells have no state, so
@@ -1305,11 +1309,11 @@ path a Claude turn does, so **`claude` is still the summariser even for an openc
 absence costs both of them the summary and falls back to the local markdown reduction.
 
 Claude writes no transcript at all when it thinks it's a child of another Claude session, and
-warns about that in its own banner. `lib/session.js` strips the inherited `CLAUDE_CODE_*`
+warns about that in its own banner. `lib/session.ts` strips the inherited `CLAUDE_CODE_*`
 identity from every PTY termhub spawns, so this can't be caused by how termhub itself was
 started; it only shows up for a `claude` launched some other way.
 
-## Agent time & idle tracking (`lib/idleHub.js`)
+## Agent time & idle tracking (`lib/idleHub.ts`)
 
 Classifies every agent session once a second as working / waiting / limited and logs the
 stretches as episodes. Two numbers come out of the same log:
@@ -1327,17 +1331,17 @@ attached or not, browser open or not. A tracker in the front would stop counting
 closed, which is exactly the case worth catching.
 
 ```
-lib/idleState.js  (pure)      classify one session -> working | waiting | limited
-lib/idleHub.js    (sessiond)  episode bookkeeping + escalating push
-lib/idleStore.js               <data dir>/idle/YYYY-MM-DD.jsonl, append-only
-lib/notify.js                  ntfy POST, best-effort
+lib/idleState.ts  (pure)      classify one session -> working | waiting | limited
+lib/idleHub.ts    (sessiond)  episode bookkeeping + escalating push
+lib/idleStore.ts               <data dir>/idle/YYYY-MM-DD.jsonl, append-only
+lib/notify.ts                  ntfy POST, best-effort
 ```
 
 **The signals are the voice layer's, reused rather than re-derived.** `isWaitingForInput()` for a
 finished Claude turn, the same 12 s PTY-silence rule for a session parked on a question (the
 transcript is empty until you answer — see the voice layer above for the measurement), and
 opencode's `session.idle` / `question.asked`, which need no heuristic at all. The one thing added
-here is `isLimitNotice()` in `lib/claudeTranscript.js`.
+here is `isLimitNotice()` in `lib/claudeTranscript.ts`.
 
 **`limited` exists because a spend limit passes every "the turn finished" test there is.** Claude
 Code files its own notices as ordinary `assistant` entries with `model: "<synthetic>"` and
@@ -1352,7 +1356,7 @@ would make every day look terrible and tell you nothing actionable.
 
 **Pause (`PATCH {paused}`; the sidebar's ⏸ was removed) is the same exclusion, opted into by the user instead of built into the
 kind.** `PATCH /api/sessions/:id {paused: true}` sets `session.paused`, and `isTracked()`
-(`lib/idleState.js`) refuses a paused session exactly like it refuses a shell. The one thing that
+(`lib/idleState.ts`) refuses a paused session exactly like it refuses a shell. The one thing that
 takes care beyond flipping the flag: a session paused mid-`waiting` must not leave its episode
 frozen open, counting nothing further but also never closing — `_tick()`'s cleanup loop (the same
 one that closes a dead session's episode) treats "alive but no longer tracked" the same as "gone",
@@ -1434,7 +1438,7 @@ Load-bearing details:
 **This is a `sessiond`-tier change**: it takes a `restart-sessiond.ps1` (which ends every live
 terminal) to activate on a machine already running. The UI half rides the ordinary front swap.
 
-### Several machines (`lib/peers.js`) — read across, merge in the browser
+### Several machines (`lib/peers.ts`) — read across, merge in the browser
 
 The fleet is symmetric: every machine measures its own PTYs (only it can), keeps its own log, and
 answers for itself. There is no hub and no central store. The dashboard reads the others and
@@ -1466,7 +1470,7 @@ agent time, which is a plain sum and the number the user asked to see globally.
   request. A `?url=` parameter there would turn the front into a general-purpose tailnet fetcher,
   which is a much bigger thing than a dashboard.
 - **A `.ts.net` name the system resolver can't find is resolved from `tailscale status`**
-  (`lookup()` in `lib/peers.js`, cached 60 s). A machine with `--accept-dns=false` (LAP-US101,
+  (`lookup()` in `lib/peers.ts`, cached 60 s). A machine with `--accept-dns=false` (LAP-US101,
   next to a corporate VPN) gets NXDOMAIN for every MagicDNS name, and the whole strip read
   offline while every peer answered on its tailnet IP. Only the address is substituted; the
   request keeps the name, so TLS still verifies against the ts.net certificate.
@@ -1516,7 +1520,7 @@ and the tiles only want the rollup, and a busy day is a few hundred rows.
 
 The personal assistant (`../personal-assistant/`) serves its dashboard on loopback only,
 `http://127.0.0.1:7300`, which a phone can't reach. The front reverse-proxies `/pa/*` to it
-(`lib/paProxy.js`), so the PA is one tap away from any termhub tab, phone included, without
+(`lib/paProxy.ts`), so the PA is one tap away from any termhub tab, phone included, without
 publishing a second port through Serve.
 
 - **`TERMHUB_PA_URL`** picks the target; unset means `http://127.0.0.1:7300`, **the empty string
@@ -1621,7 +1625,7 @@ and the same layer switcher.
   drawn in night colours since a terminal is under it. Links to one session (the PA's cards, a
   factory run) use `/?focus=<id>#session=<id>`; the hash makes an older front still open it.
 
-## Claude transcripts, read-only (`lib/transcripts.js`)
+## Claude transcripts, read-only (`lib/transcripts.ts`)
 
 The personal assistant ingests your Claude Code sessions as evidence of work done. Its own
 machine's it reads from disk; a run dispatched to *another* machine leaves its transcript on that
@@ -1640,7 +1644,7 @@ was killed.
   path is resolved and must still be inside the real projects directory, so a project folder that
   is a junction or symlink to somewhere else is refused rather than followed.
 - **Top level of each project only.** Subagent conversations (`<session>/subagents/*.jsonl`) are
-  not listed, for the same reason `lib/claudeTranscript.js` never recurses: nobody typed into them.
+  not listed, for the same reason `lib/claudeTranscript.ts` never recurses: nobody typed into them.
 - **No snapshot.** A live session can append while the file streams; the reader already tolerates a
   half-written last line, and `Content-Length` is the size at the moment of the request.
 - It is a GET under `/api/*`, so the front proxies it like everything else, and an older termhub
@@ -1649,7 +1653,7 @@ was killed.
 
 Covered by `test/transcripts.test.js` (temp directory; traversal, absolute paths, junction escape).
 
-## Running a command (`POST /api/exec`, `lib/exec.js`)
+## Running a command (`POST /api/exec`, `lib/exec.ts`)
 
 Until this existed the only way to make a machine do something through termhub was to open a
 session and **type at a shell**, then guess from the screen whether it worked. The personal
@@ -1699,7 +1703,7 @@ response. The cost: a front swapped mid-run kills that run (an `exit` hook kills
 started), and the caller sees a dropped connection. A run that has to survive updates is a
 session, not an exec.
 
-**The guard (`lib/requestGuard.js`).** It adds no capability — anyone who can reach termhub can
+**The guard (`lib/requestGuard.ts`).** It adds no capability — anyone who can reach termhub can
 open a shell and run the same thing. What it must not add is a way in for a *browser* that is
 being steered by someone who can't reach termhub. Every state-changing route has the general
 form of this guard (see *Security notes*); this route is the strict form, because only programs
@@ -1768,7 +1772,7 @@ refusal the route gives.
 ## Versioning & tagging
 
 The version shown under the **⟳ Update** button (and in the update panel) is `git describe
---tags --always --dirty`, computed by `lib/update.js` and returned in `/api/update/check` as
+--tags --always --dirty`, computed by `lib/update.ts` and returned in `/api/update/check` as
 `version`. So a release is just an annotated tag:
 
 ```bash
@@ -1786,7 +1790,7 @@ features, major for breaking changes. Keep `package.json`'s `version` in step wi
 
 ```bash
 systemctl --user status termhub
-systemctl --user restart termhub         # ENDS every terminal: one process on Linux
+systemctl --user restart termhub         # drops every view; the shells survive in ptyd
 journalctl --user -u termhub -f          # live logs
 
 # the watchdog (see "Staying up" above)
@@ -1829,13 +1833,13 @@ Stop-ScheduledTask  Termhub
 .\windows\update.ps1                     # safe blue-green update (run from any terminal)
 .\windows\start.ps1                      # bring tiers up / re-publish by hand
 .\windows\restart-front.ps1              # reload front.js / web assets; terminals survive
-.\windows\restart-sessiond.ps1           # ENDS all terminals; for sessiond-side changes
+.\windows\restart-sessiond.ps1           # adopts the terminals ptyd holds; for sessiond-side changes
 ```
 
 Stopping the task does **not** stop the running `node` processes (they're detached); kill them by
 pid (see `sessiond.pid` / `front-<port>.pid` in the data dir) or by command line. To see errors,
-run `node sessiond.js` / `node front.js` in a console manually (the task has no log redirection by
-default). The installer removes old `TermhubAgent` / `TermhubHub` tasks if present.
+read `logs\<tier>.{out,err}.log` in the data dir, or run `node sessiond.js` / `node front.js` in a
+console manually. The installer removes old `TermhubAgent` / `TermhubHub` tasks if present.
 
 The Windows installer binds termhub to loopback (`TERMHUB_BIND=127.0.0.1`, set via `setx`) and
 publishes it with Tailscale Serve. Manage the published endpoint with:
@@ -1897,7 +1901,7 @@ Two things a passive screen does differently, both measured:
 
 **Attach is a snapshot, not a replay.** Raw bytes were produced at whatever size the PTY had at the
 time, so replaying a laptop's Claude session into a phone put characters in the wrong places, and
-nothing on the receiving end could know which bytes belonged to which width. `lib/screenMirror.js`
+nothing on the receiving end could know which bytes belonged to which width. `lib/screenMirror.ts`
 feeds the same stream into an `@xterm/headless` terminal that lives through every resize as it
 happens (resizes are queued *into* the write stream, so earlier output is parsed at the old width),
 and `@xterm/addon-serialize` turns it into one screen at the current size — also far less for a
@@ -2136,7 +2140,7 @@ clipboard were live at once:
 | `xsel` (was the third-choice Linux tool) — it cannot type a selection at all | `xclip -t image/png -o` reads back nothing. Removed; a display with only `xsel` now counts as *no clipboard* |
 | a JPEG staged as `image/jpeg` on Linux, or coerced `«class PNGf»` on macOS | the agent asks for `image/png` **by name**, with no fallback, and saves the zero bytes it gets. `clipboardTarget(mime)` now refuses any non-PNG off Windows (Windows decodes the file itself, so it keeps taking anything) |
 | `Clipboard::SetImage` from PowerShell — measured here, **1 write in 6** left the clipboard empty | `ContainsImage()` false → *"No image found in clipboard"*. Now `SetDataObject($img, $true, 10, 100)` (OLE retry loop + a flush that outlives the process), in a loop that confirms `ContainsImage()` before exiting |
-| `pwsh` staging where Claude Code reads with `powershell` | a different clipboard client; not dependably visible. `lib/clipboard.js` prefers Windows PowerShell 5.1 — the reverse of `lib/shell.js`, on purpose, because matching the reader is the point |
+| `pwsh` staging where Claude Code reads with `powershell` | a different clipboard client; not dependably visible. `lib/clipboard.ts` prefers Windows PowerShell 5.1 — the reverse of `lib/shell.ts`, on purpose, because matching the reader is the point |
 
 So `stageClipboardImage()` writes, then **reads the clipboard back with the agent's own
 predicate** (`ContainsImage()` on Windows, the `TARGETS` list on Linux, `clipboard info` on
@@ -2215,9 +2219,9 @@ user actually meant to paste.
 | Can't reach `:7000` from phone (loads forever) | Windows firewall drops raw ports on the Tailscale interface | Use Tailscale Serve (Windows installer does this): bind loopback + `tailscale serve --bg --https=7000 http://127.0.0.1:7000`, then open `https://<host>.<tailnet>.ts.net:7000/` |
 | Can't reach `:7000` from phone | Tailnet ACL or firewall | Confirm both devices are on the tailnet and ACLs allow the port |
 | Terminal opens but no output | WebSocket blocked | Ensure nothing between browser and server strips WebSocket upgrades |
-| Input ignored after sleep/wake | WebSocket dropped; reconnecting | Output replays on reconnect (incl. across a front update). "Session no longer available" means `sessiond` itself restarted (reboot, or a deliberate sessiond restart) — restore it from the sidebar's **Restorable** section, or open a new terminal |
+| Input ignored after sleep/wake | WebSocket dropped; reconnecting | Output replays on reconnect (incl. across a front update). "Session no longer available" means the shell itself is gone (a reboot, or ptyd restarted; a sessiond restart adopts the shells ptyd holds) — restore it from the sidebar's **Restorable** section, or open a new terminal |
 | Sidebar empty after a reboot | `sessiond` (and its PTYs) died with the machine | Sessions created while the persistence build was running reappear under **Restorable (after restart)** — restore re-opens Claude with `--resume` or a shell with its command history. Sessions from before the build was deployed weren't recorded |
-| Restoring a Claude session opens a bare shell, no conversation | The restore command carried two conversation-identity flags — Claude printed a usage error and exited | Fixed in `lib/restore.js` (strips `--session-id`/`--continue`/`--fork-session` before adding `--resume`); the fix also repairs entries already mangled in `sessions.json`. Scroll the restored terminal up to see the actual CLI error. Machines on an older CLI never hit this, which is why it looked platform-specific |
+| Restoring a Claude session opens a bare shell, no conversation | The restore command carried two conversation-identity flags — Claude printed a usage error and exited | Fixed in `lib/restore.ts` (strips `--session-id`/`--continue`/`--fork-session` before adding `--resume`); the fix also repairs entries already mangled in `sessions.json`. Scroll the restored terminal up to see the actual CLI error. Machines on an older CLI never hit this, which is why it looked platform-specific |
 | Restore works on one machine, not another | The two machines run different Claude CLI versions | Open ⟳ **Update** — the panel reports the installed CLI against termhub's pin (`termhub.claudeCli` in `package.json`) and offers **Update Claude**. Verify from a terminal with `claude --version` |
 | Wrong size / wrapping | Another screen (laptop/phone) owns the size — the **Fit here** pill shows | Tap the terminal or **Fit here**; any use of a screen claims the size. Without the pill on a long-running host, `sessiond` predates size ownership: touching the screen still fixes it, and a `sessiond` restart brings the pill |
 | Pasted image lands as a file path instead of in the agent's prompt | The host has no usable clipboard, or the staging didn't read back | `curl -X POST -H 'X-Termhub: 1' /api/clipboard-probe` says which. Expected on a headless Linux box, and for a JPEG anywhere but Windows. The path works — both Claude Code and opencode read an image given one. To get the clipboard route instead, run a session with a real display and paste a PNG |
@@ -2226,9 +2230,9 @@ user actually meant to paste.
 | Pasted an image and got text instead | The paste carried `text/plain` too (rich text with an inline image), and text wins | Deliberate — taking the image would swallow the text. Use 📎 for the image |
 | Model badge blank, and 🔊 never speaks, on one tab | The pinned `--session-id` transcript is a stub the conversation forked away from | Both symptoms share a cause: `resolveTranscript()` had settled on a file Claude Code stopped writing. Compare `curl localhost:7010/api/sessions` (the session's `command` names the pinned uuid) against `ls -t ~/.claude/projects/<encoded cwd>/` — a *different* uuid holding the recent bytes confirms it. Now self-corrects once the newer transcript exists |
 | Model badge reads `<synthetic>` | Last assistant entry is a Claude Code notice, not a turn | A spend-limit or interrupt notice is written as an assistant entry with model `<synthetic>`. `grep -c '"model":"<synthetic>"' <transcript>` — and read the notice text, since a spend limit also means that session is not running |
-| 🔊 armed but never speaks | Nothing to read turns out of | Only a session whose `canSpeak` is true can be armed (the endpoint 400s otherwise) — a `claude`, or an `opencode` termhub launched with its `--port`. If Claude's banner says transcript saving is off, it was launched as a child of another Claude session — termhub's own PTYs are scrubbed of that, so it came from elsewhere |
+| 🔊 armed but never speaks | Nothing to read turns out of | Only a session whose `canSpeak` is true can be armed (the endpoint 400s otherwise) — a `claude`, a `cursor`, or an `opencode` termhub launched with its `--port`. If Claude's banner says transcript saving is off, it was launched as a child of another Claude session — termhub's own PTYs are scrubbed of that, so it came from elsewhere |
 | 🔊 is greyed out on an opencode session | It has no API port | Only sessions termhub launched with `--port` can announce, and one opened by an older build has none. Close and reopen it; `curl localhost:7010/api/sessions` shows the `command` it actually ran. The tooltip says this too |
-| An opencode model badge lags ~10s behind a model switch | The API attach failed and it fell back to the subprocess path | Expected only for a portless session. Otherwise the badge is driven by the event stream and is immediate — a lagging badge means `lib/opencodeApi.js` couldn't reach the TUI, which also means no 🔊. Check the port in the session's `command` answers `/global/health` |
+| An opencode model badge lags ~10s behind a model switch | The API attach failed and it fell back to the subprocess path | Expected only for a portless session. Otherwise the badge is driven by the event stream and is immediate — a lagging badge means `lib/opencodeApi.ts` couldn't reach the TUI, which also means no 🔊. Check the port in the session's `command` answers `/global/health` |
 | Told "asking you something" but nothing is | PTY-idle heuristic misfired | A claude terminal silent for 12 s with no finished turn recorded is assumed to be on a prompt. A session wedged some other way looks the same; the announcement is generic by design because the question is never written to the transcript |
 | 🔊 reports speech unavailable | Neither engine usable | `curl localhost:7010/api/voice/status` — `tts.engine` names the winner. kokoro needs `TERMHUB_KOKORO_PYTHON` to import `kokoro_onnx` + `soundfile` and the two model files under `TERMHUB_KOKORO_DIR`; piper needs the binary on `PATH` and `<voice>.onnx` + `.onnx.json` in `TERMHUB_TTS_VOICE_DIR` (files under 4 KB are treated as broken stubs and skipped) |
 | Announcements sound robotic | Fell back to piper | `tts.engine` says `piper`. A kokoro worker that fails at import demotes the engine for 5 minutes; run `TERMHUB_KOKORO_PYTHON -c 'import kokoro_onnx'` by hand to see why |
@@ -2259,8 +2263,10 @@ user actually meant to paste.
 
 ## Security notes
 
-- There is **no authentication** — anyone who can reach the port on your tailnet can open
-  terminals on that machine. Keep your tailnet ACLs tight.
+- By default there is **no authentication** — anyone who can reach the port on your tailnet can open
+  terminals on that machine. With `PA_PASSKEYS=on` in the front's environment every remote `/api/*`
+  and `/ws/*` request needs the PA's passkey session (`lib/passkeyGate.ts`; the local console is
+  always let through). Keep your tailnet ACLs tight.
 - termhub binds only the Tailscale interface by default. Do **not** set `TERMHUB_BIND=0.0.0.0`
   on a machine with a public interface unless you add your own access control in front.
 - `GET /api/claude/transcripts` and `/api/claude/transcript` serve this machine's Claude Code
@@ -2274,7 +2280,7 @@ user actually meant to paste.
   takes the same strict guard, and `confirm` must name this machine. That adds no capability:
   a termhub shell in the `input` group can type the same keys. But an unclean reboot loses
   unsynced writes, so it follows the tailnet ACL like everything else here.
-- **No page you visit can drive termhub through your browser** (`lib/requestGuard.js`,
+- **No page you visit can drive termhub through your browser** (`lib/requestGuard.ts`,
   `checkRequest` / `checkUpgrade`, applied by **both** tiers — the front before it proxies, and
   sessiond again on its own loopback port, which a browser on the same machine can reach
   directly). The rule:
@@ -2297,7 +2303,7 @@ user actually meant to paste.
   Callers that send it: the web UI (`web/app.js` `api()`/`withGuard()`/`uploadWithProgress()`,
   `web/dashboard.js` `GUARD_HEADERS`), the personal assistant's termhub client
   (`personal-assistant/src/dispatch/termhub.ts`) and its `/api/exec` caller, and the mobile test
-  harness. Peers (`lib/peers.js`) and the scripts only make GETs, by IP or by the target's own `*.ts.net`
+  harness. Peers (`lib/peers.ts`) and the scripts only make GETs, by IP or by the target's own `*.ts.net`
   name (which that target has learned as its own), and need nothing. **A personal assistant older than this rule** cannot start or type into sessions on an
   updated termhub (403) — update both. Likewise a browser tab still running the old `app.js`
   gets 403 on its first action after the update; reloading the tab fixes it. sessiond is not restarted by an update, so until it is, the
