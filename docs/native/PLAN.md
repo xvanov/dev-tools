@@ -1910,7 +1910,14 @@ not in the Map is not done, and a new one gets added there first.
   - [x] **8.7.6 The Loop (D38)** (d67e891): structured `pa run done`, code checks (claims, local tests, CI), fresh-agent
     retries with a handover (max 2), hand-back to the owner, `pa run blocked`, recipes `quick-fix`/`report`.
   - [x] **8.7.7 The secrets guard on Build runs (D41)** (8250850): deny rules + PreToolUse hook (Claude Code), read patterns +
-    plugin (opencode), profile opt-out, a guarded parent's children guarded.
+    plugin (opencode), profile opt-out, a guarded parent's children guarded. Live opencode check (2026-12-02, opencode
+    1.18.15, openrouter/upstage/solar-mini-4-5, $0.0005): in a throwaway folder with a dummy `.env` and Build's own
+    `opencodeConfig` plus `JARVIS_SECRET_GUARD=1`, the agent's `read .env` and `cat .env` were refused by the plugin,
+    `node --env-file=.env check.js` loaded it; with the plugin off, `permission.read` alone refused the read. Nothing
+    to fix.
+  - [x] **8.7.9 Child runs from the Ask chat, the skill on Windows** (68958d8, d4cd1bf): `build_start` takes `parent_run`
+    (and `cost_cap_usd`) through the same `build.start` limits as `pa run spawn`; the root `install.ps1` installs the
+    `jarvis-build` skill (`install-skills.js --check` first; `-SkipSkills`).
   - [x] **8.7.8 Run trees and the hand-off skill (D42)** (8250850): `pa run spawn|children|wait|budget`, depth limit, shared
     budget, report-back to the parent, the board's nesting; the `jarvis-build` skill and its installer.
 - [ ] **8.6 Every PA dispatch through the factory (D28).**
