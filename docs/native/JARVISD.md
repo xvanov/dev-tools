@@ -13,7 +13,8 @@ the interface it already has.
 
 ## What exists (the module map)
 
-PA (`personal-assistant/src`, ~57k lines of CommonJS), by layer, leaves first:
+PA (`personal-assistant/src`, ~57k lines of CommonJS when this map was drawn, 2026-11; now ~87k lines, almost all
+strict TypeScript), by layer, leaves first:
 
 | Layer | Modules | Lines | Notes |
 |---|---|---|---|
@@ -28,9 +29,9 @@ PA (`personal-assistant/src`, ~57k lines of CommonJS), by layer, leaves first:
 | Surfaces | `dashboard` (HTTP routes + pages), `mcp`, `chat`, `cli` | ~15.7k | gateway, MCP server, PA chat (Agent SDK, 4.2), `pa` |
 | Process | `worker.js`, `supervisor` | ~1.6k | passes on the scheduler (Z2), generations (Z1) |
 
-termhub (`termhub/`, ~8k lines in `lib/` plus `front.js`, `sessiond.js`, `server.js`): the front
-(HTTP, WebSocket, the `/pa/` proxy) and `sessiond` (PTYs). `sessiond` is replaced by `ptyd`
-(Rust, 5.1); the front is absorbed into jarvisd last.
+termhub (`termhub/`, ~8k lines in `lib/` then, ~14k of TypeScript now, plus `front.ts`, `sessiond.ts`, `server.ts`):
+the front (HTTP, WebSocket, the `/pa/` proxy) and `sessiond` (sessions; the PTYs live in `ptyd`, Rust, 5.1); the
+front is absorbed into jarvisd last.
 
 ## Migration order
 
@@ -386,7 +387,7 @@ setup; T7's cargo and Bun caches apply.
   CI; the SQLite contract and backend tests are in the parity set.
 - [x] Leaves in strict TS: `events/bus`, `util/{text,exclusive,scheduler,when}`, `policy`.
 - [x] Stage 2, the repository layer: every aggregate in `repo/` and its SQLite twin in
-  `repo/sqlite/` is strict TS (`repo/index.js` and `repo/_sql.js` stay JS for now; `db` next).
+  `repo/sqlite/` is strict TS (`repo/index.js` stays a shim over `repo/index.ts`; the SQL helper is `repo/sqlite/_sql.ts`).
 - [x] Stage 6, first part: the dashboard's server modules (`dashboard/*.ts`, with the types-only
   `dashboard/types.ts`: `Ctx`, `Req`/`Res`, `HttpError`) and the MCP server (`mcp/server.ts`,
   `mcp/chatTools.ts`). Files the browser loads (`*.client.js`, `nav.js`, `talk.core.js`,
@@ -421,7 +422,7 @@ setup; T7's cargo and Bun caches apply.
   - `restart-sessiond.ps1` starts sessiond with the first `node` on PATH. From a shell whose
     PATH starts with another Node (an editor's bundled one) sessiond runs on that; run it from
     a plain PowerShell, or put `C:\Program Files\nodejs` first.
-- [ ] node-pty is retired in the tree (Exit 5's code; ptyd is the only PTY host, default when nothing is set). Not verified on the stacks yet: the lead deploys from the runbook above and only then is Exit 5 ticked. `TERMHUB_PTYD=0` is an error. Rollback is the previous commit.
+- [x] node-pty is retired in the tree (Exit 5's code; ptyd is the only PTY host, default when nothing is set). (b2dda4c) Deployed on both stacks at 77be77a, 2026-11-09; Exit 5 is ticked in PLAN.md. `TERMHUB_PTYD=0` is an error. Rollback is the previous commit.
 - [ ] Left: the in-process front (one jarvisd process owns 7000 and 7300, Exit 4; designed above,
   *Design: the in-process front*; settle `/api/exec`'s privilege first); modules to ES exports
   (then `Repos`, `Config` and `Json` get real types); `pa` as a thin client of jarvisd's API.

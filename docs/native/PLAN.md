@@ -82,7 +82,7 @@ Design rationale: the plan page (proposal, 7 Nov 2026) and the research summary 
   --draft` on a throwaway branch of this repo succeeds from this machine and the factory, and
   an INNERGY repo still uses the work account.
 - [x] **P2 Factory on this machine** can reach GitHub with the same per-owner rule (needed by
-  Track E's golden path). (33e3b01, d57e6a9, 295833a) Verified natively on Windows 2026-11-07: the factory's
+  Track E's golden path). (33e3b01, d57e6a9, f1c460a) Verified natively on Windows 2026-11-07: the factory's
   `gh_auth` resolver (Popen hook) opened draft PR xvanov/dev-tools#3, and the `bin\gh.cmd` shim
   opened #4, both as `xvanov` on throwaway branches over the SSH remote; both were closed and their
   branches deleted. A non-xvanov owner resolved to the active work account.
@@ -516,11 +516,11 @@ run mid-step; a job continued on an existing branch (`--branch`).
   (per-thread output capture), state-changing ones one at a time. The PA's `call()` tries it
   first (PA_FACTORY_SERVE_URL) and spawns only when nothing ran. Live on both stacks (ab9588f).
 - [x] **2.2** An in-process scheduler with DB leases replaces systemd timers and `fcntl` locks.
-  (d44ffe1, 0a245c7, b766d54, af171ee, d2cfef1, 166964e)
+  (d44ffe1, 0a245c7, b766d54, d6e98c0, d2cfef1, 166964e)
   Landed with 2.3 (d44ffe1, 0a245c7): `factory serve` (fresh tick subprocess per app every 300 s,
   wake within 1 s of job submit/resume via `state/scheduler/wake.d`, in-process research/report
   dispatch) and portable locks in `factory/oscompat.py` (flock / LockFileEx). Then (b766d54,
-  af171ee): a SQLite lease (`state/scheduler/leases.db`, 30 s TTL, dead-pid takeover); restart on
+  d6e98c0): a SQLite lease (`state/scheduler/leases.db`, 30 s TTL, dead-pid takeover); restart on
   new code (exit 75; `--supervise` on Windows, since Task Scheduler does not restart a non-zero
   exit); a tick that moved a story re-wakes its app, so a chain advances step to step at once
   (capped at 30 consecutive; the 300 s tick is the backstop). E3's push to the PA
@@ -599,7 +599,7 @@ run mid-step; a job continued on an existing branch (`--branch`).
   (fixed in cba272a: docs stories recover and resume on the docs chain). `factory job resume`
   picked point `docs`, reused the onboarder's uncommitted output without a model call and
   opened the PR about 1.5 minutes later. Cost $0.1288 in total; the resume added nothing.
-  A review commit on the PR (5c5514f) corrects the facts the onboarder got wrong (Node
+  A review commit on the PR (5c5514f, squashed into bec30c1) corrects the facts the onboarder got wrong (Node
   versions, desktop and disk-janitor tests/CI, the factory's test count and model routes, a
   hostname) and adds the root CLAUDE.md conventions it dropped. Tick when #69 merges.
 - [ ] **Exit 2:** factory calls take milliseconds; JOBS-API v1.3 tests green on Windows and Linux.
@@ -1288,7 +1288,7 @@ not in the Map is not done, and a new one gets added there first.
     turns exploring. Generate the context on the work factory (local, untracked), and keep the
     Onboarder text out of other personas' prompts.
     2026-11-08: the work factory generated it as docs job dev-tools:019, delivered as PR #69
-    (tracked, per 2.5b; review fixes in 5c5514f; the job's fixes are 0df69a3 and cba272a).
+    (tracked, per 2.5b; review fixes in 5c5514f, squashed into bec30c1; the job's fixes are 0df69a3 and cba272a).
     Once #69 merges and the work checkout pulls, dev steps get the set.
     deepseek-pr re-review (`dev-tools:020`, bec30c1 served): the context set is verified live.
     Both dev prompts open with "# Context for persona: dev" and `context/project.md`. Neither
@@ -1920,6 +1920,10 @@ not in the Map is not done, and a new one gets added there first.
     `jarvis-build` skill (`install-skills.js --check` first; `-SkipSkills`).
   - [x] **8.7.8 Run trees and the hand-off skill (D42)** (8250850): `pa run spawn|children|wait|budget`, depth limit, shared
     budget, report-back to the parent, the board's nesting; the `jarvis-build` skill and its installer.
+  - [x] **8.7.10 The harness on each run (D40)** (eb635c2, c0333b3): Build cards get a timeline, Memory & skills and
+    Evals, Build an Evals & Loop summary per recipe, Run a fifth core-four tab (HARNESS.md); opencode's skills by name.
+  - [x] **8.7.11 Plan is a kanban board (D39)** (7c320cb): six columns, system-placed cards, moves by drag, menu,
+    `pa card move|block|unblock` and the chat's `card_move`.
 - [ ] **8.6 Every PA dispatch through the factory (D28).**
   - [x] **8.6.1 A read-only `plan` job kind** (6ffea2f): `factory job submit --kind plan`; on
     `claude_session` Claude Code starts with `--permission-mode plan` instead of skipping

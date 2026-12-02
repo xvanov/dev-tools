@@ -3,7 +3,7 @@
 About 30 minutes, on the work laptop. Everything runs on the new system: the PA as the compiled
 jarvisd on SQLite, termhub's front on `jarvisd front`, terminals in ptyd.
 Open termhub at http://127.0.0.1:7000/ (or its tailnet address); the top bar switches between
-**Ask** (talk to Jarvis), **Plan** (the board), **Build** (one Claude Code agent per task), **Run** (terminals),
+**Ask** (talk to Jarvis), **Plan** (the board), **Build** (one agent per task, Claude Code or opencode), **Run** (terminals),
 **Meter** and **Map**.
 
 Tick a step when it does what it says. Anything else: note what you saw and the time; the
@@ -12,8 +12,8 @@ lead agent turns it into an 8.4 item.
 ## Before you start (the lead checks these, you only look)
 
 - [ ] The PA and termhub on both stacks serve `main`'s commit (`/api/version` on each).
-- [ ] Map: every workflow's verdict is `pass` (whats-on, research, deepseek-pr, teams-ask,
-  review-fix).
+- [ ] Map: every workflow's verdict is `pass` (whats-on, build-pr, build-continue-pr, teams-ask,
+  research, phone).
 
 ## 1. What's on (whats-on, Exit 8)
 
@@ -47,7 +47,8 @@ On **Ask**, say: "Research how termhub's Windows update handles a dirty working 
 
 ## 4. DeepSeek PR (Exit 8) - obsolete
 
-The API runtime went with the software factory (D32); Build runs Claude Code only, so this step can no longer be run.
+Obsolete as written: the factory's API runtime went with the software factory (D32). A DeepSeek Build run is
+possible now through an opencode tier (D36), but this step's factory job is not.
 
 On **Ask**, say: "With DeepSeek, start a factory job for dev-tools: <a small change>."
 

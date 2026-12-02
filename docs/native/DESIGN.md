@@ -2,7 +2,9 @@
 
 Why the plan in [PLAN.md](PLAN.md) looks the way it does. Condensed from four research tracks
 (runtime, storage, infrastructure, measured latency), 7 Nov 2026. Decisions are in PLAN.md's
-decision log; where this file and the log disagree, the log wins.
+decision log; where this file and the log disagree, the log wins. It already has, among others: JSON Schema
+instead of protobuf/ConnectRPC (D15), no agent sandbox or egress allowlist (D22), and SQLite backups as
+`VACUUM INTO` snapshots rather than Litestream (CUTOVER-SQLITE.md).
 
 ## The finding that drives everything
 

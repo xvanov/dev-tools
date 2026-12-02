@@ -208,7 +208,7 @@ school, a neighborhood typed in lowercase) aren't detected. Skim before publishi
 ## Tests
 
 ```bash
-.venv/Scripts/python -m unittest discover -s tests -t .
+.venv/Scripts/python -m unittest discover -s tests -t .   # Linux: .venv/bin/python
 ```
 
 The tests build a synthetic backup (`tests/fixture.py`) and run the whole pipeline end to end:
@@ -224,17 +224,11 @@ Examples in code, tests and docs must be invented. `ios-messages.py guard --stag
 staged for commit against the work dir: contact names, your names and handles, redact terms, cities,
 real streets and ZIPs from the mapping, numbers that occur in your messages, and identifier-shaped
 tokens (Wi-Fi names, codes) that occur in them. It prints file:line and the kind of match, never the
-value. Install it as a pre-commit hook:
+value. It runs first in the repo's pre-commit hook (`scripts/hooks/pre-commit`, skipped while this
+folder has no `.venv`); install or update the hook from the repo root:
 
 ```bash
-cat > ../.git/hooks/pre-commit <<'HOOK'
-#!/bin/sh
-cd "$(git rev-parse --show-toplevel)/ios-messages" 2>/dev/null || exit 0
-PY=.venv/Scripts/python; [ -x "$PY" ] || PY=.venv/bin/python
-[ -x "$PY" ] || exit 0
-exec "$PY" ios-messages.py guard --staged
-HOOK
-chmod +x ../.git/hooks/pre-commit
+node scripts/install-hooks.js
 ```
 
 Generic words a contact name happens to contain ("realty", "partners") go in `.guard-allow`.

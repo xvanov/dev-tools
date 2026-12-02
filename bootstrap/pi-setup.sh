@@ -33,6 +33,8 @@
 #   TOOLS        Space-separated tools to install.
 #                Default: "termhub claude-ctx-statusline"
 #   NODE_MAJOR   Node.js major version.                Default: 20
+#   SKIP_SKILLS  Any non-empty value skips installing Jarvis's Claude Code skills.
+#   TERMHUB_PORT termhub's port for the reachability check. Default: 7000
 #
 # Flags:
 #   --skip-upgrade   don't run `apt-get upgrade` (faster re-runs)

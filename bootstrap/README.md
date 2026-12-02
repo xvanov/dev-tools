@@ -2,8 +2,8 @@
 
 One-shot provisioning for a **new Linux machine** (built for a Raspberry Pi
 running Ubuntu, works on any Ubuntu/Debian arm64/amd64 box). Takes a
-freshly-booted machine to: base packages → Node.js → Tailscale (joined) → an
-SSH key + your git repos → the Claude Code CLI → the dev-tools worth running
+freshly-booted machine to: base packages → Node.js → Tailscale (joined) → a
+GitHub login (gh) + your git repos → the Claude Code CLI → the dev-tools worth running
 headless → a check that termhub actually ended up reachable over the tailnet.
 
 ## Windows: the whole stack
@@ -23,7 +23,8 @@ installer (PA, termhub and its watchdog, ptyd), starts everything and checks it
 answers at HEAD. It cannot install git, Node 24+, Tailscale or Rust with the MSVC build tools,
 or log in to Claude Code and gh: it names those under "Needs you" and stops before changing
 anything if a required one is missing. Re-running is safe; `-Reinstall` re-registers the tasks
-and restarts the services, keeping the store, `.env` files and vault entries.
+and restarts the services, keeping the store, `.env` files and vault entries. `-SkipSkills` leaves
+`~\.claude\skills` alone; `-Voice` also installs the PA's local voice (`install-voice.ps1`, NVIDIA GPU).
 
 ## 0. Flash Ubuntu (once, from another machine)
 
@@ -60,15 +61,15 @@ every step skips work already done.
 | Step | Detail |
 |------|--------|
 | Hostname | `NEW_HOSTNAME` (optional) via `hostnamectl` |
-| Base pkgs | `git curl jq build-essential python3` (build-essential is cargo's linker for ptyd) |
+| Base pkgs | `git curl ca-certificates gnupg jq build-essential python3` (build-essential is cargo's linker for ptyd) |
 | Node.js | `NODE_MAJOR` (default 20) via NodeSource, with a fallback to the distro's `nodejs`/`npm` — guarantees ≥18 |
 | Tailscale | official installer + `tailscale up` (auth key, else interactive; non-fatal if it fails) |
 | GitHub | installs `gh`, runs `gh auth login` (device-code flow), wires gh as git's credential helper, rewrites `git@github.com:`→HTTPS, sets `user.name`/`user.email` from your GitHub account, clones `REPOS` into `REPO_ROOT` |
 | Claude Code | installs the CLI via the native installer (`curl -fsSL https://claude.ai/install.sh \| bash`) if not already present — needed for termhub's watchdog escalation (`watchdog/watchdog.sh`) |
 | Tools | runs each tool's own `linux/install.sh` (default: `termhub`, `claude-ctx-statusline`) |
-| Skills | copies Jarvis's Claude Code skills (`personal-assistant/integrations/claude-code/skills/`, e.g. `jarvis-build`) into `~/.claude/skills` (Claude Code and opencode read it); `SKIP_SKILLS=1` skips it. On Windows the root `install.ps1` does the same (`-SkipSkills` skips it) |
+| Skills | when a dev-tools clone is present, runs `personal-assistant/integrations/claude-code/install-skills.js`, which installs Jarvis's Claude Code skills (e.g. `jarvis-build`) into `~/.claude/skills` (Claude Code and opencode read it), pointed at this checkout's `pa`; any non-empty `SKIP_SKILLS` skips it. On Windows the root `install.ps1` does the same (`-SkipSkills` skips it) |
 | Linger | `loginctl enable-linger` so systemd `--user` services (termhub) survive logout |
-| Reachability check | confirms termhub answers on `http://<tailscale-ip>:7000`; if it only came up on loopback (e.g. it started before Tailscale finished joining), restarts it and re-checks |
+| Reachability check | confirms termhub answers on `http://<tailscale-ip>:7000` (`TERMHUB_PORT` if it listens elsewhere); if it only came up on loopback (e.g. it started before Tailscale finished joining), restarts it and re-checks |
 
 ## Configuration
 

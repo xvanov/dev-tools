@@ -65,14 +65,16 @@ early and proceeds to transcription.
 
 5. **Verify** (see Verification section below).
 
-6. **Optional — LLM cleanup pass**: install Ollama and pull a model:
+6. **Optional — cleanup backend**: cleanup uses the Claude API when
+   `ANTHROPIC_API_KEY` is set, Ollama when `OLLAMA_CLEANUP=1`, else a regex
+   pass (`CLEANUP_BACKEND=claude|ollama|python` forces one). For Ollama:
    ```bash
    curl -fsSL https://ollama.ai/install.sh | sh
-   ollama pull llama3.2
+   ollama pull llama3.2:1b
    ```
-   Set `OLLAMA_MODEL=<model>` in the systemd unit or shell env to use a
-   different model. If Ollama is not running, recorder.py falls back to the
-   raw transcript automatically.
+   Cleanup runs in the recorder, which the hotkey starts, so set these
+   (`OLLAMA_CLEANUP`, `OLLAMA_MODEL`, …) in the desktop session's environment,
+   not the systemd unit. A backend that fails falls back to the regex pass.
 
 ### Common Linux failure modes
 
@@ -116,7 +118,8 @@ early and proceeds to transcription.
    - Pip-install all deps: `faster-whisper`, `sounddevice`, `soundfile`,
      `numpy`, `pyperclip`, `requests`, and (GPU) CUDA runtime DLLs.
    - Register scheduled task `VoiceDictationServer` at logon.
-   - Copy `voice-toggle.ahk` to startup and launch it immediately.
+   - Copy `voice-toggle.ahk` to `%LOCALAPPDATA%\voice-dictation`, add a
+     `voice-toggle.lnk` shortcut to the Startup folder, and launch it.
 
 3. **CPU-only install**:
    ```powershell
@@ -127,10 +130,10 @@ early and proceeds to transcription.
 
 4. **Verify** (see Verification section below).
 
-5. **Optional — LLM cleanup pass**: download and install Ollama from
-   `https://ollama.ai`, then run `ollama pull llama3.2` in a terminal.
-   Set `OLLAMA_MODEL` in `start-server.bat` (or as a user env var) to
-   change the model. Falls back to raw transcript if Ollama is not running.
+5. **Optional — cleanup backend**: as on Linux (step 6). For Ollama, install
+   it from `https://ollama.ai`, run `ollama pull llama3.2:1b`, and set
+   `OLLAMA_CLEANUP=1` (and `OLLAMA_MODEL` to change the model) as user
+   environment variables: the recorder reads them, not `start-server.bat`.
 
 ### Common Windows failure modes
 
@@ -151,8 +154,8 @@ early and proceeds to transcription.
 - Overlay shows `<model>/cpu` although `nvidia-smi` works → the running server
   fell back to CPU after a GPU error. Read
   `%LOCALAPPDATA%\voice-dictation\server.log` for the original error, then
-  restart the server (kill the python process owning port 47821; the
-  `server-loop.bat` watchdog relaunches it). The fallback expires by itself
+  restart the server: `schtasks /End /TN VoiceDictationServer`, then
+  `schtasks /Run /TN VoiceDictationServer`. The fallback expires by itself
   after `CUDA_RETRY_SEC` (default 600 s).
 
 ---
@@ -205,16 +208,28 @@ If all four checks pass, report success and stop.
 
 | Env var | Default | Notes |
 |---|---|---|
-| `WHISPER_MODEL` | `small` (Linux) / `medium` (Win) | `tiny`/`base`/`small`/`medium`/`large-v3` |
+| `WHISPER_MODEL` | `small` | `tiny`/`base`/`small`/`medium`/`large-v3` |
 | `WHISPER_DEVICE` | `cuda` | `cpu` for no-GPU machines |
 | `WHISPER_COMPUTE` | `float16` | CPU: use `int8` |
 | `VD_SILENCE_THRESHOLD` | `0.01` | RMS cutoff (0–1). Raise in noisy environments |
 | `VD_SILENCE_DURATION` | `2.0` | Seconds of silence to trigger auto-stop |
 | `VD_MAX_DURATION` | `120.0` | Hard cap in seconds |
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama endpoint |
-| `OLLAMA_MODEL` | `llama3.2` | Any model pulled via `ollama pull` |
+| `OLLAMA_CLEANUP` | `0` | `1`: cleanup uses Ollama when no `ANTHROPIC_API_KEY` |
+| `CLEANUP_BACKEND` | unset | `claude`/`ollama`/`python` forces one |
+| `OLLAMA_MODEL` | `llama3.2:1b` | Any model pulled via `ollama pull` |
 | `CUDA_RETRY_SEC` | `600` | Seconds on CPU after a GPU error before retrying CUDA |
 | `VD_SERVER_LOG` | `server.log` beside the script | Server log; only record of a CPU fallback |
+| `TRANSCRIBE_PORT` | `47821` | Loopback TCP port |
+| `IDLE_TIMEOUT_SEC` | `1800` | Server idle timeout |
+| `VD_DEVICE` | system default | Recorder input device |
+| `VD_RECORDER_LOG` | `recorder.log` beside the script | Recorder log |
+| `VD_WATCHDOG` | `1` | `0` disables the recorder's per-phase watchdog |
+| `VD_LOW_DISK_MB` | `500` | Free temp space below which the overlay warns |
+
+`WHISPER_*`, `TRANSCRIBE_*`, `IDLE_TIMEOUT_SEC`, `CUDA_RETRY_SEC` and `VD_SERVER_LOG` belong to the
+server (systemd unit / `start-server.bat`); the rest to the recorder, which takes the desktop
+session's environment.
 
 ---
 

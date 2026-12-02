@@ -8,8 +8,8 @@ Features:
 - **VAD auto-stop** — stops recording automatically after ~2 s of silence
 - **Live preview overlay** — borderless always-on-top window streams the transcript as you speak
 - **Done-state controls** — after transcription: Copy (full text), History, and ✕ to dismiss
-- **Transcription history** — today's dictations saved locally; re-copy from overlay or tray menu
-- **LLM cleanup pass** — optional local [Ollama](https://ollama.ai) pass fixes punctuation/capitalisation
+- **Transcription history** — the last 7 days of dictations saved locally; re-copy from overlay or tray menu
+- **Cleanup pass** — fixes filler words, punctuation and capitalisation: Claude API, local [Ollama](https://ollama.ai), or a regex pass
 - **Auto-paste** — result lands at the cursor via Ctrl+V simulation
 - **Esc to cancel** — discard the recording at any time
 - **Local / private** — faster-whisper runs on your GPU, audio never leaves the machine
@@ -23,7 +23,7 @@ hotkey (Ctrl+Alt+V)
       ├─ RMS VAD → auto-stop on silence
       ├─ every 1 s → transcribe_server (TCP) → overlay live preview
       ├─ tkinter overlay (status + running transcript)
-      └─ on stop → final transcription → Ollama cleanup → clipboard → Ctrl+V
+      └─ on stop → final transcription → cleanup → clipboard → Ctrl+V
 ```
 
 ## Quick install
@@ -54,15 +54,17 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\windows\install.ps1
 ```
 
-## Optional: LLM cleanup pass
+## Cleanup pass
 
-Install [Ollama](https://ollama.ai) and pull a model:
+`llm_cleanup.py` picks the first backend that applies: the Claude API (`claude-haiku-4-5`) when
+`ANTHROPIC_API_KEY` is set, a local [Ollama](https://ollama.ai) model when `OLLAMA_CLEANUP=1`, else
+an instant regex pass. `CLEANUP_BACKEND=claude|ollama|python` forces one. A backend that fails falls
+back to the regex pass. For Ollama:
 
 ```bash
-ollama pull llama3.2   # ~2 GB
+ollama pull llama3.2:1b
 ```
 
-If Ollama is not running, `recorder.py` silently falls back to the raw transcript.
 Set `OLLAMA_MODEL` to use a different model.
 
 ## Configuration
@@ -77,24 +79,34 @@ Set `OLLAMA_MODEL` to use a different model.
 | `VD_SILENCE_DURATION` | `2.0` | Seconds of silence to trigger auto-stop |
 | `VD_MAX_DURATION` | `120.0` | Hard recording cap in seconds |
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama endpoint |
-| `OLLAMA_MODEL` | `llama3.2` | Any model pulled via `ollama pull` |
+| `ANTHROPIC_API_KEY` | unset | Set: cleanup uses the Claude API |
+| `OLLAMA_CLEANUP` | `0` | `1`: cleanup uses Ollama when no API key is set |
+| `CLEANUP_BACKEND` | unset | `claude`/`ollama`/`python` forces one |
+| `OLLAMA_MODEL` | `llama3.2:1b` | Any model pulled via `ollama pull` |
+| `TRANSCRIBE_HOST` | `127.0.0.1` | Server address |
 | `TRANSCRIBE_PORT` | `47821` | Loopback TCP port |
+| `IDLE_TIMEOUT_SEC` | `1800` | Server idle timeout |
+| `VD_DEVICE` | system default | Input device for the recorder |
 | `CUDA_RETRY_SEC` | `600` | After a GPU error the server runs on CPU this long, then retries CUDA |
 | `VD_SERVER_LOG` | `server.log` beside the script | Server log; the only record of a CPU fallback |
 | `VD_RECORDER_LOG` | `recorder.log` beside the script | Per-session phases, timings, errors with tracebacks, watchdog stack dumps |
 | `VD_WATCHDOG` | `1` | `0` disables the recorder's per-phase watchdog |
 | `VD_LOW_DISK_MB` | `500` | Below this much free temp space the overlay warns before recording |
 
-On Linux, vars go in the systemd unit (`~/.config/systemd/user/voice-dictation.service`).
-On Windows, they're baked into `start-server.bat` by the installer.
+Two processes read these. The server (`WHISPER_*`, `TRANSCRIBE_*`, `IDLE_TIMEOUT_SEC`,
+`CUDA_RETRY_SEC`, `VD_SERVER_LOG`, `VD_ACTIVITY_LOG`) takes them from the systemd unit on Linux
+(`~/.config/systemd/user/voice-dictation.service`) or `start-server.bat` on Windows; the installer
+bakes `WHISPER_MODEL/DEVICE/COMPUTE` in. The recorder and cleanup (`VD_*`, `OLLAMA_*`, `CLEANUP_BACKEND`,
+`ANTHROPIC_API_KEY`) run from the hotkey, so they take the desktop session's environment (a user
+environment variable on Windows); setting them in the unit or the `.bat` has no effect.
 
 ## Picking a Whisper model
 
 | Model | Size | VRAM | Notes |
 |---|---|---|---|
 | `tiny` | ~75 MB | <1 GB | Low latency, mediocre accuracy |
-| `small` | ~470 MB | ~1 GB | Good balance (Linux default) |
-| `medium` | ~1.5 GB | ~2 GB | Better accuracy (Windows default) |
+| `small` | ~470 MB | ~1 GB | Good balance (the default) |
+| `medium` | ~1.5 GB | ~2 GB | Better accuracy |
 | `large-v3` | ~3 GB | ~5 GB | Best accuracy, noticeably slower |
 
 ## Hotkeys
@@ -146,14 +158,14 @@ into the install folder and restart the server) after updating.
 | `recorder.py` | Main orchestrator (VAD, preview, LLM, clipboard, paste) |
 | `overlay.py` | tkinter always-on-top overlay (+ `--history` standalone mode) |
 | `history.py` | Local transcription history (JSONL load/save/prune) |
-| `llm_cleanup.py` | Ollama LLM cleanup pass |
+| `llm_cleanup.py` | Cleanup pass (Claude API, Ollama or regex) |
 | `transcribe_server.py` | Always-warm faster-whisper TCP server |
 | `transcribe_client.py` | TCP client (also used by recorder.py internally) |
 | `transcribe.py` | One-shot CLI (slow; for testing) |
 | `linux/voice-toggle.sh` | Linux hotkey toggle |
-| `linux/install.sh` | Linux installer + systemd unit |
+| `linux/install.sh` | Linux installer + systemd unit (`linux/uninstall.sh` removes it) |
 | `windows/voice-toggle.ahk` | Windows hotkey (AutoHotkey v2) |
-| `windows/install.ps1` | Windows installer + scheduled task |
+| `windows/install.ps1` | Windows installer + scheduled task (`windows/uninstall.ps1` removes it) |
 | `AGENT.md` | Detailed install/troubleshoot guide for agents |
 
 ## Troubleshooting

@@ -29,9 +29,10 @@ Stdlib-only Python 3.9+ — nothing to `pip install`.
 | `~/.cache/thumbnails` | 7d | Linux |
 | `~/.local/share/Trash/*` | 30d | Linux |
 
-Tune everything (paths, ages, thresholds) via a JSON config — see
-[`config.example.json`](./config.example.json). Copy it to
-`~/.disk-janitor/config.json`.
+Tune everything (paths, ages, thresholds) via a JSON config at `~/.disk-janitor/config.json` (or
+`--config <file>`): its keys override `DEFAULT_CONFIG` in `disk_janitor.py`. The override is
+top-level, so an `age_targets` or `package_caches` you set replaces the whole default list. `--log
+<file>` moves the log (default `~/.disk-janitor/janitor.log`).
 
 ## Run it manually
 

@@ -10,7 +10,7 @@ What is ready, and where it was proven:
 
 | Piece | What | Proof |
 |---|---|---|
-| Backend | `src/db/sqlite.js`, `sql-sqlite/`, `src/repo/sqlite/*` (3.1) | contract: 1206 cases green on both stores, CI Linux + Windows |
+| Backend | `src/db/sqlite.ts`, `sql-sqlite/`, `src/repo/sqlite/*` (3.1) | contract: 1206 cases green on both stores, CI Linux + Windows |
 | Durable tasks | own queue on SQLite, same interface as Absurd (D19) | `test/durableSqlite.test.js` |
 | Export | `pa db export --to sqlite <file>` (3.3) | work stack: 51 tables match, vectors identical, 105 s |
 | Comparison | `pa db compare --sqlite <file>` (3.4) | board reads identical; SQLite hit@10 0.771 vs 0.625 |
@@ -165,12 +165,13 @@ fixing on SQLite instead. Keep the SQLite file either way, for a look at what we
     encrypted.
 - A restore (`pa restore [file]`, worker stopped) checks the backup, moves the current file
   aside as `<path>.before-restore-<stamp>`, and puts the backup in its place.
-- Postgres stays installed and untouched until 3.6 retires it (and WSL on the work laptop).
+- Postgres stays installed and untouched. 3.6 is done: WSL is off on the work laptop and Postgres is stopped
+  with it but still registered, for rollback (`wsl --unregister` is the last step, later).
   Don't drop it before both stacks have run on SQLite for a while.
 
 ## Known differences on SQLite
 
-These are stated in each `src/repo/sqlite/*.js` file and measured in PLAN 3.4. None of them
+These are stated in each `src/repo/sqlite/*.ts` file and measured in PLAN 3.4. None of them
 changes a result a user would rely on.
 
 - Keyword ranking is FTS5's bm25 with porter stemming and Postgres's English stop words, not

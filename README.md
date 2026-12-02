@@ -6,14 +6,15 @@ Internal tooling for AI-assisted workflows: push-to-talk dictation, batch transc
 
 | Tool | Description |
 |------|-------------|
-| [bootstrap](./bootstrap/) | One-shot provisioning for a new Linux machine (Raspberry Pi / Ubuntu): base packages, Node.js, Tailscale, SSH key + git repos, and the dev-tools — all from one script |
+| [bootstrap](./bootstrap/) | One-shot provisioning for a new Linux machine (Raspberry Pi / Ubuntu): base packages, Node.js, Tailscale, a GitHub login + git repos, and the dev-tools — all from one script |
 | [voice-dictation](./voice-dictation/) | Push-to-talk voice transcription via faster-whisper → auto-paste (Windows + Linux) |
 | [summarize-recording](./summarize-recording/) | Transcribe and summarize audio recordings via Azure OpenAI |
 | [claude-ctx-statusline](./claude-ctx-statusline/) | Shows context window usage in the Claude Code status bar |
 | [keep-awake](./keep-awake/) | Keeps a Windows session awake (F15 tap + execution-state) so it never idle-logs-out; auto-starts at logon |
 | [termhub](./termhub/) | Mobile-friendly web terminal over Tailscale — one server per machine; open/reattach shell sessions, incl. Claude Code (Windows + Linux) |
 | [desktop](./desktop/) | Jarvis desktop shell (Tauri 2, plan 7.6): the stack's browser shell in its own window, tray, notifications for what needs you, work/personal switcher (Windows + Linux) |
-| [ptyd](./ptyd/) | Rust terminal host for termhub (plan 5.1): owns the PTYs and speaks sessiond's session protocol; opt-in via `TERMHUB_PTYD=1` |
+| [ptyd](./ptyd/) | Rust terminal host for termhub (plan 5.1): owns the PTYs and speaks sessiond's session protocol; the only PTY host (node-pty retired, plan Exit 5) |
+| [jarvisd](./jarvisd/) | Jarvis core on Bun (plan 4.1, [docs/native/JARVISD.md](./docs/native/JARVISD.md)): one compiled executable that runs the PA worker and its supervisor, and termhub's front |
 | [disk-janitor](./disk-janitor/) | Safe, scheduled reclamation of rebuildable disk space (package caches + aged temp/cache); whitelist-only, never touches user data (Windows + Ubuntu/Debian) |
 | [personal-assistant](./personal-assistant/) | Context layer over Outlook/Teams/GitLab/meetings that distils asks into typed commitments, dispatches them to Claude Code sessions you can attach to, and drafts the reply when the work lands |
 | [ios-messages](./ios-messages/) | Decrypt messages from an iPhone backup (iMazing/iTunes), export every conversation as text, sort property chats into tenants / landlords / contractors (house group chats included), and pseudonymize them consistently across chats |
@@ -58,8 +59,8 @@ cd dev-tools
 
 ### Bootstrap a new Linux machine (Raspberry Pi / Ubuntu)
 
-Provision a fresh box end-to-end — base packages, Node.js, Tailscale, an SSH key
-+ your git repos, and the dev-tools — with one self-contained script. Flash
+Provision a fresh box end-to-end — base packages, Node.js, Tailscale, a GitHub
+login + your git repos, and the dev-tools — with one self-contained script. Flash
 Ubuntu, then:
 
 ```bash
@@ -144,8 +145,8 @@ node bin\pa.js login
 node bin\pa.js doctor
 ```
 
-Then `pa brief` for what's on you, `pa do <id> --mode mr` to hand a piece of work to a Claude
-Code session in its own worktree, and `pa draft <run>` for the reply when it lands.
+Then `pa brief` for what's on you, `pa do <id>` to hand a piece of work to a Build agent (Claude
+Code, or opencode for other models) in its own worktree, and `pa draft <run>` for the reply when it lands.
 
 ### ios-messages
 
@@ -169,10 +170,14 @@ dev-tools/
 ├── keep-awake/               # Windows keep-session-awake helper
 ├── termhub/                  # web terminal over Tailscale (agent + hub + xterm.js UI)
 ├── desktop/                  # Jarvis desktop shell (Tauri 2, plan 7.6)
-├── ptyd/                     # Rust terminal host for termhub (opt-in, plan 5.1)
+├── ptyd/                     # Rust terminal host for termhub (plan 5.1)
+├── jarvisd/                  # Jarvis core on Bun: PA worker, supervisor, termhub front (plan 4.1)
 ├── disk-janitor/             # scheduled, whitelist-only disk reclamation
 ├── personal-assistant/       # context layer: ingest → distil → recall → dispatch → draft
-└── ios-messages/             # iPhone backup → text export → tenants/landlords/contractors → anonymize
+├── ios-messages/             # iPhone backup → text export → tenants/landlords/contractors → anonymize
+├── schemas/                  # JSON Schemas of the objects the parts exchange (plan 1.1)
+├── scripts/                  # repo-wide test runner, build pipeline, git hooks
+└── docs/native/              # the native plan (PLAN.md) and its design notes
 ```
 
-Each tool has its own README, requirements, and install scripts.
+Each tool has its own README (jarvisd's is [docs/native/JARVISD.md](./docs/native/JARVISD.md)), requirements, and install scripts.

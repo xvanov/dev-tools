@@ -18,7 +18,7 @@ short hash) in the same commits.
 A *profile* is a saved, named, specialized Build agent (the "core four": context, model, prompt, tools):
 
 - `name`, `description`
-- `model` (haiku | sonnet | opus | fable; Fable is `claude-fable-5-2`) and `effort` (low | medium | high | max)
+- `model` (haiku | sonnet | opus | fable; Fable is `claude-fable-5-2`) and `effort` (low | medium | high | xhigh | max)
 - `prompt` — text appended to `src/build/agent-prompt.md` for this profile
 - `tools` — which MCP servers / tool groups the session gets (Build launches with `--strict-mcp-config`)
 - `subagents` — optional subagent definitions (name, model, prompt, tools) written into the run's worktree
@@ -34,8 +34,7 @@ Existing `build.card.<id>` settings keep working. Verify the real Claude Code fl
 subagent model with `claude --help` before wiring them.
 
 The `research` profile runs read-only (Claude Code's dontAsk permission mode: `plan` ignores allow rules for commands that write, so the agent could not run `pa run done`). The planner's eager research
-runs pass `mode: 'plan'`, which Build has ignored since D30, so they are not read-only today: honour it
-through the profile.
+runs pass `mode: 'plan'`, which Build honours through the read-only `research` profile.
 
 Done when: a run started with a profile launches with that profile's model, effort, prompt, MCP set and
 subagents; the run's `summary.json` records the profile; tests cover profile resolution and launch args.

@@ -34,7 +34,7 @@ ia3-1's own split matches ours:
 | `/context` | the active, compaction-aware conversation; per reply: in/out/cache tokens, cost, running total; header with context fill % | `src/build/track.ts`: totals per agent (main, each subagent), cost, tool calls. No context fill, no per-turn line, no compaction marker. Run: nothing | **Yes**: per-turn usage, context fill (last request's input + cache tokens against the window), compactions, for both Run and Build |
 | `/system-prompt` | the effective system prompt, verbatim, with size | Only the part Jarvis appends (`agent-prompt.md` + profile text). Claude Code builds the rest and does not expose it | **Yes, verbatim**, through the capture proxy (below) |
 | `/tools` | every wired tool, rendered as TypeScript declarations | Tool *calls* from the transcript; the allow/deny rules we set. Not the list the model was offered | **Yes**: the exact tool list from the request, rendered as TypeScript declarations, with which ones were used |
-| `/model-stack` | models as **tiers** (perf, $ in/out, context), alias instead of brand; switch by alias | Profiles pick `haiku/sonnet/opus/fable` + effort; termhub read the model (badge since removed) | **Yes, in Run** (D35): `termhub/model-stack.json` tiers across Claude Code and opencode (~40 models), price and context from opencode's registry. Build stays Claude Code on the subscription |
+| `/model-stack` | models as **tiers** (perf, $ in/out, context), alias instead of brand; switch by alias | Profiles pick `haiku/sonnet/opus/fable` + effort; termhub read the model (badge since removed) | **Yes, in Run** (D35): `termhub/model-stack.json` tiers across Claude Code and opencode (~40 models), price and context from opencode's registry. Build runs Claude Code on the subscription, or opencode for an opencode model or tier (H7, D36) |
 | footer | `tier  TPS \| cost \| [###---] ctx%` always visible | model badge in the termhub sidebar | **Yes**: a footer under the active terminal: tier (or the model, `(not in stack)`), effort, ctx %, cost, tokens/s, compactions |
 | auto-dump on `agent_end` / shutdown | writes context.md, model.md, system-prompt.md, tools.md | end of run copies transcripts + summary.json to `<data>/build-runs/run-<id>/` | **Yes**: the run folder also gets the four (`core-four/`), which also feeds the profile eval (F) |
 | `core_four` tool | the agent writes its own four to disk | — | **Yes, both harnesses** (H9): sessiond serves it over MCP (`/cf/<id>/mcp`); Claude Code sees `mcp__jarvis__core_four`, opencode `jarvis_core_four`. It writes files, so read-only Build runs go without it |
@@ -53,14 +53,16 @@ model, the system prompt (three blocks, ~10 KB) and all tools, and the reply cam
 
 - Hosted by termhub's `sessiond` (the persistent tier, so a front swap does not break it; if sessiond dies
   the terminals die with it anyway). Each Claude session started by termhub gets
-  `ANTHROPIC_BASE_URL=http://127.0.0.1:<sessiond port>/cf/<session id>`.
-- **Pass-through only.** Requests go upstream byte for byte (bar `host` and `accept-encoding`, so the
+  `ANTHROPIC_BASE_URL=http://127.0.0.1:<sessiond port>/cf/<session id>/anthropic` (a path without the
+  upstream segment, from sessions started before, still goes to Anthropic).
+- **Pass-through only.** Requests go upstream byte for byte (bar `host`, `connection` and `accept-encoding`, so the
   reply is plain SSE we can read usage from). It never changes a request: control goes through Claude
   Code's own commands, so what you see is what the model got.
 - Keeps per session: the latest system prompt and tool list (deduplicated by hash, with when each changed),
   and per request: time, model, message count, token usage, time to first token, output tokens/s. Not the
   messages (the transcript has them; storing every request would grow with the square of the length).
-- Off switch: `TERMHUB_CORE_FOUR=off` (no env injected, no proxy route). If the proxy cannot reach
+- Off switch: `TERMHUB_CORE_FOUR=off` (no env injected at spawn; `/cf/*` still forwards for a session that
+  already has the variable). If the proxy cannot reach
   upstream it answers 502 and Claude Code retries, as for any network error.
 
 ## Control in Run
@@ -87,7 +89,8 @@ Each run card on the Build board has a **core four** section, read from the run'
 model, effort and thinking as sent, request count and speed, context fill and compactions, what fills
 the window, the offered tools (used ones marked), the system prompt verbatim and the tools as
 TypeScript. When a run ends, its folder `<data>/build-runs/run-<id>/core-four/` gets `context.md`,
-`model.md`, `system-prompt.md`, `tools.md` and `capture.json` (ia3-1's auto-dump), so the four outlive
+`model.md`, `system-prompt.md`, `tools.md`, `capture.json` (ia3-1's auto-dump) and `memory.json` (Memory &
+skills, HARNESS.md), so the four outlive
 termhub's 30 days and are there for the profile eval (F).
 
 ## opencode, and the model stack (D35)
@@ -96,7 +99,8 @@ opencode is the multi-provider harness in Run: through OpenCode Go and its free 
 models (DeepSeek, GPT, Gemini, Kimi, GLM, Qwen, MiniMax, Grok, Claude Haiku…). Its own HTTP API already
 gives what Claude Code hides — session totals with the **real** provider cost, per-message usage, every
 model's price, context and effort variants (`/config/providers`), the tools offered per model
-(`/experimental/tool`) — so there is no proxy. What it does not give is the system prompt, and its
+(`/experimental/tool`). What it does not give is the system prompt (for OpenRouter calls the capture proxy
+records it exactly, H9), and its
 `/api/session/:id/model` switch does not take: the terminal UI sends its own model with every message
 (verified on 1.18.15: the reply still came from the old model, and a restart with
 `--session <id> -m <model>` keeps the conversation's last model too).
@@ -105,7 +109,8 @@ Both gaps close with one plugin, `termhub/opencode/jarvis-core-four.js`, loaded 
 session termhub starts (`OPENCODE_CONFIG_CONTENT={"plugin":[…]}` and `JARVIS_CF_URL`):
 
 - **observe**: `experimental.chat.system.transform` + `chat.params` → the exact system prompt, agent,
-  model and effort of each call, recorded in the same capture store as Claude's.
+  model and effort of each call, recorded in the same capture store as Claude's, for providers the proxy
+  does not see (`JARVIS_PROXIED`).
 - **control**: `chat.message` runs on each new user message before anything is sent; its message
   carries model, effort variant, agent, extra system text and a tool on/off map. The plugin applies the
   session's *steer* (set from the panel, held by sessiond) to it. Verified: model, agent, appended
@@ -130,7 +135,7 @@ ia3-1 runs Pi on OpenRouter with its core-four extension, in-loop (`just agent-i
 - **`--system-prompt` (full override)**: the steer's `systemPrompt`, applied by the plugin to the main agent's calls.
 - **`/context`, `/system-prompt`, `/tools`, `/model-stack list` and the `core_four` tool**: `lib/coreFour/render.ts` and `files.ts`,
   same formats (header, per-reply token/cost line with running total, 4,000-character cap unless full, TS
-  declarations); the panel's Copy / Download per tab and Download all four; the plugin's `core_four` tool.
+  declarations); the panel's Copy as markdown, Download `<file>.md` and Download all 4 files; the `core_four` tool over MCP (`mcp.ts`).
 - **The footer** (tier, average TPS, cost, context meter): as above; TPS is output tokens over reply time minus tool time.
 - **Out-loop agent with its own prompt, excluded tools and a report**: Build. A Build run on an opencode model or tier
   (H7) runs in opencode with its profile as opencode config, is tracked from opencode's store with the real cost, and
@@ -167,12 +172,14 @@ harness only says *how* to read and change them. termhub's core-four code lives 
 | `capture.ts` | the capture store: record a request summary, variants (prompt + tools by hash), views, persistence, the helper-call regex (title, summary, compaction) | no |
 | `proxy.ts` | the pass-through proxy at `/cf/<session>/<upstream>/…`: forwards untouched, records via a wire format | no |
 | `wire/anthropic.ts`, `wire/openai.ts` | one wire format each: request → summary (model, effort, system, tools, max tokens), SSE → usage, time to first token, tokens/s | per wire format |
+| `wire/summary.ts` | the one request-summary shape both wire formats produce for the capture store | no |
 | `toolsTs.ts` | JSON schema → TypeScript declarations | no |
 | `change.ts` | the one **Change** both harnesses take: `{tier, model, effort, agent, systemPrompt, appendPrompt, maxTokens, tools: {name: bool}, permissionMode, clear}`, parsed and checked; `compact` is an action beside it | no |
 | `stack.ts` | the model stack: load, check, resolve against a price/context registry; `equivalents` (a Claude alias → an opencode model) | no |
 | `render.ts` | the four as markdown from normalised **Entries** (ia3-1's formats) | no |
 | `files.ts` | assemble the four files for a live or closed session through its harness | no |
 | `mcp.ts` | the `core_four` tool as a tiny MCP server at `/cf/<session>/mcp`, used by both harnesses | no |
+| `memory.ts` | Memory & skills: the instruction/memory files and skills that reached an agent, from the transcript or captured prompt (HARNESS.md) | no |
 | `harness/types.ts` | the **Harness** interface | — |
 | `harness/claude.ts` | Claude Code: transcript tally and entries, proxy env, `--mcp-config`, relaunch (restart + `--resume`) | yes |
 | `harness/opencode.ts` | opencode: API view, registry, `opencode export`, plugin env, provider keys, live steer, default tier | yes |
@@ -184,10 +191,12 @@ The **Harness** interface (each adapter implements all of it):
 - `spawn(session, env, command)` → env and command additions at start (capture, plugin, MCP, keys, the initial
   Change: `JARVIS_STEER` or the stack's default tier)
 - `view(session)` → the transcript half of the core-four view (context, turns, totals, tps)
+- `current(session)` → the Change in force (from the command line and env, or the held steer)
 - `entries(source)` → the normalised conversation for dumps, from a live session or a closed one
   (`{harness, agentSession, capture, cwd}`)
 - `apply(session, change, actions)` → applies a Change: live (opencode: the steer) or by restart (claude: flags
   and env, `--resume`); returns what was done, or the restart to perform
+- `record?(session, rec)` (opencode only) → a plugin's record of one model call, into the capture store
 
 Parity, after D37: every Change field works on both, live on opencode and by restart-and-resume on Claude Code
 (its own `/model` and `/effort` would change the global default): tier, model, effort, agent (`--agent`),
@@ -215,7 +224,7 @@ One HTTP route controls both: `POST /api/sessions/:id/core-four/control` with a 
   tracking from opencode's store with real cost, the four in the run folder.
 - [x] H8 (one core, two adapters, D37) (b2d336c, 9a565d7). `termhub/lib/coreFour/` shared, `harness/claude.ts` and
   `harness/opencode.ts`; every Change field on both; one control route, one dump route; Build treats both alike.
-- [x] H9 (capture and tool parity, D37) (5632d63). opencode's OpenRouter calls through the same proxy (`wire/openai.ts`:
+- [x] H9 (capture and tool parity, D37) (5632d63, 10e04d5). opencode's OpenRouter calls through the same proxy (`wire/openai.ts`:
   exact prompt and tools, OpenRouter's reported cost, time to first token); `core_four` over MCP for both; effort
   reaches the provider (the plugin applies the model's variant options in `chat.params`: setting the message's
   variant alone sent no reasoning setting); the real cost of an opencode session or Build run is OpenRouter's

@@ -1,6 +1,7 @@
 # The harness in Jarvis: core four, memory & skills, evals & Loop
 
-Status: live, 2026-12-02. Decision D40 in PLAN.md. Builds on CORE-FOUR.md (D34, D37) and the Loop (D38).
+Status: live, 2026-12-02. Decision D40 in PLAN.md. Builds on CORE-FOUR.md (D34, D37) and the Loop (D38);
+the secrets guard (D41) and child runs (D42) are summarised at the end.
 
 ## The model
 
@@ -84,3 +85,17 @@ Limits, stated plainly:
   that ended before this shipped has none, and its prompt file may be gone.
 - Evals are what already graded the run: the timeline and the summary never call a model.
 - The first-try rate counts only Loops with a code verdict; report runs (gate off, non-code) count as unchecked.
+
+## Guards and child runs (D41, D42)
+
+Two more controls around every Build run, set by Jarvis rather than the model:
+
+- **Secrets guard** (D41, `src/build/secretGuard.ts`): on unless the run's profile sets `secretGuard: off`. The
+  agent cannot read `.env` files, keys and credential files with its tools or print them with shell commands;
+  programs it runs still load them. Claude Code gets `Read()` deny rules and a PreToolUse hook, opencode
+  `permission.read` patterns and a plugin (`src/build/opencode-secret-guard.mjs`). A guard against habit, not a
+  sandbox.
+- **Child runs** (D42, `src/build/tree.ts`): an agent splits work with `pa run spawn`; `pa run children|wait|budget`
+  follow it. Depth at most `PA_BUILD_MAX_DEPTH` (2), at most `PA_BUILD_MAX_CHILDREN` (4) working children per run,
+  the root's cost cap shared by the tree (a child is refused under `PA_BUILD_MIN_CHILD_USD`, $0.25, left). Each child
+  is an ordinary run with its own Loop; the Build board nests it under its parent.

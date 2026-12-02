@@ -6,7 +6,7 @@
 #   PS> .\windows\install.ps1
 #
 # Optional env overrides (set before invoking):
-#   $env:WHISPER_MODEL    = 'medium'    # tiny/base/small/medium/large-v3
+#   $env:WHISPER_MODEL    = 'small'     # tiny/base/small/medium/large-v3
 #   $env:WHISPER_DEVICE   = 'cuda'      # or 'cpu'
 #   $env:WHISPER_COMPUTE  = 'float16'   # cpu: 'int8'
 #   $env:VD_DEVICE        = 'Yeti'      # mic name substring or device index (run recorder.py --list-devices to see options)

@@ -12,13 +12,14 @@ One command builds everything this repo compiles, targets in parallel, into
 node scripts/build.js            # all targets; --local profile off CI, --release in CI
 node scripts/build.js --list     # targets and why one would be skipped
 node scripts/build.js --only ptyd --release
+node scripts/build.js --out <dir>    # instead of dist/
 ```
 
 | target | how | status |
 |---|---|---|
 | `ptyd` | `cargo build --locked --profile <p>` in `ptyd/` | live |
 | `desktop` | `tauri build` in `desktop/`: installers (NSIS on Windows, .deb on Linux) on `--release`, the bare binary (`--debug --no-bundle`) otherwise | live; needs `npm ci` in `desktop/` |
-| `jarvisd` | `bun build --compile` per OS | skipped with a note until plan 4.1 adds its entrypoint |
+| `jarvisd` | `bun build --compile` of `jarvisd/src/main.ts` with the pinned Bun (`jarvisd/.bun/<version>/` first; `JARVISD_BUN` names another, `JARVISD_OUT` another output path) | live; needs `npm ci` in `jarvisd/` and `personal-assistant/` |
 
 Profiles: `--release` (thin LTO; what CI publishes), `--local` (release-speed code, no LTO,
 incremental: a one-file ptyd change rebuilds in ~9 s, a no-op in under a second; the default
@@ -42,7 +43,9 @@ two keys come from (never a value). Tested by `personal-assistant/test/install.t
 
 `npm test` in `termhub` and `personal-assistant` runs `node ../scripts/run-tests.js`: every
 `test/*.test.js` in its own process, a pool of (cores - 1), a pass/fail/time table, failing output
-at the end, exit 1 on any failure.
+at the end, exit 1 on any failure. Each file has 180 s (`--timeout`; the pre-commit hook gives 300) and
+runs at below-normal priority so the live stack on the same machine keeps up
+(`DEVTOOLS_TEST_PRIORITY=normal` turns that off).
 
 ```
 npm test                         # everything
@@ -64,7 +67,7 @@ Per-tool settings live in `<tool>/test/runner.config.js` (every `skip` and `seri
 | `touches: {'x.test.js': ['src/']}` | `--changed`: directories a test walks instead of naming files |
 | `narrow: {'x.test.js': ['src/y/']}` | `--changed`: a slow test that imports the whole app is selected only by its own file and these paths (CI still runs it) |
 
-The runner deletes stack environment from each test process before applying `env`. A shell on a machine that runs the stack inherits `TERMHUB_*` and may inherit `PA_*`, `FACTORY_*` and provider tokens; the assertions are the defaults CI sees, and a test that needs a value sets it itself. Removed: `PA_*`, `TERMHUB_*`, `FACTORY_*`, `AZURE_*`, `OPENAI_*`, `ANTHROPIC_*`, `OPENROUTER_*`, `DEEPSEEK_*`, and `GH_TOKEN` / `GITHUB_TOKEN` / `GH_ENTERPRISE_TOKEN` / `GITHUB_ENTERPRISE_TOKEN` / `GH_HOST` / `GITHUB_PAT` / `GH_PAT`. Kept, because a person or CI sets them on purpose: `PA_TEST_PG_URL`, `PA_CONTRACT_BACKENDS`, `PA_CONTRACT_STRICT`, `PA_JARVISD_EXE`, `PA_COMPAT_BASE`.
+The runner deletes stack environment from each test process before applying `env`. A shell on a machine that runs the stack inherits `TERMHUB_*` and may inherit `PA_*`, the removed factory's `FACTORY_*` and provider tokens; the assertions are the defaults CI sees, and a test that needs a value sets it itself. Removed: `PA_*`, `TERMHUB_*`, `FACTORY_*`, `AZURE_*`, `OPENAI_*`, `ANTHROPIC_*`, `OPENROUTER_*`, `DEEPSEEK_*`, and `GH_TOKEN` / `GITHUB_TOKEN` / `GH_ENTERPRISE_TOKEN` / `GITHUB_ENTERPRISE_TOKEN` / `GH_HOST` / `GITHUB_PAT` / `GH_PAT`. Kept, because a person or CI sets them on purpose: `PA_TEST_PG_URL`, `PA_CONTRACT_BACKENDS`, `PA_CONTRACT_STRICT`, `PA_JARVISD_EXE`, `PA_COMPAT_BASE`.
 
 A personal-assistant test process (`PA_TESTING`, or started as `node …test.js`) also does not apply `personal-assistant/.env` or the repo-root `.env` to settings. Those files are the running stack's configuration. `secret()` still reads them. The supervisor's setting lookup (`envSetting`) stops at the process environment in a test for the same reason.
 
@@ -108,7 +111,8 @@ most tests, so a leaf edit takes seconds and a core edit takes a normal suite ru
 
 ## Pre-commit hook
 
-`scripts/hooks/pre-commit` runs the public-repo guard (`guard: N files clean`, ios-messages), then
+`scripts/hooks/pre-commit` runs the public-repo guard (`guard: N files clean`, ios-messages; skipped when
+`ios-messages` has no `.venv`), then
 `scripts/pre-commit-tests.js`: changed-files mode for every tool that uses this runner,
 in parallel. A Node tool without `node_modules` is skipped with a note. A commit that changes only markdown/LICENSE skips the tests entirely (~1 s). Install (or update) it into the shared `.git/hooks` with:
 
@@ -116,7 +120,7 @@ in parallel. A Node tool without `node_modules` is skipped with a note. A commit
 node scripts/install-hooks.js
 ```
 
-CI always runs the full suites; the hook only catches the obvious early.
+CI runs the full suite of every tool a change touches; the hook only catches the obvious early.
 
 **Emergency skip (humans only):** `DEVTOOLS_SKIP_TESTS=1 git commit ...` skips the test half of the hook
 (the guard still runs). It prints that it skipped. Agents never skip and never use `--no-verify`.
