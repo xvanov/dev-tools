@@ -119,9 +119,9 @@ ia3-1 runs Pi on OpenRouter with its core-four extension, in-loop (`just agent-i
   `maxTokens` per tier, a tier auto-activated at start, unavailable tiers labelled with why): `termhub/model-stack.json`,
   ia3-1's tiers verbatim plus Claude Code tiers; the default is WORKHORSE (B-) (DeepSeek V4.1 Flash, $0.02/$0.20 per
   million) rather than ia3-1's WORKHORSE (A), to spend little. Switching by alias = the panel's tier buttons, or
-  `POST …/core-four/live {tier}`; `reveal` = `model.md` with or without model names; the footer shows the tier.
+  `POST …/core-four/control {tier}`; `reveal` = `model.md` with or without model names; the footer shows the tier.
 - **`--system-prompt` (full override)**: the steer's `systemPrompt`, applied by the plugin to the main agent's calls.
-- **`/context`, `/system-prompt`, `/tools`, `/model-stack list` and the `core_four` tool**: `lib/coreFourDump.ts`,
+- **`/context`, `/system-prompt`, `/tools`, `/model-stack list` and the `core_four` tool**: `lib/coreFour/render.ts` and `files.ts`,
   same formats (header, per-reply token/cost line with running total, 4,000-character cap unless full, TS
   declarations); the panel's Copy / Download per tab and Download all four; the plugin's `core_four` tool.
 - **The footer** (tier, average TPS, cost, context meter): as above; TPS is output tokens over reply time minus tool time.
@@ -148,6 +148,51 @@ routes plus the plugin. Neither replaces Claude Code on the subscription (Pi bil
 per-token extra usage; opencode's Claude provider runs Claude Code underneath). opencode can replace its system
 prompt fully (an agent's `prompt` in config, or the plugin), so "hides the system prompt" is about reading it,
 which the plugin covers. Decision (D36): opencode is the multi-provider harness for Run and Build.
+
+## One core, two harnesses (D37)
+
+Both harnesses have the same four, so the code that knows *what* the four are is shared, and each
+harness only says *how* to read and change them. termhub's core-four code lives in `termhub/lib/coreFour/`:
+
+| file | what it is | harness-specific? |
+|---|---|---|
+| `index.ts` | the facade sessiond and session.ts use: `harnessFor(kind)`, dumps, control, stack | no |
+| `capture.ts` | the capture store: record a request summary, variants (prompt + tools by hash), views, persistence, the helper-call regex (title, summary, compaction) | no |
+| `proxy.ts` | the pass-through proxy at `/cf/<session>/<upstream>/…`: forwards untouched, records via a wire format | no |
+| `wire/anthropic.ts`, `wire/openai.ts` | one wire format each: request → summary (model, effort, system, tools, max tokens), SSE → usage, time to first token, tokens/s | per wire format |
+| `toolsTs.ts` | JSON schema → TypeScript declarations | no |
+| `change.ts` | the one **Change** both harnesses take: `{tier, model, effort, agent, systemPrompt, appendPrompt, maxTokens, tools: {name: bool}, permissionMode, clear}`, parsed and checked; `compact` is an action beside it | no |
+| `stack.ts` | the model stack: load, check, resolve against a price/context registry; `equivalents` (a Claude alias → an opencode model) | no |
+| `render.ts` | the four as markdown from normalised **Entries** (ia3-1's formats) | no |
+| `files.ts` | assemble the four files for a live or closed session through its harness | no |
+| `mcp.ts` | the `core_four` tool as a tiny MCP server at `/cf/<session>/mcp`, used by both harnesses | no |
+| `harness/types.ts` | the **Harness** interface | — |
+| `harness/claude.ts` | Claude Code: transcript tally and entries, proxy env, `--mcp-config`, relaunch (restart + `--resume`) | yes |
+| `harness/opencode.ts` | opencode: API view, registry, `opencode export`, plugin env, provider keys, live steer, default tier | yes |
+
+The **Harness** interface (each adapter implements all of it):
+
+- `kind`, and `controls`: which Change fields apply `live`, which need a `restart`, which are `unsupported`
+  (the panel and the control route read this; nothing else hard-codes a harness's abilities)
+- `spawn(session, env, command)` → env and command additions at start (capture, plugin, MCP, keys, the initial
+  Change: `JARVIS_STEER` or the stack's default tier)
+- `view(session)` → the transcript half of the core-four view (context, turns, totals, tps)
+- `entries(source)` → the normalised conversation for dumps, from a live session or a closed one
+  (`{harness, agentSession, capture, cwd}`)
+- `apply(session, change, actions)` → applies a Change: live (opencode: the steer) or by restart (claude: flags
+  and env, `--resume`); returns what was done, or the restart to perform
+
+Parity, after D37: every Change field works on both, live on opencode and by restart-and-resume on Claude Code
+(its own `/model` and `/effort` would change the global default): tier, model, effort, agent (`--agent`),
+own system prompt (`--system-prompt-file`), appended prompt, output cap (`CLAUDE_CODE_MAX_OUTPUT_TOKENS`),
+tools on/off (`--disallowedTools`), permission mode (Claude only; opencode reports it unsupported). Both are
+captured by the same proxy (opencode's OpenRouter traffic goes through `/cf/<id>/openrouter/…`), both get
+the `core_four` tool over MCP, and both keep their Change across a sessiond restart.
+
+One HTTP route controls both: `POST /api/sessions/:id/core-four/control` with a Change (and `compact`,
+`force`). One route dumps any session, live or closed:
+`GET /api/core-four/dump?harness=claude|opencode&agent_session=<id>&capture=<termhub id>&cwd=<dir>[&full=1]`
+(Build keeps a finished run's four through it, for both harnesses).
 
 ## Steps
 

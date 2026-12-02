@@ -49,21 +49,8 @@ const { parseEnvSpec } = require('./lib/sessionEnv.ts');
 const { parseNoRc } = require('./lib/shell.ts');
 const ptydClient = require('./lib/ptydClient.ts');
 const resources = require('./lib/resources.ts');
-const coreFour = require('./lib/coreFour.ts');
-const coreFourOpencode = require('./lib/coreFourOpencode.ts');
-const coreFourDump = require('./lib/coreFourDump.ts');
+const coreFour = require('./lib/coreFour/index.ts');
 
-/** What lib/coreFourDump.ts files() needs to render a live session's four. */
-function dumpOptions(session: any, q: any = null) {
-  const steer = session.coreFourSteer || {};
-  const port = session._opencodeApi && session._opencodeApi.ready ? session.opencodePort : null;
-  return {
-    harness: session.kind, capture: session.id, cwd: session.cwd, agentSessionId: session.agentSessionId, port,
-    transcript: session.kind === 'claude' ? session.transcriptFile() : null, tier: steer.tier || null,
-    disabled: steer.tools ? Object.keys(steer.tools).filter((k) => steer.tools[k] === false) : [],
-    full: q ? q.get('full') === '1' : false, reveal: q ? q.get('reveal') !== '0' : true,
-  };
-}
 const DUMP_PARTS: Record<string, string> = { context: 'context.md', model: 'model.md', 'system-prompt': 'system-prompt.md', tools: 'tools.md' };
 
 // A pasted/dropped image, base64-inflated in transit — cap comfortably above a
@@ -205,6 +192,9 @@ function warnIfClaudeCliStale(session: any) {
 function trackSession(session: any) {
   session.onExit = () => archive.patch(session.id, { endedAt: Date.now() });
   session.onInputLine = (line: any) => archive.addHistory(session.id, line);
+  // An opencode session learns its API port (spliced into its command) and its conversation id after
+  // it starts: keep both, or a sessiond restart adopts it without its API and a restore cannot resume it.
+  session.onIdentity = () => archive.patch(session.id, { command: session.command, agentSessionId: session.agentSessionId });
 }
 
 // ptyd mode (TERMHUB_PTYD=1, lib/ptydClient.js): the terminals ptyd still hosts
@@ -232,8 +222,8 @@ async function adoptPtydSessions(sessions: any) {
 
 function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSIOND_PORT }: { entry?: any; port?: any } = {}) {
   const sessions = new Map();
-  // Claude sessions started from here send their API calls through this port's /cf/<id>
-  // (lib/coreFour.ts), so the core-four panel can show the exact prompt and tools.
+  // Sessions started from here send their model calls (or their plugin's records) through this
+  // port's /cf/<id> (lib/coreFour/), so the core-four panel can show the exact prompt and tools.
   coreFour.setPort(Number(serverPort) || null);
 
   // Measures how long each agent session sits waiting on the human, logs it,
@@ -297,35 +287,27 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
     // The front forwards Host, Origin and X-Termhub verbatim, so a proxied
     // request is judged identically; this copy is what protects sessiond's own
     // loopback port, which a browser on this machine can reach directly.
-    // The core-four capture proxy (lib/coreFour.ts): a claude session's own API
-    // traffic, streamed through unchanged. Before the guard: the caller is the
-    // CLI, not a browser, and nothing here is under /api/.
-    // ... and what the opencode plugin (opencode/jarvis-core-four.js) sends: the system prompt of
-    // each model call, recorded with the tools opencode offers that model (lib/coreFourOpencode.ts).
+    // The core-four capture proxy (lib/coreFour/proxy.ts): a session's own API traffic, streamed
+    // through unchanged. Before the guard: the caller is the CLI or the opencode plugin, not a
+    // browser, and nothing here is under /api/.
+    // The opencode plugin (opencode/jarvis-core-four.js) sends the system prompt of each model call
+    // (recorded with the tools opencode offers that model) ...
     const recMatch = req.method === 'POST' ? /^\/cf\/([A-Za-z0-9_-]{1,64})\/_record$/.exec(pathname) : null;
     if (recMatch) {
       const session = sessions.get(recMatch[1]);
       const rec = await readBody(req).catch(() => null);
       if (!session || !rec || !Array.isArray(rec.system)) return sendJson(res, session ? 400 : 404, { error: 'not recorded' });
-      let tools: any[] = [];
-      if (session.opencodePort && rec.provider && rec.model) {
-        tools = await coreFourOpencode.toolsFor(session.opencodePort, String(rec.provider), String(rec.model)).catch(() => []);
-      }
-      coreFour.record(session.id, coreFourOpencode.summarizeRecord(rec, tools));
-      return sendJson(res, 204, {});
+      return sendJson(res, (await coreFour.record(session, rec)) ? 204 : 400, {});
     }
-    // The plugin asks for the session's steer before each new message (lib/coreFourOpencode.ts).
+    // ... asks for the session's Change (its steer) before each new message ...
     const steerMatch = req.method === 'GET' ? /^\/cf\/([A-Za-z0-9_-]{1,64})\/_steer$/.exec(pathname) : null;
-    if (steerMatch) {
-      const session = sessions.get(steerMatch[1]);
-      return sendJson(res, 200, (session && session.coreFourSteer) || {});
-    }
-    // The plugin's core_four tool: the session's four as markdown files (lib/coreFourDump.ts).
+    if (steerMatch) return sendJson(res, 200, coreFour.steer(sessions.get(steerMatch[1]) || null));
+    // ... and, for its core_four tool, the session's four as markdown files.
     const dumpCf = req.method === 'GET' ? /^\/cf\/([A-Za-z0-9_-]{1,64})\/_dump$/.exec(pathname) : null;
     if (dumpCf) {
       const session = sessions.get(dumpCf[1]);
       if (!session) return sendJson(res, 404, { error: 'no such session' });
-      try { return sendJson(res, 200, { files: await coreFourDump.files(dumpOptions(session)) }); } catch (e: any) { return sendJson(res, 500, { error: e.message }); }
+      try { return sendJson(res, 200, { files: await coreFour.dumpSession(session) }); } catch (e: any) { return sendJson(res, e.status || 500, { error: e.message }); }
     }
     if (pathname.startsWith('/cf/') && coreFour.handleProxy(req, res, pathname, url.search, (id: string) => sessions.has(id))) return;
 
@@ -447,9 +429,9 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
         return sendJson(res, status, payload);
       }
 
-      // The core four of a session (lib/coreFour.ts): context, model, prompt, tools.
-      // `?variant=<hash>` returns one captured prompt + tool list in full. A closed
-      // session still answers from its saved capture, so Build can read a finished run.
+      // The core four of a session (lib/coreFour/): context, model, prompt, tools, and the
+      // controls its harness offers. `?variant=<hash>` returns one captured prompt + tool list in
+      // full. A closed session still answers from its saved capture, so Build can read a finished run.
       const cfMatch = /^\/api\/sessions\/([^/]+)\/core-four$/.exec(pathname);
       if (req.method === 'GET' && cfMatch) {
         const id = decodeURIComponent(cfMatch[1]!);
@@ -459,13 +441,13 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
           return v ? sendJson(res, 200, v) : sendJson(res, 404, { error: 'no such capture' });
         }
         const session = sessions.get(id);
-        const view = session ? await session.coreFourAsync() : null;
+        const view = session ? await session.coreFourView() : null;
         if (view) return sendJson(res, 200, view);
         const capture = coreFour.captureView(id);
         return capture ? sendJson(res, 200, { id, capture, transcript: null, live: false }) : sendJson(res, 404, { error: 'no core-four data for this session' });
       }
 
-      // The four as markdown (ia3-1's /context, /model-stack list, /system-prompt, /tools; lib/coreFourDump.ts):
+      // The four as markdown (ia3-1's /context, /model-stack list, /system-prompt, /tools; lib/coreFour/render.ts):
       // ?part=context|model|system-prompt|tools gives one file as text/markdown, none gives all four as JSON.
       // ?full=1 lifts the per-message cap; ?reveal=0 hides real model names in model.md.
       const dumpMatch = /^\/api\/sessions\/([^/]+)\/core-four\/dump$/.exec(pathname);
@@ -474,111 +456,38 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
         if (!session) return sendJson(res, 404, { error: 'no such session' });
         const part = url.searchParams.get('part');
         if (part && !DUMP_PARTS[part]) return sendJson(res, 400, { error: 'part: context, model, system-prompt or tools' });
-        const all = await coreFourDump.files(dumpOptions(session, url.searchParams));
+        let all: Record<string, string>;
+        try { all = await coreFour.dumpSession(session, { full: url.searchParams.get('full') === '1', reveal: url.searchParams.get('reveal') !== '0' }); } catch (e: any) { return sendJson(res, e.status || 500, { error: e.message }); }
         if (!part) return sendJson(res, 200, { files: all });
         res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-store' });
         return res.end(all[DUMP_PARTS[part]!]);
       }
-      // The same for an opencode session whose terminal has closed (Build archives a finished run this way):
-      // ?opencode=<ses_…>&capture=<termhub session id>&cwd=<dir>; read with `opencode export`.
+      // The same for a session whose terminal has closed (Build archives a finished run this way):
+      // ?harness=claude|opencode&agent_session=<uuid or ses_…>&capture=<termhub session id>&cwd=<dir>[&full=1][&tier=]
+      // (?opencode=<ses_…> is the older spelling of harness=opencode&agent_session=). Claude: the transcript under
+      // ~/.claude/projects; opencode: `opencode export`.
       if (req.method === 'GET' && pathname === '/api/core-four/dump') {
-        const ses = String(url.searchParams.get('opencode') || '');
-        const cap = String(url.searchParams.get('capture') || '');
-        if (!/^ses_[A-Za-z0-9]{6,64}$/.test(ses) || !/^[A-Za-z0-9_-]{1,64}$/.test(cap)) return sendJson(res, 400, { error: 'opencode=<ses_…> and capture=<termhub session id>' });
-        try {
-          const all = await coreFourDump.files({ harness: 'opencode', capture: cap, cwd: String(url.searchParams.get('cwd') || ''), agentSessionId: ses, port: null, tier: url.searchParams.get('tier'), full: url.searchParams.get('full') === '1' });
-          return sendJson(res, 200, { files: all });
-        } catch (e: any) { return sendJson(res, 502, { error: e.message }); }
+        try { return sendJson(res, 200, { files: await coreFour.dumpClosed(url.searchParams) }); } catch (e: any) { return sendJson(res, e.status || 502, { error: e.message }); }
       }
 
-      // Core four, control (lib/coreFour.ts parseRelaunch/relaunchCommand): restart a
-      // claude session with a changed model, effort, permission mode, appended prompt
-      // or tool set, resuming the same conversation. The old terminal is closed first
-      // (two CLIs must never write one transcript); the new one takes its place in the
-      // archive. A Build run's terminal is refused unless `force`: Build tracks it by id,
-      // and its settings belong to its profile.
-      const relaunchMatch = /^\/api\/sessions\/([^/]+)\/core-four\/relaunch$/.exec(pathname);
-      if (req.method === 'POST' && relaunchMatch) {
-        const oldId = decodeURIComponent(relaunchMatch[1]!);
-        const old = sessions.get(oldId);
-        if (!old) return sendJson(res, 404, { error: 'no such session' });
-        if (old.kind !== 'claude' || !old.agentSessionId) return sendJson(res, 400, { error: 'only a claude session termhub started can be restarted with new settings' });
+      // Core four, control (lib/coreFour/index.ts control): one route for both harnesses. A Change
+      // {tier, model, effort, agent, systemPrompt, appendPrompt, maxTokens, tools: {name: bool},
+      // permissionMode, clear} plus `compact` (true, or a focus text for claude), `restart` (claude, as
+      // is) and `force`. opencode applies it live (its plugin's steer, kept in the archive); claude
+      // restarts the CLI with new flags and env, resuming the same conversation, and the new session
+      // takes the old one's place (201, `replaced`). A Build run's terminal answers 409 without `force`.
+      const controlMatch = /^\/api\/sessions\/([^/]+)\/core-four\/control$/.exec(pathname);
+      if (req.method === 'POST' && controlMatch) {
         const body = await readBody(req).catch(() => ({}));
-        if (/^build-/.test(String(old.links?.external || '')) && body.force !== true) {
-          return sendJson(res, 409, { error: 'this is a Build run: change its profile instead (or send force)' });
-        }
-        const parsed = coreFour.parseRelaunch(body);
-        if (parsed.error) return sendJson(res, 400, { error: parsed.error });
-        let promptFile = null;
-        if (parsed.change.appendPrompt) {
-          promptFile = coreFour.writeAppendPrompt(old.agentSessionId, parsed.change.appendPrompt);
-          if (!promptFile) return sendJson(res, 500, { error: 'could not write the appended prompt' });
-        }
-        const command = coreFour.relaunchCommand(old.command, old.agentSessionId, parsed.change, promptFile);
-        archive.remove(oldId);
-        sessions.delete(oldId);
-        await old.kill();
-        const session = new Session({
-          cwd: old.cwd, command, title: old.title, cols: old.cols, rows: old.rows,
-          agentSessionId: old.agentSessionId, envSpec: old.envSpec, links: old.links, noRc: old.noRc,
-        });
-        trackSession(session);
-        sessions.set(session.id, session);
-        archive.upsert(session.archiveEntry());
-        return sendJson(res, 201, { ...session.info(), replaced: oldId, command });
+        const r = await coreFour.control(sessions.get(decodeURIComponent(controlMatch[1]!)) || null, body, { sessions, archive, Session, track: trackSession });
+        return sendJson(res, r.status, r.payload);
       }
 
-      // Core four, control of an opencode session (lib/coreFourOpencode.ts): set its steer — model,
-      // effort variant, agent, appended prompt, tools on/off — which the plugin applies to every new
-      // message (live, no restart; `clear: true` drops it), and/or run the TUI's own `compact` or
-      // `variant: "cycle"`. A Build run is refused without `force`.
-      const liveMatch = /^\/api\/sessions\/([^/]+)\/core-four\/live$/.exec(pathname);
-      if (req.method === 'POST' && liveMatch) {
-        const session = sessions.get(decodeURIComponent(liveMatch[1]!));
-        if (!session) return sendJson(res, 404, { error: 'no such session' });
-        if (session.kind !== 'opencode') return sendJson(res, 400, { error: 'for opencode sessions; a claude session uses core-four/relaunch' });
-        const body = await readBody(req).catch(() => ({}));
-        if (/^build-/.test(String(session.links?.external || '')) && body.force !== true) return sendJson(res, 409, { error: 'this is a Build run: view only' });
-        if (!session.coreFourCapture) return sendJson(res, 409, { error: 'this opencode session was started without the Jarvis plugin; start a new one' });
-        const done: string[] = [];
-        const { cycle, compact, force, ...steerBody } = body;
-        if (Object.keys(steerBody).length) {
-          const parsed = coreFourOpencode.parseSteer(steerBody, session.coreFourSteer, coreFourOpencode.loadStack());
-          if (parsed.error) return sendJson(res, 400, { error: parsed.error });
-          session.coreFourSteer = parsed.steer;
-          done.push(Object.keys(parsed.steer).length ? `steer: ${Object.keys(parsed.steer).join(', ')} (from the next message)` : 'steer cleared');
-        }
-        const port = session._opencodeApi && session._opencodeApi.ready ? session.opencodePort : null;
-        if (cycle === true || compact === true) {
-          if (!port) return sendJson(res, 409, { error: 'this opencode session has no API yet', done });
-          try {
-            if (cycle === true) { await coreFourOpencode.tuiCommand(port, 'variant.cycle'); done.push('effort cycled'); }
-            if (compact === true) { await coreFourOpencode.tuiCommand(port, 'session.compact'); done.push('compacting'); }
-          } catch (e: any) {
-            return sendJson(res, 502, { error: e.message, done });
-          }
-        }
-        if (!done.length) return sendJson(res, 400, { error: 'nothing to do: send tier, model, variant, agent, systemPrompt, appendPrompt, maxTokens, tools, clear, cycle or compact' });
-        return sendJson(res, 200, { ok: true, done, steer: session.coreFourSteer || {}, view: await session.coreFourAsync() });
-      }
-
-      // The model stack (termhub/model-stack.json; lib/coreFourOpencode.ts): tiers with price and
-      // context from opencode's registry, and, with ?session=<id> of an opencode session, its agents
-      // and every model it can switch to.
+      // The model stack (termhub/model-stack.json; lib/coreFour/stack.ts): tiers with price and context
+      // from opencode's registry, the Claude → opencode equivalents, and, with ?session=<id> of an
+      // opencode session, its agents and every model it can switch to.
       if (req.method === 'GET' && pathname === '/api/model-stack') {
-        const sid = url.searchParams.get('session');
-        const pick = sid ? sessions.get(sid) : null;
-        const ready = (x: any) => x && x.kind === 'opencode' && x._opencodeApi && x._opencodeApi.ready && x.opencodePort;
-        const oc = ready(pick) ? pick : [...sessions.values()].find(ready) || null;
-        const port = oc ? oc.opencodePort : null;
-        const stack = await coreFourOpencode.resolveStack(port);
-        if (pick && ready(pick)) {
-          const reg = await coreFourOpencode.registry(port).catch(() => new Map());
-          stack.models = [...reg.values()].map((m: any) => ({ model: `${m.provider}/${m.id}`, name: m.name, cost_in: m.cost?.input ?? null, cost_out: m.cost?.output ?? null, context: m.limit?.context ?? null, variants: m.variants }));
-          stack.agents = await coreFourOpencode.agents(port).catch(() => []);
-        }
-        stack.registry = port ? 'opencode' : 'none (no opencode session running: opencode tiers show no price)';
-        return sendJson(res, 200, stack);
+        return sendJson(res, 200, await coreFour.modelStack(sessions, url.searchParams.get('session')));
       }
 
       // Re-open a session archived from a previous run (e.g. before a reboot).
@@ -600,6 +509,7 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
           envSpec: entry.envSpec || null, // a no-push run comes back without credentials too
           links: parseLinks(entry.links), // ... and still belongs to its card/job/step
           noRc: entry.noRc === true,      // ... and without the rc files that would re-export them
+          coreFourChange: entry.coreFourChange || null, // ... and with its core-four Change (opencode's steer)
         });
         trackSession(session);
         warnIfClaudeCliStale(session); // restore is exactly where a stale CLI bites
@@ -916,6 +826,7 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
           envSpec: entry.envSpec || null, // a no-push run comes back without credentials too
           links: parseLinks(entry.links), // ... and still belongs to its card/job/step
           noRc: entry.noRc === true,      // ... and without the rc files that would re-export them
+          coreFourChange: entry.coreFourChange || null, // ... and with its core-four Change (opencode's steer)
         });
         trackSession(session);
         warnIfClaudeCliStale(session);

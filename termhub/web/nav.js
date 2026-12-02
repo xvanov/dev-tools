@@ -312,7 +312,12 @@
     var parts = [];
     if (s && s.running > 0) parts.push({ t: s.running + ' running' });
     if (s && s.needs_you > 0) parts.push({ t: s.needs_you + ' need' + (s.needs_you === 1 ? 's' : '') + ' you', need: true });
-    if (s && s.spend_usd > 0) parts.push({ t: '$' + (s.spend_usd >= 10 ? s.spend_usd.toFixed(0) : s.spend_usd.toFixed(2)) + ' today' });
+    // Real money (opencode runs) and the notional subscription meter (Claude runs) are shown apart, never summed.
+    var usd = function (n) { return '$' + (n >= 10 ? n.toFixed(0) : n.toFixed(2)); };
+    var spend = [];
+    if (s && s.spend_real_usd > 0) spend.push(usd(s.spend_real_usd) + ' real');
+    if (s && s.spend_notional_usd > 0) spend.push(usd(s.spend_notional_usd) + ' notional');
+    if (spend.length) parts.push({ t: spend.join(' · ') + ' today' });
     return parts;
   }
   function paintStatus(a) {
@@ -328,7 +333,8 @@
     });
     a.href = hrefFor('factory');
     var tip = 'Build agents';
-    if (statusNow && statusNow.pa_spend_usd > 0) tip += ' · spend is notional at API prices; Jarvis’s own model calls today: $' + statusNow.pa_spend_usd.toFixed(2);
+    tip += ' · real = what opencode runs were charged; notional = Claude runs at API prices (the subscription is not billed per run)';
+    if (statusNow && statusNow.pa_spend_usd > 0) tip += ' · Jarvis’s own model calls today: $' + statusNow.pa_spend_usd.toFixed(2);
     a.title = tip;
     a.setAttribute('aria-label', parts.map(function (p) { return p.t; }).join(', ') || 'Build agents');
   }

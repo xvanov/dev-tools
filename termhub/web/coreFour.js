@@ -1,17 +1,17 @@
-// Core four (docs/native/CORE-FOUR.md; server: lib/coreFour.ts): a footer line under the active
-// Claude terminal (model · context fill · cost · speed) and a panel with four tabs —
-// Context, Model, Prompt, Tools — that shows what the model actually got and lets you change it.
+// Core four (docs/native/CORE-FOUR.md; server: lib/coreFour/): a footer line under the active agent
+// terminal (tier or model · context fill · cost · speed) and a panel with four tabs — Context, Model,
+// Prompt, Tools — that shows what the model actually got and lets you change it.
 //
-// Control rules:
-//   - /compact is typed into the session live (it changes no saved setting), only while the
-//     agent is waiting on you, so it never lands in the middle of a turn;
-//   - model, effort, permission mode, the appended prompt and the tool set change by restarting
-//     Claude Code with new flags and resuming the same conversation (POST .../core-four/relaunch):
-//     the CLI's own /model and /effort would also change the default for every new session.
-//   - a Build run's terminal is view-only here: its settings belong to its profile.
+// One renderer for both harnesses (Claude Code, opencode). What can be changed, and how, comes from the
+// session's core-four view (GET /api/sessions/:id/core-four → `controls`): each Change field is `live`
+// (from the next message: opencode's plugin, or Claude's /compact typed while the agent waits on you),
+// `restart` (Claude Code is restarted with new flags and resumes the same conversation; its own /model and
+// /effort would also change the default for every new session) or `unsupported` (hidden). Every change
+// goes to POST /api/sessions/:id/core-four/control; a restart answers with the new session, which takes
+// the old one's place. A Build run's terminal is view-only here: its settings belong to its profile.
 //
-// Reads app.js's globals (state, agentState, api, openTerminal, detachTerminal, refresh), all
-// declared at the top level of a classic script. Server text goes in with textContent only.
+// Reads app.js's globals (state, agentState, api, openTerminal, detachTerminal, refresh), all declared at
+// the top level of a classic script. Server text goes in with textContent only.
 (function () {
   'use strict';
 
@@ -22,12 +22,8 @@
   var titleEl = document.getElementById('cf-title');
   var tabs = backdrop.querySelectorAll('[data-cf-tab]');
 
-  var MODELS = [
-    { alias: 'haiku', label: 'Haiku 5.5', price: '$1 / $5', ctx: '1M', note: 'fast, cheap loops' },
-    { alias: 'sonnet', label: 'Sonnet 5.5', price: '$3 / $15', ctx: '1M', note: 'daily driver' },
-    { alias: 'opus', label: 'Opus 5.5', price: '$5 / $25', ctx: '1M', note: 'careful, hard work' },
-    { alias: 'claude-fable-5-2', label: 'Fable 5.2', price: '$10 / $50', ctx: '1M', note: 'deepest reasoning' },
-  ];
+  // Claude models when the stack has no claude tiers (a stack file without them).
+  var CLAUDE_MODELS = ['haiku', 'sonnet', 'opus', 'claude-fable-5-2'];
   var EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
   var MODES = ['bypassPermissions', 'acceptEdits', 'auto', 'default', 'plan', 'dontAsk'];
 
@@ -39,7 +35,7 @@
     return api('/api/model-stack' + (id ? '?session=' + encodeURIComponent(id) : '')).then(function (st) {
       ui.stack = st;
       window.coreFourPresets = (st.tiers || []).filter(function (t) { return t.available !== false; }).map(function (t) {
-        return t.harness === 'opencode' ? 'opencode -m ' + t.model : 'claude --dangerously-skip-permissions --model ' + t.model;
+        return t.harness === 'opencode' ? 'opencode -m ' + t.model : 'claude --dangerously-skip-permissions --model ' + t.model + (t.thinking ? ' --effort ' + t.thinking : '');
       });
       render();
       return st;
@@ -66,7 +62,8 @@
     var x = /(fable|mythos|opus|sonnet|haiku)-(\d+)-(\d+)/i.exec(m);
     return x ? x[1][0].toUpperCase() + x[1].slice(1) + ' ' + x[2] + '.' + x[3] : m;
   }
-  // ia3-1 shows a tier, not a brand: the stack tier a model belongs to (by the steer's alias, else by model).
+  function tiersOf(harness) { return ((ui.stack && ui.stack.tiers) || []).filter(function (t) { return t.harness === harness; }); }
+  // ia3-1 shows a tier, not a brand: the stack tier a model belongs to (by alias, else by model).
   function tierOf(model, harness, alias) {
     var tiers = (ui.stack && ui.stack.tiers) || [];
     if (alias) { var a = tiers.find(function (t) { return t.alias === alias; }); if (a) return a; }
@@ -83,8 +80,7 @@
   function activeSession() {
     return (state.sessions || []).find(function (s) { return s.id === state.activeId; }) || null;
   }
-  function isOpencode(d) { return d && (d.kind === 'opencode' || d.harness === 'opencode'); }
-  function money(v) { return v == null ? '—' : '$' + (v < 1 ? v.toFixed(3) : v.toFixed(2)); }
+  function panelSession() { return (state.sessions || []).find(function (x) { return x.id === ui.id; }) || null; }
   function isBuild(s) { return !!(s && s.links && /^build-/.test(String(s.links.external || ''))); }
   function waiting(id) {
     var st = typeof agentState !== 'undefined' ? agentState.get(id) : null;
@@ -100,7 +96,7 @@
     if (!show) return;
     footer.textContent = '';
     var tier = tierOf(c.model, c.harness, null); // the model that answered, not the one asked for
-    var label = tier ? tier.label : shortModel(c.model) + (ui.stack && c.harness === 'opencode' ? ' (not in stack)' : '');
+    var label = tier ? tier.label : shortModel(c.model) + (ui.stack ? ' (not in stack)' : '');
     var mEl = el('span', 'cf-f-model', label + (c.effort ? ' · ' + c.effort : ''));
     mEl.title = c.model || '';
     footer.appendChild(mEl);
@@ -160,18 +156,72 @@
   function render() {
     if (!ui.open) return;
     Array.prototype.forEach.call(tabs, function (b) { b.classList.toggle('active', b.getAttribute('data-cf-tab') === ui.tab); });
-    var s = (state.sessions || []).find(function (x) { return x.id === ui.id; });
+    var s = panelSession();
     titleEl.textContent = 'Core four · ' + (s ? s.title || s.id : ui.id);
     var scroll = body.scrollTop;
     body.textContent = '';
     var d = ui.data;
     if (!d) { body.appendChild(el('p', 'cf-dim', 'Loading…')); return; }
-    if (d.error) { body.appendChild(el('p', 'cf-dim', d.error)); return; }
+    if (d.error && !d.harness) { body.appendChild(el('p', 'cf-dim', d.error)); return; }
     if (ui.msg) body.appendChild(el('p', 'cf-msg', ui.msg));
     if (d.note) body.appendChild(el('p', 'cf-note', d.note));
     body.appendChild(dumpBar());
     ({ context: renderContext, model: renderModel, prompt: renderPrompt, tools: renderTools })[ui.tab](d, s);
     body.scrollTop = scroll;
+  }
+
+  // ---- controls: what this harness can change, and how ----
+  function how(d, field) { return (d && d.controls && d.controls[field]) || 'unsupported'; }
+  function can(d, field) { return how(d, field) !== 'unsupported'; }
+  function changeOf(d) { return (d && d.change) || {}; }
+  function anyRestart(d) { return Object.keys((d && d.controls) || {}).some(function (f) { return d.controls[f] === 'restart'; }); }
+  // May this panel change the session at all? Says why not, once, when it may not.
+  function controllable(d, s) {
+    if (!s || !s.alive || !d.controls) return false;
+    if (isBuild(s)) { body.appendChild(el('p', 'cf-note', 'This is a Build run: view only. Its model, prompt and tools come from its profile (PA → Agents).')); return false; }
+    if (!d.capturing && !anyRestart(d)) { body.appendChild(el('p', 'cf-note', 'Started without the Jarvis plugin (before this existed, or TERMHUB_CORE_FOUR=off): start a new session to change it.')); return false; }
+    return true;
+  }
+  // A section heading for a control, marked with how it applies.
+  function controlSection(d, field, title) {
+    var h = section(title);
+    var mode = how(d, field);
+    h.appendChild(el('span', 'cf-badge cf-badge-' + mode, mode === 'live' ? 'live' : 'restarts, keeps the conversation'));
+    return h;
+  }
+  function changeLine(d) {
+    var line = d.change_line || '';
+    var row = el('div', 'cf-row');
+    row.appendChild(el('span', line ? 'cf-msg' : 'cf-dim', line ? 'In force: ' + line : 'Nothing changed: the harness\'s own model, prompt and tools.'));
+    if (line && Object.keys(changeOf(d)).some(function (f) { return f !== 'permissionMode'; })) {
+      row.appendChild(button('Clear', function () { control({ clear: true }, d); }));
+    }
+    body.appendChild(row);
+  }
+
+  function control(change, d) {
+    var restarts = Object.keys(change).some(function (f) { return f === 'restart' || (f === 'clear' ? anyRestart(d) : how(d, f) === 'restart'); });
+    if (restarts && !window.confirm('Restart this session with the new settings? The conversation is resumed; a turn in progress is stopped.')) return;
+    ui.busy = true; ui.msg = restarts ? 'Restarting…' : 'Working…'; render();
+    var oldId = ui.id;
+    api('/api/sessions/' + encodeURIComponent(oldId) + '/core-four/control', { method: 'POST', body: JSON.stringify(change) })
+      .then(function (r) {
+        ui.msg = 'Done: ' + (r.done || []).join(', ');
+        if (r.replaced) { ui.msg += ' · ' + r.command; return swapTo(oldId, r); }
+        if (r.view) ui.data = r.view;
+        return null;
+      })
+      .catch(function (e) { ui.msg = e.message; })
+      .then(function () { ui.busy = false; render(); });
+  }
+  // After a restart: close the old terminal tab, open the new one, keep the panel on it.
+  function swapTo(oldId, info) {
+    if (typeof detachTerminal === 'function' && state.open.has(oldId)) detachTerminal(oldId);
+    ui.id = info.id; ui.detail = {}; ui.variant = null;
+    return Promise.resolve(typeof refresh === 'function' ? refresh() : null).then(function () {
+      if (typeof openTerminal === 'function') openTerminal(info.id, info.title, info.kind);
+      return load();
+    });
   }
 
   // ia3-1's dumps: this tab as markdown (copy or download), or all four files (GET …/core-four/dump).
@@ -219,26 +269,36 @@
     return t;
   }
   function section(title) { var h = el('h3', 'cf-h', title); body.appendChild(h); return h; }
-  function noCapture(d) {
-    var p = el('div', 'cf-note');
-    p.appendChild(el('p', null, d.capturing === false && d.kind === 'claude'
-      ? 'Not captured: this session started before capture was on. Restart it to see the exact prompt and tools (the conversation is kept).'
-      : 'Nothing captured for this session.'));
-    var s = (state.sessions || []).find(function (x) { return x.id === ui.id; });
-    if (d.kind === 'claude' && !isBuild(s)) p.appendChild(button('Restart to capture', function () { relaunch({ restart: true }); }));
-    body.appendChild(p);
-  }
   function button(label, fn, cls) {
     var b = el('button', 'cf-btn' + (cls ? ' ' + cls : ''), label);
     b.disabled = ui.busy;
     b.addEventListener('click', fn);
     return b;
   }
+  function select(label, values, current, onChange, keepLabel) {
+    var wrap = el('label', 'cf-select');
+    if (label) wrap.appendChild(el('span', null, label));
+    var sel = el('select');
+    sel.appendChild(el('option', null, keepLabel || '(keep)')).value = '';
+    values.forEach(function (v) { var o = sel.appendChild(el('option', null, v)); o.value = v; if (v === current) o.selected = true; });
+    sel.addEventListener('change', function () { onChange(sel.value || null); });
+    wrap.appendChild(sel);
+    return wrap;
+  }
+  function noCapture(d, s) {
+    var p = el('div', 'cf-note');
+    p.appendChild(el('p', null, d.capturing === false && anyRestart(d)
+      ? 'Not captured: this session started before capture was on. Restart it to see the exact prompt and tools (the conversation is kept).'
+      : 'Nothing captured for this session.'));
+    if (d.capturing === false && anyRestart(d) && s && s.alive && !isBuild(s)) p.appendChild(button('Restart to capture', function () { control({ restart: true }, d); }));
+    body.appendChild(p);
+  }
 
-  // Context: what is in the window, and what each reply cost.
-  function renderContext(d) {
+  // ---- Context: what is in the window, and what each reply cost ----
+  function renderContext(d, s) {
     var t = d.transcript, c = d.capture;
-    if (!t && !c) { body.appendChild(el('p', 'cf-dim', 'No transcript yet.')); return; }
+    if (d.error) body.appendChild(el('p', 'cf-dim', d.error));
+    if (!t && !c) { body.appendChild(el('p', 'cf-dim', 'No transcript yet.')); }
     if (t) {
       var ctx = el('span', 'cf-inline');
       ctx.appendChild(bar(t.context.pct));
@@ -246,10 +306,10 @@
       body.appendChild(kv([
         ['context', ctx],
         ['tokens', 'in ' + k(t.totals.in) + ' · out ' + k(t.totals.out) + ' · cache read ' + k(t.totals.cache_read) + ' · cache write ' + k(t.totals.cache_write)],
-        ['cost', usd(t.totals.cost_usd) + (isOpencode(d) ? ' (opencode, at the provider\'s real price)' : ' at API list prices (notional on the subscription)')],
+        ['cost', usd(t.totals.cost_usd) + ' ' + (t.totals.cost_is ? '(' + t.totals.cost_is + ')' : 'at API list prices (notional on the subscription)')],
         ['replies', t.totals.messages + ' · tool calls ' + t.tool_calls + (t.tool_errors ? ' (' + t.tool_errors + ' failed)' : '')],
         c ? ['requests', c.count + ' captured' + (c.tps ? ' · ' + c.tps + ' tok/s avg' : '') + (c.last && c.last.ttft_ms != null ? ' · first token ' + (c.last.ttft_ms / 1000).toFixed(1) + ' s' : '')] : null,
-        ['compactions', t.compactions.length ? t.compactions.map(function (x) { return time(x.at) + ' ' + x.trigger + ' ' + k(x.pre) + '→' + k(x.post); }).join(' · ') : 'none'],
+        ['compactions', t.compactions.length ? t.compactions.map(function (x) { return time(x.at) + ' ' + x.trigger + (x.pre != null ? ' ' + k(x.pre) + '→' + k(x.post) : ''); }).join(' · ') : 'none'],
       ]));
     }
     // What fills the window, from the newest request's size: system prompt, tools, messages.
@@ -264,19 +324,17 @@
         body.appendChild(kv(parts.map(function (p) { return [p[0], '≈' + k(Math.round(c.last.context * p[1] / total)) + ' tokens (' + Math.round(100 * p[1] / total) + '%)']; })));
       }
     }
-    var s = (state.sessions || []).find(function (x) { return x.id === ui.id; });
-    if (s && s.alive && (d.kind === 'claude' || isOpencode(d))) {
-      section('Control');
+    if (can(d, 'compact') && s && s.alive && !isBuild(s) && d.capturing !== undefined) {
+      controlSection(d, 'compact', 'Compact');
       var row = el('div', 'cf-row');
       var focus = el('input', 'cf-input');
-      focus.placeholder = 'optional: what the summary should keep';
+      focus.placeholder = d.harness === 'opencode' ? 'opencode compacts on its own terms (no focus text)' : 'optional: what the summary should keep';
+      focus.disabled = d.harness === 'opencode';
       row.appendChild(focus);
       var ok = waiting(ui.id);
-      if (isOpencode(d)) focus.placeholder = 'opencode compacts on its own terms (no focus text)';
       var b = button('Compact now', function () {
-        if (isOpencode(d)) { live({ compact: true }); return; }
-        var text = '/compact' + (focus.value.trim() ? ' ' + focus.value.trim().replace(/[\r\n]+/g, ' ') : '');
-        type(text);
+        var f = focus.value.trim().replace(/[\r\n]+/g, ' ');
+        control({ compact: f || true }, d);
       });
       b.disabled = ui.busy || !ok;
       row.appendChild(b);
@@ -297,162 +355,142 @@
     }
   }
 
-  // Model: what ran, and a restart to change it.
+  // ---- Model: what ran, and the tier / model / effort / agent / cap / permission controls ----
   function renderModel(d, s) {
     var t = d.transcript, c = d.capture, last = c && c.last;
+    var model = (last && last.model) || (t && (t.last_model || t.model));
     body.appendChild(kv([
-      ['model', shortModel((last && last.model) || (t && t.model)) + ((last && last.model) || (t && t.model) ? '  (' + ((last && last.model) || t.model) + ')' : '')],
+      ['model', shortModel(model) + (model ? '  (' + model + ')' : '')],
       ['effort', last ? last.effort || 'not sent' : 'unknown (not captured)'],
       ['thinking', last ? last.thinking || 'off' : 'unknown'],
-      ['speed', c && c.tps ? c.tps + ' output tokens/s average' : '—'],
+      ['output cap', last && last.max_tokens ? k(last.max_tokens) + ' tokens' : '—'],
+      ['speed', c && c.tps ? c.tps + ' output tokens/s average' : (t && t.tps ? t.tps + ' output tokens/s' : '—')],
+      ['harness', d.harness || d.kind || '—'],
       ['command', d.command || '—'],
     ]));
     if (c && c.variants.length > 1) {
       section('Models by agent');
-      body.appendChild(kv(c.variants.map(function (v) { return [v.tools + ' tools', shortModel(v.model) + ' · ' + v.count + ' requests · ' + (v.preview || '').slice(0, 70)]; })));
+      body.appendChild(kv(c.variants.map(function (v) { return [(v.agent || v.tools + ' tools'), shortModel(v.model) + ' · ' + v.count + ' requests · ' + (v.preview || '').slice(0, 70)]; })));
     }
-    if (isOpencode(d)) { renderOpencodeModel(d, s); return; }
     if (!controllable(d, s)) return;
-    section('Change (restarts Claude Code, keeps the conversation)');
-    var pick = { model: null, effort: null, permissionMode: null };
-    var grid = tierGrid('claude', function (t) { pick.model = t.model; });
-    body.appendChild(grid);
-    var row = el('div', 'cf-row');
-    row.appendChild(select('effort', EFFORTS, function (v) { pick.effort = v; }));
-    row.appendChild(select('permission mode', MODES, function (v) { pick.permissionMode = v; }));
-    row.appendChild(button('Restart with these', function () {
-      var change = {};
-      Object.keys(pick).forEach(function (key) { if (pick[key]) change[key] = pick[key]; });
-      if (!Object.keys(change).length) { ui.msg = 'Pick a model, effort or permission mode first.'; render(); return; }
-      relaunch(change);
-    }, 'primary'));
-    body.appendChild(row);
-    body.appendChild(el('p', 'cf-dim', 'Why a restart: Claude Code\'s own /model and /effort also change your default for every new session.'));
+    var st = ui.stack || {};
+    var cur = changeOf(d);
+    changeLine(d);
+
+    if (can(d, 'tier')) {
+      controlSection(d, 'tier', 'Tiers');
+      body.appendChild(tierGrid(d.harness, function (tier) { control({ tier: tier.alias }, d); }, cur.tier));
+    }
+
+    if (can(d, 'model') || can(d, 'effort')) {
+      controlSection(d, 'model', 'Any model and effort');
+      var row = el('div', 'cf-row');
+      var models = st.models || [];
+      var msel;
+      if (models.length) {
+        msel = el('select', 'cf-input');
+        models.slice().sort(function (a, b) { return a.model.localeCompare(b.model); }).forEach(function (m) {
+          var o = el('option', null, m.model + (m.cost_in != null ? ' · $' + m.cost_in + '/$' + m.cost_out : '') + (m.context ? ' · ' + k(m.context) : ''));
+          o.value = m.model;
+          if (m.model === (cur.model || model)) o.selected = true;
+          msel.appendChild(o);
+        });
+      } else {
+        // No model list from the harness: type one, with the stack's models as suggestions.
+        msel = el('input', 'cf-input');
+        msel.placeholder = d.harness === 'opencode' ? 'provider/model' : 'haiku, sonnet, opus or a full model id';
+        msel.value = cur.model || '';
+        var dl = el('datalist');
+        dl.id = 'cf-models-' + d.harness;
+        var names = tiersOf(d.harness).map(function (x) { return x.model; });
+        if (d.harness === 'claude') names = names.concat(CLAUDE_MODELS);
+        names.filter(function (x, i) { return names.indexOf(x) === i; }).forEach(function (m) { dl.appendChild(el('option')).value = m; });
+        body.appendChild(dl);
+        msel.setAttribute('list', dl.id);
+      }
+      var vsel = el('select', 'cf-input');
+      var fillEfforts = function () {
+        vsel.textContent = '';
+        vsel.appendChild(el('option', null, '(default effort)')).value = '';
+        var m = models.find(function (x) { return x.model === msel.value; });
+        var tierHit = tiersOf(d.harness).find(function (x) { return x.model === msel.value && x.variants && x.variants.length; });
+        var list = (m && m.variants && m.variants.length ? m.variants : tierHit ? tierHit.variants : d.harness === 'claude' ? EFFORTS : []);
+        list.forEach(function (v) { var o = vsel.appendChild(el('option', null, v)); o.value = v; if (v === cur.effort) o.selected = true; });
+      };
+      msel.addEventListener('change', fillEfforts);
+      fillEfforts();
+      row.appendChild(msel);
+      if (can(d, 'effort')) row.appendChild(vsel);
+      row.appendChild(button('Use', function () {
+        var ch = {};
+        if (msel.value.trim()) ch.model = msel.value.trim();
+        if (can(d, 'effort')) ch.effort = vsel.value || null;
+        control(ch, d);
+      }, 'primary'));
+      body.appendChild(row);
+      if (st.models === undefined && d.harness === 'opencode') body.appendChild(el('p', 'cf-dim', 'Loading the model list…'));
+    }
+
+    if (can(d, 'maxTokens')) {
+      controlSection(d, 'maxTokens', 'Output cap per reply (tokens)');
+      var mrow = el('div', 'cf-row');
+      var mt = el('input', 'cf-input');
+      mt.type = 'number'; mt.min = '256'; mt.placeholder = 'none';
+      mt.value = cur.maxTokens || '';
+      mrow.appendChild(mt);
+      mrow.appendChild(button('Set', function () { control({ maxTokens: mt.value ? Number(mt.value) : null }, d); }));
+      body.appendChild(mrow);
+    }
+
+    if (can(d, 'agent')) {
+      controlSection(d, 'agent', 'Agent (its own prompt, tools and permissions)');
+      var arow = el('div', 'cf-row');
+      var active = cur.agent || (t && t.agent);
+      if (st.agents && st.agents.length) {
+        st.agents.forEach(function (a) {
+          var b = button(a.name, function () { control({ agent: a.name }, d); }, active === a.name ? 'primary' : '');
+          b.title = a.description || '';
+          arow.appendChild(b);
+        });
+      } else {
+        var ain = el('input', 'cf-input');
+        ain.placeholder = 'an agent name (e.g. one from .claude/agents)';
+        ain.value = cur.agent || '';
+        arow.appendChild(ain);
+        arow.appendChild(button('Use', function () { control({ agent: ain.value.trim() || null }, d); }));
+      }
+      if (cur.agent) arow.appendChild(button('Default agent', function () { control({ agent: null }, d); }));
+      body.appendChild(arow);
+    }
+
+    if (can(d, 'permissionMode')) {
+      controlSection(d, 'permissionMode', 'Permission mode');
+      var prow = el('div', 'cf-row');
+      var pick = null;
+      prow.appendChild(select(null, MODES, cur.permissionMode, function (v) { pick = v; }));
+      prow.appendChild(button('Use', function () { if (pick) control({ permissionMode: pick }, d); }));
+      body.appendChild(prow);
+    }
+    body.appendChild(el('p', 'cf-dim', d.harness === 'opencode'
+      ? 'Live changes take effect from the next message. opencode\'s own header keeps showing the model it picked; the footer here shows the model that answered.'
+      : 'Why a restart: Claude Code\'s own /model and /effort also change your default for every new session.'));
   }
   // The stack's tiers for one harness as buttons: label, perf, price, context, note (ia3-1's picker).
   function tierGrid(harness, onPick, activeAlias) {
     var grid = el('div', 'cf-tiers');
-    var tiers = ((ui.stack && ui.stack.tiers) || []).filter(function (t) { return t.harness === harness; });
-    if (!tiers.length && harness === 'claude') tiers = MODELS.map(function (m) { return { label: m.label, model: m.alias, note: m.note, name: m.label, price: m.price, ctx: m.ctx }; });
+    var tiers = tiersOf(harness);
+    if (!tiers.length) { grid.appendChild(el('p', 'cf-dim', 'No ' + harness + ' tiers in the model stack.')); return grid; }
     tiers.forEach(function (t) {
       var b = el('button', 'cf-tier' + (t.available === false ? ' off' : '') + (activeAlias && t.alias === activeAlias ? ' active' : ''));
-      b.disabled = t.available === false;
+      b.disabled = t.available === false || ui.busy;
       if (t.why) b.title = t.why;
       b.appendChild(el('strong', null, t.label + (t.perf != null ? ' · ' + t.perf + ' perf' : '')));
-      b.appendChild(el('span', null, t.price || ((t.cost_in != null ? '$' + t.cost_in + ' / $' + t.cost_out + ' per 1M' : 'price unknown') + ' · ' + (t.context ? k(t.context) + ' ctx' : '? ctx'))));
+      b.appendChild(el('span', null, (t.cost_in != null ? '$' + t.cost_in + ' / $' + t.cost_out + ' per 1M' : 'price unknown') + ' · ' + (t.context ? k(t.context) + ' ctx' : '? ctx')));
       b.appendChild(el('span', 'cf-dim', (t.name || t.model) + (t.thinking ? ' · thinking ' + t.thinking : '') + (t.maxTokens ? ' · max ' + k(t.maxTokens) + ' out' : '') + (t.default ? ' · default' : '') + (t.note ? ' — ' + t.note : '') + (t.available === false ? ' (' + (t.why || 'not available here') + ')' : '')));
-      b.addEventListener('click', function () {
-        onPick(t);
-        Array.prototype.forEach.call(grid.children, function (x) { x.classList.toggle('active', x === b); });
-      });
+      b.addEventListener('click', function () { onPick(t); });
       grid.appendChild(b);
     });
     return grid;
-  }
-
-  // opencode: steer the session live (lib/coreFourOpencode.ts): the Jarvis plugin applies the
-  // steer to every new message — model and effort, agent, appended prompt, tools on/off.
-  function steerOf(d) { return (d && d.steer) || {}; }
-  function opencodeReady(d, s) {
-    if (!s || !s.alive) return false;
-    if (isBuild(s)) { body.appendChild(el('p', 'cf-note', 'This is a Build run: view only.')); return false; }
-    if (!d.capturing) { body.appendChild(el('p', 'cf-note', 'Started without the Jarvis plugin (before this existed, or TERMHUB_CORE_FOUR=off): start a new opencode session to steer it.')); return false; }
-    return true;
-  }
-  function steerLine(d) {
-    var st = steerOf(d), keys = Object.keys(st);
-    var row = el('div', 'cf-row');
-    row.appendChild(el('span', keys.length ? 'cf-msg' : 'cf-dim', keys.length
-      ? 'Steering every new message: ' + keys.map(function (k) { return k === 'appendPrompt' ? 'appended prompt' : k === 'systemPrompt' ? 'own system prompt (' + st.systemPrompt.length + ' chars)' : k === 'maxTokens' ? 'output cap ' + st.maxTokens : k === 'tools' ? 'tools ' + Object.keys(st.tools).filter(function (n) { return st.tools[n] === false; }).map(function (n) { return '−' + n; }).join(' ') : k + ' ' + st[k]; }).join(' · ')
-      : 'Not steered: opencode uses its own model, agent, prompt and tools.'));
-    if (keys.length) row.appendChild(button('Clear', function () { live({ clear: true }); }));
-    body.appendChild(row);
-  }
-  function renderOpencodeModel(d, s) {
-    if (!opencodeReady(d, s)) return;
-    var st = ui.stack || {};
-    steerLine(d);
-    section('Tiers');
-    body.appendChild(tierGrid('opencode', function (t) { live({ tier: t.alias }); }, steerOf(d).tier));
-    var mrow = el('div', 'cf-row');
-    mrow.appendChild(el('span', 'cf-dim', 'Output cap per reply (tokens)'));
-    var mt = el('input', 'cf-input');
-    mt.type = 'number'; mt.min = '256'; mt.placeholder = 'none';
-    mt.value = steerOf(d).maxTokens || '';
-    mrow.appendChild(mt);
-    mrow.appendChild(button('Set', function () { live({ maxTokens: mt.value ? Number(mt.value) : null }); }));
-    body.appendChild(mrow);
-    section('Any model');
-    var row = el('div', 'cf-row');
-    var models = st.models || [];
-    var msel = el('select', 'cf-input');
-    var cur = steerOf(d).model || (d.transcript && d.transcript.model);
-    models.slice().sort(function (a, b) { return a.model.localeCompare(b.model); }).forEach(function (m) {
-      var o = el('option', null, m.model + (m.cost_in != null ? ' · $' + m.cost_in + '/$' + m.cost_out : '') + (m.context ? ' · ' + k(m.context) : ''));
-      o.value = m.model;
-      if (m.model === cur) o.selected = true;
-      msel.appendChild(o);
-    });
-    var vsel = el('select', 'cf-input');
-    var fillVariants = function () {
-      vsel.textContent = '';
-      vsel.appendChild(el('option', null, '(default effort)')).value = '';
-      var m = models.find(function (x) { return x.model === msel.value; });
-      ((m && m.variants) || []).forEach(function (v) { var o = vsel.appendChild(el('option', null, v)); o.value = v; if (v === steerOf(d).variant) o.selected = true; });
-    };
-    msel.addEventListener('change', fillVariants);
-    fillVariants();
-    row.appendChild(msel);
-    row.appendChild(vsel);
-    row.appendChild(button('Use', function () { live({ model: msel.value, variant: vsel.value || null }); }, 'primary'));
-    body.appendChild(row);
-    if (!models.length) body.appendChild(el('p', 'cf-dim', 'Loading the model list…'));
-    if (st.agents && st.agents.length) {
-      section('Agent (its own prompt, tools and permissions)');
-      var arow = el('div', 'cf-row');
-      st.agents.forEach(function (a) {
-        var on = (steerOf(d).agent || (d.transcript && d.transcript.agent)) === a.name;
-        var b = button(a.name, function () { live({ agent: a.name }); }, on ? 'primary' : '');
-        b.title = a.description || '';
-        arow.appendChild(b);
-      });
-      body.appendChild(arow);
-    }
-    body.appendChild(el('p', 'cf-dim', 'Takes effect from the next message, without a restart. opencode\'s own header keeps showing the model it picked; the footer here shows the model that answered.'));
-  }
-
-  function live(change) {
-    ui.busy = true; ui.msg = 'Working…'; render();
-    api('/api/sessions/' + encodeURIComponent(ui.id) + '/core-four/live', { method: 'POST', body: JSON.stringify(change) })
-      .then(function (r) { ui.msg = 'Done: ' + r.done.join(', '); if (r.view) ui.data = r.view; })
-      .catch(function (e) { ui.msg = e.message; })
-      .then(function () { ui.busy = false; render(); });
-  }
-  // After a restart: close the old terminal tab, open the new one, keep the panel on it.
-  function swapTo(oldId, info) {
-    if (typeof detachTerminal === 'function' && state.open.has(oldId)) detachTerminal(oldId);
-    ui.id = info.id; ui.detail = {}; ui.variant = null;
-    return Promise.resolve(typeof refresh === 'function' ? refresh() : null).then(function () {
-      if (typeof openTerminal === 'function') openTerminal(info.id, info.title, info.kind);
-      return load();
-    });
-  }
-
-  function select(label, values, onChange) {
-    var wrap = el('label', 'cf-select');
-    wrap.appendChild(el('span', null, label));
-    var sel = el('select');
-    sel.appendChild(el('option', null, '(keep)')).value = '';
-    values.forEach(function (v) { sel.appendChild(el('option', null, v)).value = v; });
-    sel.addEventListener('change', function () { onChange(sel.value || null); });
-    wrap.appendChild(sel);
-    return wrap;
-  }
-  function controllable(d, s) {
-    if (isOpencode(d)) return false;
-    if (!s || !s.alive || d.kind !== 'claude' || !d.agentSessionId) return false;
-    if (isBuild(s)) { body.appendChild(el('p', 'cf-note', 'This is a Build run: view only. Its model, prompt and tools come from its profile (PA → Agents).')); return false; }
-    return true;
   }
 
   function variantPicker(c) {
@@ -475,10 +513,10 @@
     });
   }
 
-  // Prompt: the system prompt verbatim, and an appended prompt to change it.
+  // ---- Prompt: the system prompt verbatim; an own prompt instead of the harness's, text appended to it ----
   function renderPrompt(d, s) {
     var c = d.capture;
-    if (!c || !c.variants.length) noCapture(d);
+    if (!c || !c.variants.length) noCapture(d, s);
     else {
       var row = el('div', 'cf-row');
       row.appendChild(variantPicker(c));
@@ -487,46 +525,41 @@
       body.appendChild(row);
       if (!v) { loadVariant(ui.variant); body.appendChild(el('p', 'cf-dim', 'Loading…')); }
       else {
-        body.appendChild(el('p', 'cf-dim', v.system_chars.toLocaleString() + ' characters · ≈' + k(v.system_tokens_est) + ' tokens · exactly as sent on the latest request of this agent'));
+        body.appendChild(el('p', 'cf-dim', v.system_chars.toLocaleString() + ' characters · ≈' + k(v.system_tokens_est) + ' tokens · exactly as sent on the latest request of this agent' + (v.prompt_mode ? ' · ' + v.prompt_mode : '')));
         body.appendChild(el('pre', 'cf-pre', v.system));
       }
     }
-    if (isOpencode(d)) {
-      if (!opencodeReady(d, s)) return;
-      section('Replace the whole system prompt (live, from the next model call)');
-      steerLine(d);
+    if (!controllable(d, s)) return;
+    var cur = changeOf(d);
+    if (can(d, 'systemPrompt')) {
+      controlSection(d, 'systemPrompt', 'Replace the whole system prompt');
       var sta = el('textarea', 'cf-textarea');
-      sta.value = steerOf(d).systemPrompt || '';
-      sta.placeholder = 'Your own system prompt instead of opencode\'s (ia3-1\'s --system-prompt). The main agent only; title and compaction calls keep theirs. Empty = opencode\'s own.';
+      sta.value = cur.systemPrompt || '';
+      sta.placeholder = 'Your own system prompt instead of the harness\'s (ia3-1\'s --system-prompt). The main agent only; helper calls keep theirs. Empty = the harness\'s own.';
       body.appendChild(sta);
       var srow = el('div', 'cf-row');
-      srow.appendChild(button('Apply', function () { live({ systemPrompt: sta.value || null }); }, 'primary'));
-      if (steerOf(d).systemPrompt) srow.appendChild(button('Back to opencode\'s prompt', function () { live({ systemPrompt: null }); }));
+      srow.appendChild(button('Apply', function () { control({ systemPrompt: sta.value || null }, d); }, 'primary'));
+      if (cur.systemPrompt) srow.appendChild(button('Back to the harness\'s prompt', function () { control({ systemPrompt: null }, d); }));
       body.appendChild(srow);
-      section('Append to the system prompt (live, from the next message)');
-      var ota = el('textarea', 'cf-textarea');
-      ota.value = steerOf(d).appendPrompt || '';
-      ota.placeholder = 'Text added after opencode\'s own prompt on every new message. Empty = none.';
-      body.appendChild(ota);
-      body.appendChild(button('Apply', function () { live({ appendPrompt: ota.value || null }); }, 'primary'));
-      return;
     }
-    if (!controllable(d, s)) return;
-    section('Append to the system prompt (restarts, keeps the conversation)');
-    var ta = el('textarea', 'cf-textarea');
-    ta.placeholder = 'Text added after Claude Code\'s own prompt. Empty = remove what was appended.';
-    body.appendChild(ta);
-    body.appendChild(button('Restart with this appended prompt', function () { relaunch({ appendPrompt: ta.value }); }, 'primary'));
+    if (can(d, 'appendPrompt')) {
+      controlSection(d, 'appendPrompt', 'Append to the system prompt');
+      var ota = el('textarea', 'cf-textarea');
+      ota.value = cur.appendPrompt || '';
+      ota.placeholder = 'Text added after the system prompt (yours, or the harness\'s own). Empty = none.';
+      body.appendChild(ota);
+      body.appendChild(button('Apply', function () { control({ appendPrompt: ota.value || null }, d); }, 'primary'));
+    }
   }
 
-  // Tools: the list the model was offered, as TypeScript, and which were used.
+  // ---- Tools: the list the model was offered, as TypeScript, which were used, and on/off ----
   function renderTools(d, s) {
-    var c = d.capture, t = d.transcript;
-    if (!c || !c.variants.length) noCapture(d);
+    var c = d.capture, t = d.transcript, v = null;
+    if (!c || !c.variants.length) noCapture(d, s);
     else {
       var row = el('div', 'cf-row');
       row.appendChild(variantPicker(c));
-      var v = ui.detail[ui.variant];
+      v = ui.detail[ui.variant];
       if (v) row.appendChild(copyButton(v.tools_ts));
       body.appendChild(row);
       if (!v) { loadVariant(ui.variant); body.appendChild(el('p', 'cf-dim', 'Loading…')); }
@@ -545,73 +578,35 @@
       section('Used (from the transcript)');
       body.appendChild(kv(Object.keys(t.tools).map(function (n) { return [n, '×' + t.tools[n]]; })));
     }
-    if (isOpencode(d)) {
-      if (!opencodeReady(d, s) || !v) return;
-      section('Tools on/off (live, from the next message)');
-      var off = (steerOf(d).tools) || {};
-      var all = v.tool_names.concat(Object.keys(off).filter(function (n) { return v.tool_names.indexOf(n) < 0; }));
-      var boxes = el('div', 'cf-chips');
-      var state2 = {};
-      all.forEach(function (n) {
-        var lab = el('label', 'cf-chip');
-        var cb = el('input');
-        cb.type = 'checkbox';
-        cb.checked = off[n] !== false;
-        state2[n] = cb;
-        lab.appendChild(cb);
-        lab.appendChild(document.createTextNode(' ' + n));
-        boxes.appendChild(lab);
-      });
-      body.appendChild(boxes);
-      body.appendChild(button('Apply', function () {
-        var t = {};
-        Object.keys(state2).forEach(function (n) { if (!state2[n].checked) t[n] = false; });
-        live({ tools: Object.keys(t).length ? t : null });
-      }, 'primary'));
-      return;
-    }
-    if (!controllable(d, s)) return;
-    section('Change the tool set (restarts, keeps the conversation)');
-    var r1 = el('div', 'cf-row');
-    var builtins = el('input', 'cf-input');
-    builtins.placeholder = 'built-in tools: default, or e.g. Bash,Read,Edit (empty box = keep)';
-    r1.appendChild(builtins);
-    body.appendChild(r1);
+    if (!can(d, 'tools') || !controllable(d, s)) return;
+    controlSection(d, 'tools', 'Tools on/off');
+    var off = changeOf(d).tools || {};
+    var offered = v ? v.tool_names : [];
+    var all = offered.concat(Object.keys(off).filter(function (n) { return offered.indexOf(n) < 0; }));
+    var boxes = el('div', 'cf-chips');
+    var checks = {};
+    all.forEach(function (n) {
+      var lab = el('label', 'cf-chip');
+      var cb = el('input');
+      cb.type = 'checkbox';
+      cb.checked = off[n] !== false;
+      checks[n] = cb;
+      lab.appendChild(cb);
+      lab.appendChild(document.createTextNode(' ' + n));
+      boxes.appendChild(lab);
+    });
+    body.appendChild(boxes);
+    var more = el('input', 'cf-input');
+    more.placeholder = d.harness === 'claude' ? 'more to switch off, comma-separated: e.g. WebFetch, Bash(rm:*)' : 'more to switch off, comma-separated tool names';
     var r2 = el('div', 'cf-row');
-    var deny = el('input', 'cf-input');
-    deny.placeholder = 'deny rules, comma-separated: e.g. WebFetch, Bash(rm:*)';
-    r2.appendChild(deny);
+    r2.appendChild(more);
     body.appendChild(r2);
-    body.appendChild(button('Restart with this tool set', function () {
-      var change = {};
-      if (builtins.value.trim()) change.tools = builtins.value.trim().replace(/\s+/g, '');
-      if (deny.value.trim()) change.disallowedTools = deny.value.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
-      if (!Object.keys(change).length) { ui.msg = 'Fill in at least one box.'; render(); return; }
-      relaunch(change);
+    body.appendChild(button('Apply', function () {
+      var map = {};
+      Object.keys(checks).forEach(function (n) { if (!checks[n].checked) map[n] = false; });
+      more.value.split(',').map(function (x) { return x.trim(); }).filter(Boolean).forEach(function (n) { map[n] = false; });
+      control({ tools: Object.keys(map).length ? map : null }, d);
     }, 'primary'));
-  }
-
-  function type(text) {
-    ui.busy = true; render();
-    api('/api/sessions/' + encodeURIComponent(ui.id) + '/input', { method: 'POST', body: JSON.stringify({ data: text }) })
-      .then(function () { ui.msg = 'Sent ' + text; })
-      .catch(function (e) { ui.msg = e.message; })
-      .then(function () { ui.busy = false; render(); });
-  }
-
-  function relaunch(change) {
-    var s = (state.sessions || []).find(function (x) { return x.id === ui.id; });
-    if (!s) return;
-    if (!window.confirm('Restart this Claude session with the new settings? The conversation is resumed; a turn in progress is stopped.')) return;
-    ui.busy = true; ui.msg = 'Restarting…'; render();
-    var oldId = ui.id;
-    api('/api/sessions/' + encodeURIComponent(oldId) + '/core-four/relaunch', { method: 'POST', body: JSON.stringify(change) })
-      .then(function (info) {
-        ui.msg = 'Restarted: ' + info.command;
-        return swapTo(oldId, info);
-      })
-      .catch(function (e) { ui.msg = e.message; })
-      .then(function () { ui.busy = false; render(); });
   }
 
   document.addEventListener('keydown', function (e) { if (ui.open && e.key === 'Escape') closePanel(); });

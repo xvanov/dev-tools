@@ -1,4 +1,4 @@
-// Jarvis core four, opencode side (docs/native/CORE-FOUR.md; termhub/lib/coreFourOpencode.ts).
+// Jarvis core four, opencode side (docs/native/CORE-FOUR.md; termhub/lib/coreFour/harness/opencode.ts).
 //
 // An opencode plugin termhub loads into every opencode session it starts, through
 // OPENCODE_CONFIG_CONTENT={"plugin":["file://…/jarvis-core-four.js"]} plus JARVIS_CF_URL (the
@@ -9,12 +9,14 @@
 // and then `chat.params` (agent, model, reasoning options); the pair is sent as one record. Fire and
 // forget: a capture must never slow or break the agent.
 //
-// Control: the session's *steer* (GET …/_steer, set from the core-four panel or by Build at launch) is
-// applied with no restart (verified on opencode 1.18.15):
-//   chat.message   each new user message: model, effort variant, agent, appended system text, tools on/off
+// Control: the session's *steer* — its core-four Change (GET …/_steer, set through POST
+// /api/sessions/:id/core-four/control from the panel, or by Build at launch) — is applied with no restart
+// (verified on opencode 1.18.15):
+//   chat.message   each new user message: model, effort (opencode's variant), agent, appended system text, tools on/off
 //   system.transform  every call of the main agent: `systemPrompt` replaces opencode's whole prompt
 //                  (ia3-1's `--system-prompt`). Helper calls (title, compaction) keep theirs: the hook is
-//                  not told the agent, so they are known by their fixed opening line.
+//                  not told the agent, so they are known by their fixed opening line (HELPER below;
+//                  sessiond knows the same calls by agent name, lib/coreFour/capture.ts HELPER).
 //   chat.params    every call: `maxTokens` caps the reply's output (ia3-1's per-tier maxTokens), so a
 //                  spend-capped key is never reserved for a model's full output.
 // The TUI's own header still shows the model it thinks it is using; the core-four footer shows the one
@@ -96,7 +98,8 @@ export const JarvisCoreFour = async () => {
         const i = s.model.indexOf('/');
         m.model = { providerID: s.model.slice(0, i), modelID: s.model.slice(i + 1) };
       }
-      if (s.variant) m.variant = s.variant;
+      const effort = s.effort || s.variant; // `variant`: what a sessiond before D37 sent
+      if (effort) m.variant = effort;
       if (s.agent) m.agent = s.agent;
       if (s.appendPrompt && !s.systemPrompt) m.system = m.system ? `${m.system}\n\n${s.appendPrompt}` : s.appendPrompt;
       if (s.tools && typeof s.tools === 'object') m.tools = { ...(m.tools || {}), ...s.tools };

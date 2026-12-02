@@ -39,25 +39,28 @@ other machines to maintain.
   (fill, per-reply tokens and cost, compactions, what fills the window), **Model**, **Prompt** (the system
   prompt exactly as sent) and **Tools** (the offered tools as TypeScript declarations, the used ones
   marked). The prompt and tools come from a pass-through proxy in `sessiond`: a Claude session termhub
-  starts gets `ANTHROPIC_BASE_URL=http://127.0.0.1:<sessiond port>/cf/<session id>`. Changing the model,
-  effort, permission mode, an appended prompt or the tool set restarts Claude Code with new flags and
-  resumes the same conversation (its own `/model` and `/effort` would also change your default for
-  every new session); `/compact` is typed live while the agent waits on you. A Build run's terminal is
-  view-only. `TERMHUB_CORE_FOUR=off` turns the proxy off.
+  starts gets `ANTHROPIC_BASE_URL=http://127.0.0.1:<sessiond port>/cf/<session id>/anthropic`. Both harnesses
+  take the same changes, from the same panel (`POST /api/sessions/:id/core-four/control`): a tier, any model
+  and effort, an agent, your own system prompt, text appended to it, an output cap per reply, tools on/off,
+  and (Claude only) the permission mode. Claude Code takes them by restarting with new flags and resuming
+  the same conversation (its own `/model` and `/effort` would also change your default for every new
+  session); `/compact` is typed live while the agent waits on you. Each control says whether it applies
+  live or restarts. A Build run's terminal is view-only. `TERMHUB_CORE_FOUR=off` turns the proxy off.
   **opencode sessions** get the same footer and panel, with real provider costs. termhub loads the
   Jarvis plugin (`opencode/jarvis-core-four.js`) into each opencode session it starts: it sends the exact
-  system prompt, and applies the session's *steer* from the panel — a tier, or any model and effort; the
-  agent; your own system prompt in place of opencode's, or text appended to it; an output cap per reply;
-  tools on/off — live, no restart. (opencode's own `/api/session/:id/model` is not enough: its screen
-  sends its own model with every message.) Compaction is opencode's own command. The plugin also gives
-  the agent a `core_four` tool (ia3-1's): it writes its own four to a folder.
+  system prompt, and applies the session's changes from the panel (its *steer*) — live, no restart. (opencode's
+  own `/api/session/:id/model` is not enough: its screen sends its own model with every message.) The steer is
+  kept in the session's archive entry, so it survives a sessiond restart and a restore. Compaction is
+  opencode's own command. The plugin also gives the agent a `core_four` tool (ia3-1's): it writes its own
+  four to a folder.
   The **model stack** (`model-stack.json`) is ia3-1's: eleven OpenRouter tiers from SOTA (S+) to LIGHT
   (C), plus Claude Code tiers on the subscription, each with perf, price, context, thinking level and
   output cap (price and context from opencode's registry). An opencode session started without `-m`
   starts on the stack's `default` tier; the footer names the tier, not the brand (`(not in stack)`
   otherwise). OpenRouter needs a key: termhub passes `OPENROUTER_KEY` from the repo's `.env` to opencode
-  as `OPENROUTER_API_KEY`. A per-machine stack at `<data dir>/model-stack.json` wins; tiers are also
-  launch commands in the New terminal dialog.
+  as `OPENROUTER_API_KEY`. The stack's `equivalents` name the opencode model that stands in for each Claude
+  model (Build uses them for Claude subagents in opencode runs). A per-machine stack at
+  `<data dir>/model-stack.json` wins; tiers are also launch commands in the New terminal dialog.
   Every tab has **Copy / Download** of its file and **Download all four**: `context.md` (the
   conversation, condensed, with each reply's tokens, cost and running total), `model.md` (the stack,
   active tier marked), `system-prompt.md` (verbatim, with size and mode) and `tools.md` (TypeScript
@@ -582,7 +585,7 @@ All optional environment variables:
 | `TERMHUB_FRONT` | `node` | The front's runtime: `node` (`node front.js`) or `jarvisd` (the same front under the pinned Bun, `bun ../jarvisd/src/main.ts front`). Also read from `termhub/.env` or the repo's `.env`; the update scripts honour it. `node lib/launch.js` shows the plan |
 | `TERMHUB_PTYD` | unset (means ptyd) | `1` or unset: sessiond keeps its PTYs in ptyd. `0` is an error (node-pty was retired). Also read from `termhub/.env` or the repo's `.env`. `node lib/ptyHost.js` prints the decision |
 | `TERMHUB_BIND` | auto | Front bind address. Auto-detects the Tailscale IP (`tailscale ip -4`, else a 100.64.0.0/10 interface), falling back to `127.0.0.1`. On Windows the installer pins it to `127.0.0.1` (Tailscale Serve does the exposure). `sessiond` always binds loopback regardless. |
-| `TERMHUB_CORE_FOUR` | on | `off`: Claude sessions are not pointed at the core-four capture proxy (`lib/coreFour.ts`); the footer and Context tab still work from the transcript |
+| `TERMHUB_CORE_FOUR` | on | `off`: Claude sessions are not pointed at the core-four capture proxy and opencode sessions get no Jarvis plugin (`lib/coreFour/`); the footer and Context tab still work from the transcript (Claude) or opencode's API |
 | `TERMHUB_CF_UPSTREAM` | `ANTHROPIC_BASE_URL`, else `https://api.anthropic.com` | Where the capture proxy forwards to |
 | `TERMHUB_MACHINE` | hostname | Name shown in the UI |
 | `TERMHUB_SHELL` | `$SHELL` / `pwsh`→`powershell` | Shell to spawn |
@@ -626,12 +629,20 @@ On Linux set these with `systemctl --user edit termhub`; on Windows via `setx` +
 | `lib/exec.js` | `POST /api/exec`: runs one argv (no shell) with a cwd, timeout and output cap and returns `{code, stdout, stderr}` — how the personal assistant makes another machine do something without typing at a shell |
 | `lib/sessionEnv.js` | `POST /api/sessions {env?, unsetEnv?}`: variables set/removed on top of termhub's own environment for that session (and kept for its restore), answered with `envApplied: true` — how the personal assistant starts a run that may not push without push credentials |
 | `lib/sessionLinks.js` | `POST /api/sessions {links?}` / `PATCH {links?}`: the card, PA run, factory job, step, story and PR a session belongs to (ids only; anything else dropped, never a refusal), kept for its restore, returned in `GET /api/sessions` and shown as links in the sidebar; `/api/info` `features` has `session-links` |
-| `lib/coreFour.ts` | The core four of a Claude session: the transcript read incrementally (context fill, per-reply usage and cost, compactions, tools used), the `/cf/<id>` pass-through proxy that records each request's system prompt, tools, model, effort, usage and speed (kept in `<data dir>/core-four/<id>.json`, 30 days), tools rendered as TypeScript, and the restart-with-new-flags command |
-| `web/coreFour.js` | The core-four footer and panel |
-| `lib/coreFourOpencode.ts` | The core four of an opencode session from its own API (session totals with real cost, recent messages, the model registry, tools per model), recording the plugin's prompt captures, the steer, and the model stack |
+| `lib/coreFour/index.ts` | The core four (context, model, prompt, tools) of any agent session, one core for both harnesses (D37): `harnessFor(kind)`, the panel's view and the footer line, the control route (a Change applied live or by restart-and-resume), the dumps and the model stack |
+| `lib/coreFour/capture.ts` | The capture store: each model call's system prompt and tools (one variant per distinct pair), model, effort, usage and speed, kept in `<data dir>/core-four/<id>.json` (30 days) |
+| `lib/coreFour/proxy.ts` | The `/cf/<id>/<upstream>/` pass-through proxy; an upstream table (name → base URL and wire format) |
+| `lib/coreFour/wire/anthropic.ts` | The Anthropic Messages wire: request summary, streamed usage, Claude list prices and windows |
+| `lib/coreFour/toolsTs.ts` | Tools as TypeScript declarations |
+| `lib/coreFour/change.ts` | The one Change both harnesses take, parsed and checked |
+| `lib/coreFour/stack.ts` | The model stack: load and check `model-stack.json`, resolve prices and contexts, the default tier |
+| `lib/coreFour/render.ts`, `files.ts` | The four as markdown files (context.md, model.md, system-prompt.md, tools.md), for a live or closed session through its harness |
+| `lib/coreFour/harness/types.ts` | The Harness interface (`kind`, `controls`, `spawn`, `view`, `current`, `entries`, `apply`) and shared types |
+| `lib/coreFour/harness/claude.ts` | Claude Code: the transcript read incrementally, its entries, the proxy env, the Change as flags and env (restart + `--resume`) |
+| `lib/coreFour/harness/opencode.ts` | opencode: its API view (real cost), the model registry, `opencode export`, the plugin env, provider keys, the live steer, the default tier |
+| `web/coreFour.js` | The core-four footer and panel: one renderer, driven by the session's `controls` |
 | `opencode/jarvis-core-four.js` | The opencode plugin termhub loads (`OPENCODE_CONFIG_CONTENT`): sends each call's system prompt to `/cf/<id>/_record`, applies `/cf/<id>/_steer` (model, effort, agent, own or appended prompt, output cap, tools), and adds the `core_four` tool (`/cf/<id>/_dump`) |
-| `model-stack.json` | The model stack: tiers (harness claude or opencode, model, perf, thinking, maxTokens, note) and the default tier |
-| `lib/coreFourDump.ts` | The four as markdown files (context.md, model.md, system-prompt.md, tools.md) for any agent session, live or (opencode) after it closed |
+| `model-stack.json` | The model stack: tiers (harness claude or opencode, model, perf, thinking, maxTokens, note), the default tier and the Claude → opencode `equivalents` |
 | `lib/resources.js` | `GET /api/resources`: this machine's RAM (total minus available), swap, the disk under the home directory and NVIDIA GPU memory (`nvidia-smi`, cached 15 s), with the `warn`/`danger` levels the sidebar's resource strip turns amber/red at; a part that can't be read is `null` and left out |
 | `lib/shell.js` | The session shell: `defaultShell()`, and `shellArgs(shell, {noRc})` — `POST /api/sessions {noRc: true}` starts it without rc/profile files (bash `--norc --noprofile`, zsh `-f`, fish `--no-config`, pwsh/powershell `-NoProfile`, sh/dash with `ENV` removed, cmd `/D`) so they can't re-export what `unsetEnv` removed; answered with `rcSkipped: true\|false` (false for a shell it doesn't know, which then starts normally) and kept for the session's restore |
 | `lib/requestGuard.js` | The browser guard on every `/api/*`, `/pa/*` and `/ws/*` request, on both tiers: `Host` must name this machine (DNS rebinding), no foreign `Origin` (CSRF, websocket hijacking), and a state-changing request needs `X-Termhub: 1` and a non-form Content-Type (`/api/exec`: JSON only) |

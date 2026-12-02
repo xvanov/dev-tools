@@ -9,8 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { defaultShell, shellArgs } = require('./shell.ts');
 const { resolveTranscript, readLastModel, formatModelName } = require('./claudeModel.ts');
-const coreFour = require('./coreFour.ts');
-const coreFourOpencode = require('./coreFourOpencode.ts');
+const coreFour = require('./coreFour/index.ts');
 
 /** JSON read or built key by key (lib/types.ts). */
 type Json = import('./types.ts').Json;
@@ -172,10 +171,10 @@ class Session {
   declare _opencodePortPromise: any;
   declare _modelCache: any;
   declare _cfTally: any;
-  declare _ocCore: any;
-  declare coreFourSteer: any;
+  declare _cfView: any;
+  declare _cfRefreshing: boolean;
+  declare coreFourChange: any;
   declare coreFourNote: any;
-  declare _ocRefreshing: boolean;
   declare coreFourCapture: boolean;
   declare cols: any;
   declare rows: any;
@@ -206,7 +205,9 @@ class Session {
   // sessiond restart — `{info, entry}`, ptyd's session info and this session's
   // archive entry (or null). Nothing is spawned and no command is run: the
   // terminal is already there, still running whatever it was running.
-  constructor({ cwd, command, title, cols, rows, maxBytes, onExit, onInputLine, agentSessionId, envSpec, noRc, links, adopt }: { cwd?: any; command?: any; title?: any; cols?: any; rows?: any; maxBytes?: any; onExit?: any; onInputLine?: any; agentSessionId?: any; envSpec?: any; noRc?: any; links?: any; adopt?: any } = {}) {
+  // `coreFourChange`: a restore's core-four Change (opencode's steer) from the archive entry.
+  constructor({ cwd, command, title, cols, rows, maxBytes, onExit, onInputLine, agentSessionId, envSpec, noRc, links, adopt, coreFourChange }: { cwd?: any; command?: any; title?: any; cols?: any; rows?: any; maxBytes?: any; onExit?: any; onInputLine?: any; agentSessionId?: any; envSpec?: any; noRc?: any; links?: any; adopt?: any; coreFourChange?: any } = {}) {
+    let coreFourCapture = false;
     if (adopt) {
       const { info, entry } = adopt;
       const e = entry || {};
@@ -219,6 +220,8 @@ class Session {
       envSpec = e.envSpec || null;
       noRc = e.noRc === true || info.noRc === true;
       links = entry ? e.links || null : info.links || null;
+      coreFourChange = e.coreFourChange || null; // the terminal kept running; its harness still reads them
+      coreFourCapture = e.coreFourCapture === true;
     }
     this.id = adopt ? adopt.info.id : genId();
     // What this session belongs to (card, run, job, step, …; lib/sessionLinks.js).
@@ -278,7 +281,11 @@ class Session {
       } else {
         const spawnedAtMs = Date.now(); // this.created isn't assigned yet at this point in the constructor
         opencodeModel.discoverSessionId(this.cwd, spawnedAtMs, () => this._discoveryAborted)
-          .then((id: any) => { if (id && !this._discoveryAborted) this.agentSessionId = id; })
+          .then((id: any) => {
+            if (!id || this._discoveryAborted) return;
+            this.agentSessionId = id;
+            if (this.onIdentity) { try { this.onIdentity(); } catch { /* the archive is a convenience */ } }
+          })
           .catch(() => {});
       }
     }
@@ -301,16 +308,20 @@ class Session {
     if (this.kind === 'opencode') {
       const own = /(^|\s)--port(?:=|\s+)(\d{2,5})\b/.exec(this.command || '');
       if (own) {
-        this.opencodePort = Number(own[2]);
-        this._startOpencodeApi();
+        this.opencodePort = Number(own[2]); // its API watcher starts once the terminal is up (below)
       } else {
         this._opencodePortPromise = opencodeApi.freePort().catch(() => null);
       }
     }
     this._modelCache = { file: null, mtimeMs: -1, model: null, modelLabel: null };
     this._cfTally = null;
-    this.coreFourSteer = null; // opencode: what the plugin applies to each new message (lib/coreFourOpencode.ts)
-    this.coreFourCapture = false;
+    this._cfView = null;
+    this._cfRefreshing = false;
+    // The core-four Change held for the session (opencode: the steer its plugin applies; lib/coreFour/), kept in
+    // the archive entry so a sessiond restart or a restore brings it back. Claude's lives in its command line.
+    this.coreFourChange = coreFourChange && typeof coreFourChange === 'object' ? coreFourChange : null;
+    this.coreFourNote = null;
+    this.coreFourCapture = coreFourCapture;
 
     this.cols = cols || 80;
     this.rows = rows || 24;
@@ -361,6 +372,9 @@ class Session {
 
     if (adopt) this._adopt(adopt.info);
     else this._spawn();
+    // An opencode command that names its own --port (a sessiond restart adopting a running TUI, or a user's
+    // own port): watch its API now that the session is alive — the watcher gives up on a session that is not.
+    if (this.kind === 'opencode' && this.opencodePort) this._startOpencodeApi();
   }
 
   // ptyd mode: take over a terminal ptyd already hosts. Its replay seeds the
@@ -387,22 +401,15 @@ class Session {
     const launch = shellArgs(this.shell, { noRc: this.noRc });
     this.rcSkipped = launch.rcSkipped;
     const spec = this.envSpec || {};
-    // Core four (lib/coreFour.ts): a claude session's API calls go through sessiond's
-    // pass-through proxy so the panel can show the exact prompt and tools. Added at
-    // spawn, not stored in envSpec: a restore gets a new id, so it is recomputed. A
-    // caller that sets its own ANTHROPIC_BASE_URL keeps it.
-    // An opencode session instead loads the Jarvis plugin (opencode/jarvis-core-four.js), which
-    // sends the system prompt to the same capture address; the rest comes from opencode's API.
-    const cfUrl = this.kind === 'claude' || this.kind === 'opencode' ? coreFour.baseUrlFor(this.id) : null;
-    let env = spec.env || {};
-    if (this.kind === 'claude' && cfUrl && !env.ANTHROPIC_BASE_URL) env = { ...env, ANTHROPIC_BASE_URL: cfUrl };
-    let added: Json = {};
-    if (this.kind === 'opencode') {
-      added = { ...coreFourOpencode.providerEnv(env), ...coreFourOpencode.pluginEnv(cfUrl, env) };
-      env = { ...env, ...added };
-      if (!this.coreFourSteer) this._initialSteer(env);
-    }
-    this.coreFourCapture = !!cfUrl && (env.ANTHROPIC_BASE_URL === cfUrl || env.JARVIS_CF_URL === cfUrl);
+    // Core four (lib/coreFour/): the session's harness adds what it needs at start — a claude session's API
+    // calls through sessiond's capture proxy, an opencode session's plugin and provider keys and its initial
+    // Change — so the panel can show the exact prompt and tools. Added at spawn, not stored in envSpec: a
+    // restore gets a new id, so it is recomputed. A caller that sets its own ANTHROPIC_BASE_URL keeps it.
+    const started = coreFour.spawn(this, spec.env || {}, this.command || '');
+    const added: Json = started.env;
+    const env = { ...(spec.env || {}), ...added };
+    if (this.command) this.command = started.command;
+    this.coreFourCapture = started.capturing;
     this.pty = new RemotePty({
       id: this.id,
       create: {
@@ -478,6 +485,7 @@ class Session {
         this.opencodePort = port;
         const final = injectAfterOpencodeExe(cmd, `--port ${port} --hostname 127.0.0.1`);
         this.command = final;              // so the archive restores it the same way
+        if (this.onIdentity) { try { this.onIdentity(); } catch { /* the archive is a convenience */ } }
         run(final);
         this._startOpencodeApi();
       })
@@ -605,6 +613,8 @@ class Session {
       kind: this.kind,
       agentSessionId: this.agentSessionId,
       envSpec: this.envSpec,
+      coreFourChange: this.coreFourChange, // opencode's steer: a restore and a sessiond restart keep it
+      coreFourCapture: this.coreFourCapture, // a sessiond restart adopts the terminal, still capturing
       noRc: this.noRc, // a restore must skip rc files too, or they re-export what envSpec removed
       links: this.links, // a restored session still belongs to its card/job/step
       created: this.created,
@@ -654,90 +664,13 @@ class Session {
     return { model: this._modelCache.model, modelLabel: this._modelCache.modelLabel };
   }
 
-  // The core four (lib/coreFour.ts): the transcript tally (read incrementally, so
-  // the 2 s sidebar poll costs only what was appended) and the proxy's capture.
-  coreFour(): Json | null {
-    if (this.kind === 'opencode') return this._ocCore ? this._ocCore.view : null;
-    if (this.kind !== 'claude' && this.kind !== 'shell') return null;
-    const file = this.transcriptFile();
-    this._cfTally = coreFour.readTally(this._cfTally, file);
-    const transcript = file ? coreFour.tallyView(this._cfTally) : null;
-    const capture = coreFour.captureView(this.id);
-    if (!transcript && !capture) return null;
-    return { id: this.id, kind: this.kind, command: this.command, agentSessionId: this.agentSessionId, capturing: this.coreFourCapture, transcript, capture };
+  // The core four (lib/coreFour/): the view the panel shows, and the footer line (from the last view,
+  // refreshed in the background so the 2 s sidebar poll never waits on a harness).
+  coreFourView(): Promise<Json | null> {
+    return coreFour.view(this);
   }
-
-  // An opencode session's core four comes from its own API (lib/coreFourOpencode.ts): async, so
-  // the route awaits this and the footer reads the last answer (refreshed at most every 5 s).
-  /**
-   * What the plugin applies from the first message of a new opencode session: a caller's JARVIS_STEER (JSON;
-   * Build sends its run's output cap that way), else the model stack's default tier when the command names
-   * no model (ia3-1 starts on WORKHORSE (A) the same way). A default tier whose provider has no key is not
-   * applied; the panel says why.
-   */
-  _initialSteer(env: Json) {
-    this.coreFourNote = null;
-    if (env.JARVIS_STEER) {
-      const r = coreFourOpencode.parseSteer((() => { try { return JSON.parse(String(env.JARVIS_STEER)); } catch { return null; } })(), {});
-      if (r.steer && Object.keys(r.steer).length) this.coreFourSteer = r.steer;
-      else this.coreFourNote = `JARVIS_STEER ignored: ${r.error || 'not a JSON object'}`;
-      return;
-    }
-    const st = coreFourOpencode.defaultSteer(this.command || '');
-    if (!st) return;
-    if (/^openrouter\//.test(st.model) && !env.OPENROUTER_API_KEY && !process.env.OPENROUTER_API_KEY) {
-      this.coreFourNote = `The default tier (${st.tier}) is not available: no OpenRouter key (OPENROUTER_KEY in the repo .env). opencode stays on its own model.`;
-      return;
-    }
-    this.coreFourSteer = st;
-  }
-
-  async coreFourAsync(): Promise<Json | null> {
-    if (this.kind !== 'opencode') return this.coreFour();
-    const port = this._opencodeApi && this._opencodeApi.ready ? this.opencodePort : null;
-    let transcript = null;
-    let error = null;
-    if (port && this.agentSessionId) {
-      try { transcript = await coreFourOpencode.view(port, this.agentSessionId); } catch (e) { error = (e as Error).message; }
-    }
-    const view = {
-      id: this.id, kind: this.kind, harness: 'opencode', command: this.command, agentSessionId: this.agentSessionId,
-      capturing: this.coreFourCapture, live: !!port, steer: this.coreFourSteer || {}, note: this.coreFourNote || null, transcript, capture: coreFour.captureView(this.id), ...(error ? { error } : {}),
-    };
-    this._ocCore = { at: Date.now(), view };
-    return view;
-  }
-
-  // One line's worth for the footer under the terminal: model, context fill, cost, speed.
   coreSummary(): Json | null {
-    if (this.kind === 'opencode') {
-      if (!this._ocCore || Date.now() - this._ocCore.at > 5000) {
-        if (!this._ocRefreshing) {
-          this._ocRefreshing = true;
-          this.coreFourAsync().catch(() => {}).finally(() => { this._ocRefreshing = false; });
-        }
-      }
-    } else if (this.kind !== 'claude') return null;
-    const c = this.coreFour();
-    if (!c) return null;
-    const t = c.transcript || {};
-    const last = c.capture?.last || null;
-    return {
-      harness: this.kind,
-      agent: t.agent || last?.agent || null,
-      // opencode: the model that answered (the session record holds the TUI's own pick, which a steer overrides).
-      model: (this.kind === 'opencode' ? t.last_model || last?.model : null) || t.model || last?.model || null,
-      effort: (this.kind === 'opencode' ? last?.effort : null) || t.variant || last?.effort || null,
-      ctxTokens: t.context?.tokens ?? null,
-      ctxWindow: t.context?.window ?? null,
-      ctxPct: t.context?.pct ?? null,
-      costUsd: t.totals?.cost_usd ?? null,
-      tps: t.tps ?? c.capture?.tps ?? null,
-      tier: (this.coreFourSteer && this.coreFourSteer.tier) || null,
-      steered: !!(this.coreFourSteer && Object.keys(this.coreFourSteer).length),
-      compactions: (t.compactions || []).length,
-      capturing: c.capturing,
-    };
+    return coreFour.summary(this);
   }
 
   _cursorModel() {
@@ -992,7 +925,7 @@ class Session {
       // than re-derived in the browser from `kind`, where it would drift.
       canSpeak: this.canSpeak(),
       ...this.currentModel(), // { model, modelLabel } — null/null for a plain shell
-      core: this.coreSummary(), // the core-four footer line (lib/coreFour.ts); null unless claude
+      core: this.coreSummary(), // the core-four footer line (lib/coreFour/); null unless claude or opencode
     };
   }
 
