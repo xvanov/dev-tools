@@ -8,7 +8,13 @@
 //                                       (its newest tool-call sentences), `context` ({tokens, window, pct}) and, for
 //                                       a second opinion's run, `second_opinion` ({group, side, runs, fused}), and `loop`
 //                                       (src/build/loop.ts loopView: the Loop's state, attempts, each attempt's checks)
+//                                       `timeline` (src/build/timeline.ts: the Loop lane and one lane per agent, marks
+//                                       bucketed), `evals` (src/build/evals.ts forRun: the gate, second opinion, replays)
 //   GET  /api/build/eval                {eval_id, evals, trials, profiles, recent}: the profile eval's per-profile table
+//   GET  /api/build/evals?days=30       src/build/evals.ts recent: per recipe (profile), first-try pass rate, retries,
+//                                       handed back: the Loop's feedback signal over time
+//   GET  /api/build/<id>/memory         src/build/memorySkills.ts view: memory files and skills that reached the agent,
+//                                       and what Jarvis put in its prompt (task, Plan card, handover)
 //   GET  /api/build/status            {running, needs_you, spend_notional_usd, spend_real_usd, pa_spend_usd, at}: the nav's live status, cached 5 s
 //                                       (Claude runs' notional dollars and opencode runs' real ones are never added together)
 //   POST /api/build/runs                {task, model?, repo?, costCapUsd?, wallCapMin?}: a run with no card
@@ -37,15 +43,19 @@ const path = require('path');
 
 const D = require('../build/decisions.ts');
 const CLIENT = path.join(__dirname, 'build.board.client.js');
+const HARNESS_CLIENT = path.join(__dirname, 'build.harness.client.js');
 const CALLS_SHOWN = 40;
 
 /**
  * Pure: a run row, its messages and its parsed track as the card's view. `lines` is how many tool summaries to
  * show (the Agents page's setting); they come out of the messages, which keep only the agent/Jarvis conversation.
  */
-function view(r: Row, msgs: Row[], url: string | null, lines = 3, pair: Json | null = null, loop: Json | null = null): Json {
+function view(r: Row, msgs: Row[], url: string | null, lines = 3, pair: Json | null = null, loop: Json | null = null, extra: { chain?: Row[]; chainMsgs?: Row[]; trials?: Row[]; profileEval?: Json | null; now?: number } = {}): Json {
   let track: Json | null = null;
   try { track = r.track ? JSON.parse(String(r.track)) : null; } catch { track = null; }
+  // The timeline and the evals (docs/native/HARNESS.md): before the calls are cut to CALLS_SHOWN.
+  const timeline = require('../build/timeline.ts').build({ run: r, agents: (track?.agents as Json[]) || [], compactions: track?.context?.compactions || [], chain: extra.chain || [r], msgs: extra.chainMsgs || msgs, now: extra.now ?? Date.now() });
+  const evals = require('../build/evals.ts').forRun({ loop, pair, trials: extra.trials || [], profileEval: extra.profileEval || null, profile: r.profile || null });
   const agents = ((track?.agents as Json[]) || []).map((a) => ({ ...a, calls: (a.calls || []).slice(-CALLS_SHOWN) }));
   const split = require('../build/summaries.ts').split(msgs, lines);
   msgs = split.messages;
@@ -57,6 +67,7 @@ function view(r: Row, msgs: Row[], url: string | null, lines = 3, pair: Json | n
     // One of a second opinion's two runs (BUILD-ENRICHMENT G): its group, side, both runs and, once fused, the fused report.
     // The Loop (D38): what closes the run, each attempt and its checks (claims, tests, CI with a link), the total cost.
     loop,
+    timeline, evals, profile: r.profile || null,
     second_opinion: pair ? { group: pair.group, side: require('../build/origin.ts').parseSecondOpinion(r.origin)?.side || null, runs: pair.runs, fused: pair.fused } : null,
     // Claude Code or opencode (src/build/harness.ts): an opencode run's cost is what the provider charged, a Claude run's notional.
     harness: require('../build/harness.ts').harnessOf(r),
@@ -98,8 +109,29 @@ async function data(url: URL): Promise<Json> {
   // Each run's Loop (D38): the chain of attempts it belongs to, read once per Loop.
   const Lp = require('../build/loop.ts');
   const chains = new Map<string, Json>();
-  for (const k of new Set(rows.map((r) => String(r.loop_id || r.id)))) chains.set(k, Lp.loopView(await repo.loopChain(k)));
-  const runs = rows.map((r) => view(r, by.get(String(r.id)) || [], r.session_id && hub ? `${hub}#session=${encodeURIComponent(String(r.session_id))}` : null, lines, pairs.get(O.parseSecondOpinion(r.origin)?.group || '') || null, chains.get(String(r.loop_id || r.id)) || null));
+  const chainRows = new Map<string, Row[]>();
+  for (const k of new Set(rows.map((r) => String(r.loop_id || r.id)))) {
+    const chain: Row[] = await repo.loopChain(k);
+    chainRows.set(k, chain);
+    chains.set(k, Lp.loopView(chain));
+  }
+  // The timeline's Loop lane needs every attempt's messages (blocked, done), also of attempts on other pages.
+  const onPage = new Set(rows.map((r) => String(r.id)));
+  const others = [...chainRows.values()].flat().map((r) => r.id).filter((id) => !onPage.has(String(id)));
+  const chainMsgs: Row[] = msgs.concat(others.length ? await repo.msgsFor(others) : []);
+  // Evals: this page's runs replayed by `pa eval build`, and each profile's replay pass rate.
+  const trials: Row[] = await require('../repo').buildEvals.list({ limit: 2000 }).catch(() => []);
+  const replayed = new Map<string, Row[]>();
+  for (const t of trials) if (onPage.has(String(t.run_id))) replayed.set(String(t.run_id), [...(replayed.get(String(t.run_id)) || []), t]);
+  const profileEval = new Map<string, Json>(require('../eval/buildEval.ts').summarize(trials).map((p: Json) => [String(p.profile), p]));
+  const now = Date.now();
+  const runs = rows.map((r) => {
+    const k = String(r.loop_id || r.id);
+    const chain = chainRows.get(k) || [r];
+    const ids = new Set(chain.map((x) => String(x.id)));
+    return view(r, by.get(String(r.id)) || [], r.session_id && hub ? `${hub}#session=${encodeURIComponent(String(r.session_id))}` : null, lines, pairs.get(O.parseSecondOpinion(r.origin)?.group || '') || null, chains.get(k) || null,
+      { chain, chainMsgs: chainMsgs.filter((m) => ids.has(String(m.run_id))), trials: replayed.get(String(r.id)) || [], profileEval: r.profile ? profileEval.get(String(r.profile)) || null : null, now });
+  });
   const since = Date.now() - 24 * 3600_000;
   const recent: Row[] = await repo.list({ limit: 100 });
   const today = require('../build/harness.ts').splitCost(recent.filter((r) => Date.parse(String(r.started_at)) >= since));
@@ -147,6 +179,16 @@ async function route(req: Req, res: Res, url: URL, { send, readJson }: { send: C
     send(res, 200, await require('../eval/buildEval.ts').reportData({ evalId: url.searchParams.get('eval') || null }));
     return true;
   }
+  // Evals (src/build/evals.ts): per recipe, how often the Loop's gate passed first time, retries, hand-backs.
+  if (req.method === 'GET' && url.pathname === '/api/build/evals') {
+    const days = Math.min(365, Math.max(1, Number(url.searchParams.get('days')) || 30));
+    send(res, 200, await require('../build/evals.ts').recent({ days }));
+    return true;
+  }
+  if (req.method === 'GET' && url.pathname === '/build-harness.js') {
+    send(res, 200, fs.readFileSync(HARNESS_CLIENT, 'utf8'), 'text/javascript; charset=utf-8');
+    return true;
+  }
   // The Plan page's "Build agents need you" card (buildasks.client.js): just the open asks, no run list.
   if (req.method === 'GET' && url.pathname === '/api/build/needs') {
     send(res, 200, { needs_you: await require('../build/messages.ts').needsYou() });
@@ -173,6 +215,14 @@ async function route(req: Req, res: Res, url: URL, { send, readJson }: { send: C
     if (!run) { send(res, 404, { error: 'no such run' }); return true; }
     const v = await require('../build/coreFour.ts').view(run, url.searchParams.get('variant'));
     send(res, v ? 200 : 404, v || { error: 'termhub has no core-four data for this run' });
+    return true;
+  }
+  // Memory & skills of a run (src/build/memorySkills.ts): read-only, from termhub's view, the archive and the prompt file.
+  const mem = req.method === 'GET' ? /^\/api\/build\/(\d+)\/memory$/.exec(url.pathname) : null;
+  if (mem) {
+    const run = await require('../repo').buildRuns.byId(Number(mem[1]));
+    if (!run) { send(res, 404, { error: 'no such run' }); return true; }
+    send(res, 200, await require('../build/memorySkills.ts').view(run));
     return true;
   }
   if (req.method !== 'POST' || !url.pathname.startsWith('/api/build/')) return false;

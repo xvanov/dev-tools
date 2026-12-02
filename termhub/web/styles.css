@@ -729,6 +729,7 @@ body.focus .term-pane { padding: 4px 6px; }
 .cf-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
 .cf-chip { font: 11px/1.6 var(--font-mono); padding: 0 6px; border-radius: 4px; background: var(--bg-3); color: var(--fg-dim); }
 .cf-chip.used { color: var(--on-signal); background: var(--accent); }
+.cf-mono { font: 12px/1.5 var(--font-mono); overflow-wrap: anywhere; }
 .cf-pre {
   margin: 6px 0; padding: 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
   font: 12px/1.45 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere;

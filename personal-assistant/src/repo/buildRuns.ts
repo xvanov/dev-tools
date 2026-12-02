@@ -62,6 +62,11 @@ function create(db: Db) {
       return db.one(`select * from build_run where commitment_id = $1 and state in (${inList(OPEN)}) order by id desc limit 1`, [commitmentId]);
     },
 
+    /** Runs started since an ISO time, newest first, without the wide columns (track, activity): the Evals summary (src/build/evals.ts). */
+    async forEvals(since: string, limit = 2000): Promise<Row[]> {
+      return db.rows('select id, loop_id, attempt, profile, model, state, error, origin, started_at, ended_at, cost_usd, loop_gate, loop_retries, gate_result, done_report from build_run where started_at >= $1 order by id desc limit $2', [since, limit]);
+    },
+
     /** Every attempt of a Loop (the first run's id), oldest first. */
     async loopChain(loopId: number | string): Promise<Row[]> {
       return db.rows('select * from build_run where id = $1 or loop_id = $1 order by id', [loopId]);

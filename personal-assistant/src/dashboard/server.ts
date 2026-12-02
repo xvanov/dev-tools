@@ -250,7 +250,7 @@ const ROUTES: Route[] = [
   },
   // The Build board (dashboard/buildBoard.ts, D30): one card per Build agent run.
   {
-    path: (url) => oneOf('/build-board.js', '/api/build')(url) || url.pathname.startsWith('/api/build/'),
+    path: (url) => oneOf('/build-board.js', '/build-harness.js', '/api/build')(url) || url.pathname.startsWith('/api/build/'),
     handle: (c) => require('./buildBoard.ts').route(c.req, c.res, c.url, c),
   },
   // The Build page (dashboard/factory.ts, factory.html; the route keeps its old name) and its limits strip.

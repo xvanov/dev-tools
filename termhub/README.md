@@ -37,8 +37,10 @@ other machines to maintain.
 - **Core four** — under a Claude terminal, one footer line: model, context fill, cost so far, tokens/s
   (after ia3-1's core-four; design in `docs/native/CORE-FOUR.md`). Click it for the panel: **Context**
   (fill, per-reply tokens and cost, compactions, what fills the window), **Model**, **Prompt** (the system
-  prompt exactly as sent) and **Tools** (the offered tools as TypeScript declarations, the used ones
-  marked). The prompt and tools come from a pass-through proxy in `sessiond`: a Claude session termhub
+  prompt exactly as sent), **Tools** (the offered tools as TypeScript declarations, the used ones
+  marked) and **Memory & skills** (the instruction and memory files that reached the agent: CLAUDE.md,
+  AGENTS.md, the auto-memory MEMORY.md, nested, read or written, with sizes; skills offered and used;
+  `lib/coreFour/memory.ts`, docs/native/HARNESS.md). The prompt and tools come from a pass-through proxy in `sessiond`: a Claude session termhub
   starts gets `ANTHROPIC_BASE_URL=http://127.0.0.1:<sessiond port>/cf/<session id>/anthropic`. Both harnesses
   take the same changes, from the same panel (`POST /api/sessions/:id/core-four/control`): a tier, any model
   and effort, an agent, your own system prompt, text appended to it, an output cap per reply, tools on/off,
@@ -640,6 +642,7 @@ On Linux set these with `systemctl --user edit termhub`; on Windows via `setx` +
 | `lib/machinePower.ts` | `GET/POST /api/machine/power`: the ⏻ button in the sidebar footer restarts this machine. *Restart* asks systemd (then `sudo -n systemctl`), and forces it if that hangs or the machine is still up 2 min later; *Force restart* types Alt+SysRq+S/U/B into the keyboard's evdev node (the termhub user must be in the `input` group; needs `kernel.sysrq` 1 or bit 128), then tries `sudo -n` on `/proc/sysrq-trigger`. Confirmed by typing the machine name. Windows: `shutdown /r` |
 | `lib/sessionEnv.js` | `POST /api/sessions {env?, unsetEnv?}`: variables set/removed on top of termhub's own environment for that session (and kept for its restore), answered with `envApplied: true` — how the personal assistant starts a run that may not push without push credentials |
 | `lib/sessionLinks.js` | `POST /api/sessions {links?}` / `PATCH {links?}`: the card, PA run, factory job, step, story and PR a session belongs to (ids only; anything else dropped, never a refusal), kept for its restore, returned in `GET /api/sessions` and shown as links in the sidebar; `/api/info` `features` has `session-links` |
+| `lib/coreFour/memory.ts` | Memory & skills of an agent session (D40): memory files loaded, nested, read or written and skills offered and used, from a Claude transcript (fed with the core-four tally) or an opencode captured system prompt; `memory` in the core-four view |
 | `lib/coreFour/index.ts` | The core four (context, model, prompt, tools) of any agent session, one core for both harnesses (D37): `harnessFor(kind)`, the panel's view and the footer line, the control route (a Change applied live or by restart-and-resume), the dumps and the model stack |
 | `lib/coreFour/capture.ts` | The capture store: each model call's system prompt and tools (one variant per distinct pair), model, effort, usage and speed, kept in `<data dir>/core-four/<id>.json` (30 days) |
 | `lib/coreFour/proxy.ts` | The `/cf/<id>/<upstream>/` pass-through proxy; an upstream table (name → base URL and wire format): `anthropic` (Claude Code), `openrouter` (opencode) |

@@ -5,6 +5,13 @@ cloned at `~/ia3-1`, `harness_engineering/core-four/`), a Pi extension that expo
 context, model, prompt, tools. Builds on BUILD-ENRICHMENT.md (A–G), which already made each Build agent a
 configured core four (profiles). Decision D34 in PLAN.md.
 
+## Beside the core four: memory & skills, evals & Loop (D40)
+
+The core four is the *per call* part of Jarvis's harness. Between calls, **memory & skills** decide what reaches future
+context (CLAUDE.md, AGENTS.md, the auto-memory MEMORY.md, skills); after calls, **evals & Loop** grade the work and act
+on the grade. Both are shown beside the core four: a fifth panel tab in Run, and sections on each Build card, with a
+timeline and a per-recipe Evals summary on the Build page. See [HARNESS.md](HARNESS.md).
+
 ## The idea
 
 Every coding agent is context + model + prompt + tools. Jarvis already **configures** all four before a

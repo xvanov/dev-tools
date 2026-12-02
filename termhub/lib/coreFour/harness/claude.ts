@@ -37,6 +37,7 @@ const anthropic = require('../wire/anthropic.ts');
 const { argsOf } = require('../render.ts');
 const { fieldsOf } = require('../change.ts');
 const stackLib = require('../stack.ts');
+const memoryLib = require('../memory.ts');
 
 const n = (v: unknown): number => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
@@ -61,12 +62,15 @@ interface Tally {
   toolIds: Set<string>;
   errors: number;
   lastAt: string | null;
+  /** memory files and skills that reached the agent (lib/coreFour/memory.ts) */
+  memory: Json;
 }
 
 function newTally(file: string | null = null): Tally {
   return {
     file, offset: 0, rest: '', model: null, totals: { in: 0, out: 0, cr: 0, cw5: 0, cw1: 0 }, cost: 0, messages: 0,
     context: 0, byId: new Map(), turns: [], compactions: [], tools: {}, toolIds: new Set(), errors: 0, lastAt: null,
+    memory: memoryLib.newMemory(),
   };
 }
 function addUsage(into: Usage, u: Usage, sign: number) {
@@ -87,6 +91,7 @@ function feedTally(t: Tally, chunk: string): Tally {
     try { o = JSON.parse(line); } catch { continue; }
     const at: string | null = o.timestamp || null;
     if (at) t.lastAt = at;
+    memoryLib.feedLine(t.memory, o);
     if (o.type === 'system' && o.subtype === 'compact_boundary') {
       const m = o.compactMetadata || {};
       t.compactions.push({ at, trigger: String(m.trigger || 'unknown'), pre: n(m.preTokens), post: n(m.postTokens) });
@@ -144,6 +149,7 @@ function tallyView(t: Tally): Json {
     tool_calls: Object.values(t.tools).reduce((a, b) => a + b, 0),
     tool_errors: t.errors,
     last_at: t.lastAt,
+    memory: memoryLib.memoryView(t.memory),
     turns: t.turns.map((x) => ({ at: x.at, model: x.model, ...capture.usageJson(x.usage), context: capture.ctxOf(x.usage), cost_usd: round(x.cost), text: x.text, tools: x.tools })),
   };
 }

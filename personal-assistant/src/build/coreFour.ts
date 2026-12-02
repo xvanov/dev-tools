@@ -13,7 +13,7 @@
 //   snapshot(run, track, dir) at the end of a run (track.ts archive): <dir>/core-four/ gets
 //                            context.md, model.md, system-prompt.md, tools.md (ia3-1's formats,
 //                            rendered by termhub's GET /api/core-four/dump for either harness, D37)
-//                            and capture.json, so the four outlive termhub's 30 days and feed the
+//                            capture.json and memory.json (memory & skills), so the four outlive termhub's 30 days and feed the
 //                            profile eval.
 //   dumpQuery(run)           pure: that route's query for a run (null when the run has no session).
 //
@@ -77,6 +77,8 @@ async function snapshot(run: Row, _track: Json | null, dir: string): Promise<str
     for (const name of files) fs.writeFileSync(path.join(out, name), got.files[name]);
     if (!files.length) log.warn('core four: termhub did not render the four; keeping the capture only', { run: run.id });
     if (v?.capture) fs.writeFileSync(path.join(out, 'capture.json'), JSON.stringify({ capture: v.capture, main }, null, 2));
+    // Memory & skills (termhub/lib/coreFour/memory.ts): what reached the agent between calls, kept past termhub's 30 days.
+    if (v?.memory) fs.writeFileSync(path.join(out, 'memory.json'), JSON.stringify(v.memory, null, 2));
     return out;
   } catch (err) {
     log.warn('core four: could not write the snapshot', { run: run.id, message: (err as Error).message });

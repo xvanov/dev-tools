@@ -674,6 +674,18 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   for either harness (`GET /api/core-four/dump?harness=claude|opencode&agent_session=<Claude uuid | ses_…>&capture=<session_id>&cwd=`;
   Build keeps no renderer), and `capture.json`; a termhub that cannot render them leaves only `capture.json` and a warning. Build is
   view-only here: the profile decides what a run launches with; termhub refuses to restart a Build terminal with new settings.
+- **Harness parts: timeline, Memory & skills, Evals** (D40, docs/native/HARNESS.md): the Build card names the three parts
+  Core four (per call) · Memory & skills (between calls) · Evals (after calls); `build.harness.client.js` (served as
+  `/build-harness.js`, loaded before `build-board.js`) draws them. **Timeline** (`src/build/timeline.ts`, `timeline` on each run
+  in `GET /api/build`): a Loop lane (each attempt in sequence: working, verifying, blocked; marks for attempt starts and why,
+  done report, tests and CI finishing, verdict, hand-back) and one lane per agent (tool calls, failures, compactions, asks),
+  marks bucketed into 90 slots; `track.ts` adds `hist` (calls per minute) for an agent past its 300 detailed calls. **Memory &
+  skills** (`GET /api/build/<id>/memory`, `src/build/memorySkills.ts`): termhub's `memory` view (else the run folder's
+  `core-four/memory.json`, written by `coreFour.snapshot`) and the sections of the run's PROMPT.md with sizes. The PA's memory
+  pages and claims are not injected into Build agents. **Evals** (`src/build/evals.ts`): `evals` on each run (Loop gate, claims,
+  tests, CI link, second opinion, `pa eval build` replays of the run and its profile's replay rate) and `GET /api/build/evals?days=`
+  (per recipe: loops, first-try pass rate over Loops with a code verdict, after retry, retries, handed back, unchecked, replays,
+  cost; `buildRuns.forEvals`), shown above the runs. Read-only, no model calls. Tests: `test/buildHarness.test.js`.
 - **Agent settings and parity** (`src/agentSettings.ts`; BUILD-ENRICHMENT.md B): the dashboard's **Agents** page (`/agents`, linked from
   Build) edits every Build profile (model, effort, permission mode, subagent model, caps, repo, the prompt appended to the read-only
   base prompt, MCP servers, allow/deny rules, subagents; reset a built-in one to what ships; a built-in one cannot be deleted, the planner names it), the PA chat's model and each worker

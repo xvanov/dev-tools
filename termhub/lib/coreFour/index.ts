@@ -29,6 +29,7 @@ const stackLib = require('./stack.ts');
 const changeLib = require('./change.ts');
 const { files } = require('./files.ts');
 const mcp = require('./mcp.ts');
+const memoryLib = require('./memory.ts');
 const opencode = require('./harness/opencode.ts');
 const claude = require('./harness/claude.ts');
 
@@ -64,9 +65,23 @@ async function view(session: Json): Promise<Json | null> {
   const v: Json = {
     id: session.id, kind: session.kind, harness: h.kind, command: session.command, agentSessionId: session.agentSessionId,
     capturing: !!session.coreFourCapture, live: true, controls: h.controls, change, change_line: changeLib.describe(change),
-    note: session.coreFourNote || null, transcript, capture: cap, ...(error ? { error } : {}),
+    note: session.coreFourNote || null, transcript, capture: cap, memory: memoryOf(transcript, cap, String(session.id), h.kind),
+    ...(error ? { error } : {}),
   };
   session._cfView = { at: Date.now(), view: v };
+  return v;
+}
+
+/**
+ * Memory and skills (lib/coreFour/memory.ts): Claude Code's come from its transcript (the tally already has
+ * them); opencode's from the main agent's captured system prompt ("Instructions from: …") and its skill tool.
+ */
+function memoryOf(transcript: Json | null, cap: Json | null, id: string, harness: string): Json | null {
+  if (harness === 'claude') return transcript?.memory || null;
+  const raw = cap?.main ? capture.load(id)?.variants.get(cap.main) : null;
+  if (!raw) return null;
+  const v = memoryLib.memoryView(null, { system: (raw.system || []).join('\n\n'), tools: raw.tools || [], harness });
+  if (transcript?.tools?.skill) v.skills.invoked = [{ name: '(skill tool)', via: 'skill tool', at: null, count: Number(transcript.tools.skill) }];
   return v;
 }
 

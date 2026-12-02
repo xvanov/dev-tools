@@ -970,6 +970,12 @@ or the chat) resumes it. The Build board shows each Loop's state and every attem
 A profile is also a **recipe**: `gate code|off` and `retries 0-2` (`pa profile set quick-fix --gate code --retries 1`);
 `quick-fix`, `feature` and `report` ship.
 
+Each Build card shows Jarvis's three harness parts (docs/native/HARNESS.md): **Core four** (per call), **Memory & skills**
+(between calls: the CLAUDE.md / AGENTS.md / auto-memory files and skills that reached the agent, and what Jarvis put in
+its prompt) and **Evals** (after calls: the Loop's gate, second opinion, `pa eval build` replays), plus a **timeline**: a
+Loop lane with the attempts in sequence and a lane per agent; hover or tap a mark to read it. Above the runs, **Evals &
+Loop** sums up each recipe over 7, 30 or 90 days: how often the first agent passes, retries, hand-backs.
+
 `pa do <id> [--repo p] [--model m] [--profile chore|feature|research|quick|quick-fix|report] [--effort e]` and `pa do --task "…"` start one. A
 **profile** is a saved agent setup (model, effort, prompt, tools, subagents, caps): `research` runs read-only in Claude
 Code's dontAsk permission mode and returns its report as the run result; a card's ☰ menu picks one, the planner picks one by task

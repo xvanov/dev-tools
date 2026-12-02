@@ -1,6 +1,8 @@
 // Core four (docs/native/CORE-FOUR.md; server: lib/coreFour/): a footer line under the active agent
 // terminal (tier or model · context fill · cost · speed) and a panel with four tabs — Context, Model,
-// Prompt, Tools — that shows what the model actually got and lets you change it.
+// Prompt, Tools — that shows what the model actually got and lets you change it, and a fifth, Memory &
+// skills: what reached the agent between calls (instruction and memory files loaded or read, memory it
+// wrote, skills offered and used; lib/coreFour/memory.ts, docs/native/HARNESS.md). View only.
 //
 // One renderer for both harnesses (Claude Code, opencode). What can be changed, and how, comes from the
 // session's core-four view (GET /api/sessions/:id/core-four → `controls`): each Change field is `live`
@@ -165,8 +167,8 @@
     if (d.error && !d.harness) { body.appendChild(el('p', 'cf-dim', d.error)); return; }
     if (ui.msg) body.appendChild(el('p', 'cf-msg', ui.msg));
     if (d.note) body.appendChild(el('p', 'cf-note', d.note));
-    body.appendChild(dumpBar());
-    ({ context: renderContext, model: renderModel, prompt: renderPrompt, tools: renderTools })[ui.tab](d, s);
+    if (DUMP_FILE[ui.tab]) body.appendChild(dumpBar());
+    ({ context: renderContext, model: renderModel, prompt: renderPrompt, tools: renderTools, memory: renderMemory })[ui.tab](d, s);
     body.scrollTop = scroll;
   }
 
@@ -616,6 +618,38 @@
       more.value.split(',').map(function (x) { return x.trim(); }).filter(Boolean).forEach(function (n) { map[n] = false; });
       control({ tools: Object.keys(map).length ? map : null }, d);
     }, 'primary'));
+  }
+
+  // ---- Memory & skills: what the harness loaded between calls (view only) ----
+  var HOW = { loaded: 'loaded at start', nested: 'loaded when it touched that folder', read: 'read by the agent', 'system prompt': 'in the system prompt' };
+  function renderMemory(d) {
+    var m = d.memory;
+    body.appendChild(el('p', 'cf-dim', 'Between calls: the instruction and memory files the harness put in the context (CLAUDE.md, AGENTS.md, the auto-memory MEMORY.md), the ones the agent read or wrote, and the skills it was offered and used. Detected from ' + (d.harness === 'opencode' ? 'the captured system prompt and tools.' : 'the transcript.')));
+    if (!m) { body.appendChild(el('p', 'cf-dim', d.harness === 'opencode' ? 'Nothing captured yet: the system prompt arrives with the first model call.' : 'No transcript yet.')); return; }
+    section('Memory · ' + m.files.length + ' file' + (m.files.length === 1 ? '' : 's') + (m.loaded_tokens_est ? ' · ≈' + k(m.loaded_tokens_est) + ' tokens in the context' : ''));
+    if (!m.files.length) body.appendChild(el('p', 'cf-dim', 'None detected.'));
+    else body.appendChild(kv(m.files.map(function (f) {
+      var v = el('span');
+      v.appendChild(el('span', 'cf-mono', f.path));
+      v.appendChild(el('span', 'cf-dim', ' · ' + f.kind + ' · ' + (HOW[f.how] || f.how) + (f.chars != null ? ' · ' + f.chars.toLocaleString() + ' chars ≈' + k(f.tokens_est) + ' tokens' : '') + (f.count > 1 ? ' · ×' + f.count : '')));
+      return [f.kind, v];
+    })));
+    if (m.written && m.written.length) {
+      section('Memory written by the agent');
+      body.appendChild(kv(m.written.map(function (w) { return [w.tool + (w.count > 1 ? ' ×' + w.count : ''), w.path]; })));
+    }
+    var sk = m.skills || { available: [], invoked: [] };
+    section('Skills · ' + sk.available.length + ' offered · ' + sk.invoked.length + ' used');
+    if (sk.invoked.length) {
+      var used = el('div', 'cf-chips');
+      sk.invoked.forEach(function (x) { used.appendChild(el('span', 'cf-chip used', x.name + (x.count > 1 ? ' ×' + x.count : ''))); });
+      body.appendChild(used);
+    }
+    if (sk.available.length) {
+      var avail = el('div', 'cf-chips');
+      sk.available.forEach(function (n) { avail.appendChild(el('span', 'cf-chip', n)); });
+      body.appendChild(avail);
+    } else body.appendChild(el('p', 'cf-dim', 'No skill listing seen (a Build run starts with slash commands and user skills off).'));
   }
 
   document.addEventListener('keydown', function (e) { if (ui.open && e.key === 'Escape') closePanel(); });

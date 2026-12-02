@@ -23,6 +23,10 @@
  * agent wrote is set with textContent only: no HTML sinks. URLs are relative
  * (termhub's /pa/ proxy).
  *
+ * The harness parts (docs/native/HARNESS.md) come from build.harness.client.js (window.BuildHarness): the
+ * timeline (the Loop lane and one per agent, from run.timeline), Memory & skills and Evals on each card, and
+ * the Evals & Loop summary above the runs. Without that file the card falls back to the agent lanes below.
+ *
  * The pure half (dur, money, lanes, resultLink, pageCount) is required by
  * test/buildBoard.test.js; the browser gets window.BuildBoard.
  */
@@ -324,6 +328,9 @@
   }
 
   var state = { data: null, page: 1, timer: null, open: {}, usage: null, usageTimer: null, drafts: {}, sessions: null, sessionsTimer: null };
+  // The harness parts (build.harness.client.js): timeline, Memory & skills, Evals.
+  var H = typeof window !== 'undefined' && window.BuildHarness ? window.BuildHarness : null;
+  function hctx() { return { el: el, open: state.open, draw: draw, live: isLive }; }
 
   // The subscription limits (api/factory/usage, cached a minute server side; stale numbers say so): bars by severity, the Fable one lit when Fable is the chosen model.
   function drawUsage() {
@@ -600,7 +607,7 @@
   }
   function coreFour(run) {
     var key = run.id + ':cf';
-    var d = el('details', { class: 'calls cf' }, el('summary', { text: 'core four · context, model, prompt, tools' }));
+    var d = el('details', { class: 'calls cf hp' }, el('summary', { text: 'Core four (per call) · context, model, prompt, tools' }));
     var c = state.cf && state.cf[run.id];
     if (state.open[key]) {
       d.setAttribute('open', '');
@@ -703,9 +710,11 @@
         isOpen(run) ? stop : null),
       open.map(function (a) { return askBox(run, a); }),
       loopBox(run),
-      timeline(run, now),
+      H && run.timeline ? H.timeline(run, hctx()) : timeline(run, now),
       steps(run),
       coreFour(run),
+      H ? H.memory(run, hctx()) : null,
+      H ? H.evals(run, hctx()) : null,
       run.messages.length ? el.apply(null, ['ul', { class: 'msgs' }].concat(run.messages.map(msgRow))) : null,
       live ? el('div', { class: 'row' }, sendIn, sendBtn) : null);
   }
@@ -762,6 +771,7 @@
           el('a', { class: 'btn', href: '#run-' + n.run, text: n.kind === 'idle' || n.kind === 'handed-back' ? 'Look at its card' : 'Answer on its card' }));
       }))) : null,
       sessionsSection(),
+      H ? H.summarySection(hctx()) : null,
       el.apply(null, ['section', { class: 'runsec' }, el('h2', {}, 'Agents', el('span', { class: 'n', text: String(d.total) }))].concat(
         runs.length ? runs.map(function (it) { return it.group ? groupCard(it, d.now) : card(it.run, d.now); }) : [el('div', { class: 'empty', text: 'No agent runs yet. Do on a Plan card starts one.' })])),
       pager(d.total)].filter(function (n) { return n != null; }));

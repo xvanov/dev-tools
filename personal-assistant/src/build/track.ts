@@ -182,6 +182,8 @@ function summarize(agents: Array<{ id: string; kind: 'main' | 'subagent'; type?:
       model: p.model, state: done ? 'done' : 'running', turns: p.turns, tokens: p.tokens, cost_usd: p.cost_usd,
       started_at: p.started_at, ended_at: done ? p.last_at || endedAt || null : null,
       call_count: p.calls.length, by_name: byName(p.calls), errors: p.calls.filter((c: Json) => c.ok === false).length, calls: p.calls.slice(-MAX_CALLS),
+      // Past MAX_CALLS the timeline still sees every call: per minute (src/build/timeline.ts).
+      ...(p.calls.length > MAX_CALLS ? { hist: require('./timeline.ts').perMinute(p.calls) } : {}),
     };
   });
   const sum = (f: (a: Json) => number) => out.reduce((t, a) => t + f(a), 0);

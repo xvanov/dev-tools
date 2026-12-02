@@ -136,6 +136,17 @@ module.exports = {
     assert.deepStrictEqual(await repos.buildRuns.loopChain(999999), []);
   },
 
+  'forEvals: runs started since a time, newest first, with the Loop columns and without the track': async ({ repos, assert }) => {
+    const a = await repos.buildRuns.insert({ ...mk('evals a'), profile: 'feature', loopGate: 'code' });
+    await repos.buildRuns.update(a.id, { gate_result: '{"verdict":"pass"}', track: '{"agents":[]}' });
+    const rows = await repos.buildRuns.forEvals('2000-01-01T00:00:00Z');
+    const x = rows.find((r) => r.id === a.id);
+    assert.ok(x);
+    assert.deepStrictEqual([x.profile, x.gate_result, x.loop_gate, x.track], ['feature', '{"verdict":"pass"}', 'code', undefined]);
+    assert.ok(rows.every((r, i) => i === 0 || Number(rows[i - 1].id) > Number(r.id)), 'newest first');
+    assert.deepStrictEqual(await repos.buildRuns.forEvals('2999-01-01T00:00:00Z'), []);
+  },
+
   'openAsks: unanswered asks only': async ({ repos, assert }) => {
     const r = await repos.buildRuns.insert(mk('m4'));
     const ask = await repos.buildRuns.addMsg({ runId: r.id, dir: 'agent', kind: 'ask', body: 'q' });

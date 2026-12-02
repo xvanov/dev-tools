@@ -1,146 +1,219 @@
 'use strict';
 
-// src/build/harness.ts: which harness a Build run's model means, the opencode run's config and command,
-// and the tracking view from an `opencode export`.
+// The harness parts on the Build board (docs/native/HARNESS.md): the timeline (src/build/timeline.ts), Evals
+// (src/build/evals.ts), Memory & skills (src/build/memorySkills.ts), the browser file's pure half
+// (build.harness.client.js), and the routes on a throwaway SQLite store.
 
 const assert = require('assert');
-const H = require('../src/build/harness.ts');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
-// ---- model names ----
-assert.strictEqual(H.modelName('Sonnet'), 'sonnet');
-assert.strictEqual(H.modelName('claude-fable-5-2'), 'fable');
-assert.strictEqual(H.modelName('openrouter/deepseek/deepseek-v4.1-flash-1017'), 'openrouter/deepseek/deepseek-v4.1-flash-1017');
-assert.strictEqual(H.modelName('workhorse-bm'), 'workhorse-bm', 'a tier of the repo stack (termhub/model-stack.json)');
-assert.strictEqual(H.modelName('gpt-9'), null, 'an unknown word is not a model');
-assert.strictEqual(H.modelName('a b'), null);
-assert.strictEqual(H.harnessOf({ model: 'sonnet' }), 'claude');
-assert.strictEqual(H.harnessOf({ model: 'openrouter/z-ai/glm-5.3-flash' }), 'opencode');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pa-build-harness-'));
+process.env.PA_DB = 'sqlite';
+process.env.PA_SQLITE_PATH = path.join(dir, 'pa_test_build_harness.sqlite');
+process.env.PA_SQLITE_KEY = 'build-harness-test-key';
+process.env.PA_WORKTREES_ROOT = path.join(dir, 'wt');
+process.env.PA_DATA_DIR = dir;
+fs.mkdirSync(process.env.PA_WORKTREES_ROOT, { recursive: true });
 
-// ---- effort onto a model's variants ----
-assert.strictEqual(H.nearestVariant('high', ['none', 'low', 'high', 'max']), 'high');
-assert.strictEqual(H.nearestVariant('medium', ['none', 'low', 'high', 'max']), 'high', 'missing medium: the closer stronger one');
-assert.strictEqual(H.nearestVariant('xhigh', ['low', 'high', 'max']), 'max');
-assert.strictEqual(H.nearestVariant('low', []), 'low', 'unknown variants: keep the ask');
-assert.strictEqual(H.nearestVariant(null, ['low']), null);
+const T = require('../src/build/timeline.ts');
+const E = require('../src/build/evals.ts');
+const MS = require('../src/build/memorySkills.ts');
+const L = require('../src/build/loop.ts');
+const HC = require('../src/dashboard/build.harness.client.js');
 
+const at = (min) => new Date(Date.parse('2026-12-02T10:00:00Z') + min * 60_000).toISOString();
+const code = { kind: 'code', result: 'fixed', pr: 'https://github.com/o/r/pull/3', files: ['a.ts'], tested: 'npm test', branch: null, commit: null, report: null, citations: [], no_gate_reason: null };
+const gate = (verdict, o = {}) => {
+  const g = L.planGate({ report: code, gate: 'code', hasRepo: true, tests: [{ dir: '.', command: 'npm test' }], now: o.started || at(20) });
+  g.claims = [{ check: 'pushed', ok: true, detail: 'ok' }];
+  Object.assign(g.tests, { state: verdict === 'pass' ? 'pass' : 'fail', finished_at: o.tests || at(22), failed_command: verdict === 'pass' ? null : 'npm test' });
+  Object.assign(g.ci, { state: verdict === 'pass' ? 'pass' : 'pending', last_poll_at: o.ci || at(25), url: 'https://ci/1' });
+  return JSON.stringify({ ...g, verdict, decided_at: o.decided || at(25), reasons: verdict === 'pass' ? [] : ['local tests failed (npm test)'] });
+};
+
+// ---- the timeline ----
+{
+  const first = { id: 7, attempt: 1, state: 'failed', model: 'sonnet', profile: 'feature', started_at: at(0), ended_at: at(25), gate_result: gate('fail'), error: 'checks failed' };
+  const second = { id: 9, attempt: 2, loop_id: 7, state: 'done', model: 'sonnet', profile: 'feature', started_at: at(26), ended_at: at(60), gate_result: gate('pass', { started: at(50), tests: at(52), ci: at(58), decided: at(58) }) };
+  const calls = Array.from({ length: 500 }, (_, i) => ({ id: `c${i}`, name: i % 2 ? 'Bash' : 'Read', args: 'x', at: new Date(Date.parse(at(27)) + i * 4000).toISOString(), ok: i === 10 ? false : true, ms: 300 }));
+  const agents = [{ id: 'main', kind: 'main', state: 'done', started_at: at(26), ended_at: at(50), call_count: 500, errors: 1, calls }, { id: 'a1', kind: 'subagent', type: 'Explore', description: 'look', state: 'done', started_at: at(30), ended_at: at(35), calls: [] }];
+  const msgs = [
+    { run_id: 7, kind: 'done', body: 'fixed it', created_at: at(20) },
+    { run_id: 9, kind: 'blocked', body: 'which key?', answer: 'staging', created_at: at(40), answered_at: at(45) },
+    { run_id: 9, kind: 'ask', body: 'sqlite?', created_at: at(30) },
+  ];
+  const v = T.build({ run: second, agents, compactions: [{ at: at(33), trigger: 'auto', pre: 150000, post: 20000 }], chain: [second, first], msgs, now: Date.parse(at(70)), buckets: 60 });
+  assert.strictEqual(v.t0, at(0), 'the axis starts at the first attempt');
+  assert.strictEqual(v.t1, at(60));
+  assert.strictEqual(v.attempts, 2);
+  assert.deepStrictEqual(v.lanes.map((l) => l.id), ['loop', 'main', 'a1']);
+  const loop = v.lanes[0];
+  assert.strictEqual(loop.label, 'loop · 2 attempts');
+  const cls = loop.segs.map((s) => s.cls);
+  assert.deepStrictEqual(cls, ['work', 'verify', 'work cur', 'verify', 'block'], 'attempts in sequence: working, verifying; the block inside attempt 2');
+  assert.ok(loop.segs[2].l > loop.segs[1].l, 'attempt 2 comes after attempt 1');
+  const tips = loop.marks.map((m) => m.tip).join(' | ');
+  assert.match(tips, /attempt 2 \(#9\) starts: a fresh agent retries: local tests failed/);
+  assert.match(tips, /checks failed/);
+  assert.match(tips, /blocked, needs you: which key\?/);
+  assert.match(tips, /you answered: staging/);
+  assert.match(tips, /CI: pass/);
+  assert.ok(!/tool call/.test(tips), 'Loop events bucketed together are listed, never counted as tool calls');
+  const tight = T.build({ run: first, chain: [first], msgs, now: Date.parse(at(70)), buckets: 2 });
+  assert.ok(!/tool call/.test(tight.lanes[0].marks.map((m) => m.tip).join(' ')));
+  const main = v.lanes[1];
+  assert.ok(main.marks.length <= 60, 'marks are bucketed');
+  const total = main.marks.reduce((t, m) => t + m.n, 0);
+  assert.strictEqual(total, 500 + 2, 'every call counted (+ the compaction and the ask)');
+  assert.ok(main.marks.some((m) => m.cls === 'bad'), 'a bucket with a failed call is red');
+  assert.ok(main.marks.some((m) => /context compacted \(auto\): 150k → 20k/.test(m.tip)));
+  assert.ok(main.marks.some((m) => /asked you: sqlite\?/.test(m.tip)));
+  assert.match(main.marks.find((m) => m.n > 1).tip, /tool calls .*Bash×\d+, Read×\d+|Read×\d+, Bash×\d+/);
+  assert.strictEqual(v.lanes[2].label, 'Explore: look');
+
+  // Per-minute history covers calls older than the detailed list.
+  const hist = T.perMinute(calls);
+  assert.strictEqual(hist.reduce((t, h) => t + h[1], 0), 500);
+  assert.strictEqual(hist.reduce((t, h) => t + h[2], 0), 1);
+  const v2 = T.build({ run: second, agents: [{ ...agents[0], calls: calls.slice(-100), hist }], chain: [second], now: Date.parse(at(70)) });
+  assert.strictEqual(v2.lanes[1].marks.reduce((t, m) => t + m.n, 0), 500, 'detailed + per-minute = all calls, none twice');
+
+  // A live run with no Loop: the axis ends now and the lane pulses.
+  const live = T.build({ run: { id: 3, state: 'running', started_at: at(0) }, agents: [{ id: 'main', kind: 'main', state: 'running', started_at: at(0), calls: [] }], now: Date.parse(at(5)) });
+  assert.strictEqual(live.t1, at(5));
+  assert.ok(live.lanes[1].live);
+  assert.strictEqual(T.build({ run: { id: 1, state: 'running', started_at: null }, now: NaN }), null);
+}
+
+// ---- evals: one run ----
+{
+  const chain = [
+    { id: 7, attempt: 1, state: 'failed', gate_result: gate('fail'), done_report: JSON.stringify(code), loop_gate: 'code', loop_retries: 2, cost_usd: 1 },
+    { id: 9, attempt: 2, loop_id: 7, state: 'done', gate_result: gate('pass'), done_report: JSON.stringify(code), cost_usd: 0.5 },
+  ];
+  const loop = L.loopView(chain);
+  const e = E.forRun({ loop, pair: { group: 'g1', runs: [{ id: 1, side: 'a', profile: 'research' }, { id: 2, side: 'b', profile: 'research-opus' }], fused: { partial: false, model: 'opus' } }, trials: [{ eval_id: 'e1', profile: 'quick', passed: 0, status: 'ok', tests: 'fail', cost_usd: 0.2 }], profileEval: { profile: 'feature', scored: 4, passed: 3, pass_rate: 0.75 }, profile: 'feature' });
+  assert.strictEqual(e.verdict, 'pass');
+  const by = Object.fromEntries(e.signals.map((s) => [s.label, s]));
+  assert.match(by['Loop gate'].detail, /passed after 2 attempts .* 1 retry used/);
+  assert.strictEqual(by.CI.url, 'https://ci/1');
+  assert.strictEqual(by['Local tests'].state, 'pass');
+  assert.strictEqual(by['Second opinion'].url, '#group-g1');
+  assert.strictEqual(by['Replay on quick'].state, 'fail');
+  assert.match(by['Profile feature in replays'].detail, /3\/4 replays passed \(75%\)/);
+  assert.deepStrictEqual(E.forRun({}), { verdict: null, signals: [] });
+}
+
+// ---- evals: the summary per recipe ----
+{
+  const now = Date.parse(at(60 * 24));
+  const row = (id, o) => ({ id, attempt: 1, profile: 'feature', state: 'done', started_at: at(0), cost_usd: 1, ...o });
+  const runs = [
+    row(1, { gate_result: gate('pass') }), // first try
+    row(2, { state: 'failed', gate_result: gate('fail') }), row(3, { attempt: 2, loop_id: 2, gate_result: gate('pass') }), // after a retry
+    row(4, { state: 'failed', gate_result: gate('fail') }), row(5, { attempt: 2, loop_id: 4, state: 'failed', gate_result: gate('fail') }), // handed back
+    row(6, { profile: 'report', gate_result: JSON.stringify({ ...JSON.parse(gate('pass')), mode: 'skipped' }) }),
+    row(7, { profile: null, state: 'running', gate_result: null }),
+    row(8, { started_at: at(-60 * 24 * 40), gate_result: gate('pass') }), // outside the window
+    row(9, { attempt: 2, loop_id: 99, gate_result: gate('pass') }), // its first attempt is not in the rows
+  ];
+  const s = E.summarize(runs, { now, days: 30, replays: [{ profile: 'feature', passed: 2, scored: 3, pass_rate: 2 / 3 }] });
+  const f = s.profiles.find((p) => p.profile === 'feature');
+  assert.deepStrictEqual([f.loops, f.gated, f.first_try, f.after_retry, f.handed_back, f.retries], [3, 3, 1, 1, 1, 3]);
+  assert.strictEqual(Math.round(f.first_try_rate * 100), 33);
+  assert.deepStrictEqual(f.replay, { passed: 2, scored: 3, pass_rate: 2 / 3 });
+  const r = s.profiles.find((p) => p.profile === 'report');
+  assert.deepStrictEqual([r.loops, r.gated, r.skipped, r.first_try_rate], [1, 0, 1, null], 'a skipped gate is not a first-try pass');
+  assert.strictEqual(s.profiles.find((p) => p.profile === '(no profile)').open, 1);
+  assert.strictEqual(s.total.loops, 5);
+
+  // The browser's pure half.
+  const rows = HC.summaryRows(s);
+  assert.strictEqual(rows[rows.length - 1].recipe, 'all recipes');
+  assert.strictEqual(rows.find((x) => x.recipe === 'feature').first, '33% (1/3)');
+  assert.strictEqual(rows.find((x) => x.recipe === 'feature').hot, 'bad', 'hand-backs are flagged');
+  assert.strictEqual(rows.find((x) => x.recipe === 'report').first, '–');
+  assert.match(HC.recipeLine('feature', s), /^feature: first try passes 33% \(1\/3\) · 3 retries · 1 handed back · 3 loops, last 30 days$/);
+  assert.strictEqual(HC.recipeLine('nope', s), null);
+  assert.strictEqual(HC.rateText(0, 0), '–');
+}
+
+// ---- memory: Jarvis's part of the prompt ----
+{
+  const prompt = '# Jarvis task #4\n\nYou are a Claude Code agent.\n\n## The task\n\nfix the parser\n\n## Context\n\n' + 'card detail '.repeat(20) + '\n\n## Where you work\n\nIn /wt/x on branch b.\n\n## You continue earlier work (attempt 2 of at most 3)\n\n' + 'what failed '.repeat(30) + '\n## How to work\n\n1. do it\n';
+  const p = MS.promptParts(prompt);
+  assert.deepStrictEqual(p.parts.map((x) => x.kind), ['task', 'card', 'where', 'handover', 'instructions'], 'each section, the rest is instructions');
+  assert.strictEqual(p.parts.reduce((t, x) => t + x.chars, 0) >= prompt.length - 60, true);
+  assert.deepStrictEqual(MS.promptParts('## The task\n\nx\n\n## Context\n\n\n').parts.map((x) => x.kind), ['task', 'instructions'], 'an empty Context is left out');
+  assert.strictEqual(HC.memoryRows({ files: [{ path: '/r/CLAUDE.md', kind: 'project', how: 'loaded', chars: 2000, tokens_est: 500 }] })[0].size, '2,000 chars ≈500 tokens');
+}
+
+// ---- the routes ----
+const { available } = require('../src/db/sqlite.ts');
 (async () => {
-  // ---- resolving against a stack ----
-  const stack = { tiers: [
-    { alias: 'cheap', harness: 'opencode', model: 'openrouter/deepseek/x', thinking: 'high', maxTokens: 65536, variants: ['low', 'high'], context: 1048576 },
-    { alias: 'cc-sonnet', harness: 'claude', model: 'sonnet' },
-    { alias: 'gone', harness: 'opencode', model: 'openrouter/a/b', available: false, why: 'no OpenRouter key' },
-  ] };
-  const known = (n) => H.resolveModel(n, stack);
-  // modelName only knows the repo's tiers; these are test tiers, so check resolveModel's own paths with real names.
-  assert.deepStrictEqual(await H.resolveModel('opus', stack), { harness: 'claude', model: 'opus', variant: null, maxTokens: null, tier: null, variants: [], context: null });
-  const oc = await H.resolveModel('openrouter/deepseek/x', stack);
-  assert.deepStrictEqual([oc.harness, oc.tier, oc.variants, oc.context], ['opencode', null, ['low', 'high'], 1048576], 'a provider/model in the stack borrows its tier\'s facts, not its steer');
-  await assert.rejects(known('gpt-9'), /model must be/);
-  const realStack = { tiers: [{ alias: 'workhorse-bm', harness: 'opencode', model: 'openrouter/deepseek/deepseek-v4.1-flash-1017', thinking: 'high', maxTokens: 65536, variants: ['high'], context: 1048576 }, { alias: 'cc-sonnet', harness: 'claude', model: 'sonnet' }, { alias: 'lightweight-c', harness: 'opencode', model: 'x/y', available: false, why: 'no OpenRouter key' }] };
-  const t = await H.resolveModel('workhorse-bm', realStack);
-  assert.deepStrictEqual([t.harness, t.model, t.variant, t.maxTokens, t.tier], ['opencode', 'openrouter/deepseek/deepseek-v4.1-flash-1017', 'high', 65536, 'workhorse-bm']);
-  assert.strictEqual((await H.resolveModel('cc-sonnet', realStack)).harness, 'claude');
-  await assert.rejects(H.resolveModel('lightweight-c', realStack), /not available: no OpenRouter key/);
-
-  // ---- the run's opencode config ----
-  const r = {
-    tools: { allow: ['Bash(npm test:*)'], deny: ['WebFetch', 'Bash(git push:*)', 'Frobnicate'] },
-    subagents: [{ name: 'explorer', description: 'Searches', model: 'haiku', prompt: 'Search.', tools: ['Read', 'Grep', 'Glob'] }],
-  };
-  const { config, notes } = H.opencodeConfig(r, { mcp: { gh: { command: 'gh-mcp', args: ['--x'], env: { A: '1' } }, web: { type: 'http', url: 'https://m.example/mcp' } }, pa: 'node "/pa.js"' });
-  assert.deepStrictEqual(config.permission, { webfetch: 'deny', bash: { 'npm test *': 'allow', 'git push *': 'deny' } });
-  assert.deepStrictEqual(config.mcp.gh, { type: 'local', command: ['gh-mcp', '--x'], environment: { A: '1' }, enabled: true });
-  assert.deepStrictEqual(config.mcp.web, { type: 'remote', url: 'https://m.example/mcp', enabled: true });
-  assert.strictEqual(config.agent.explorer.mode, 'subagent');
-  assert.strictEqual(config.agent.explorer.model, undefined, 'a Claude model does not carry into opencode');
-  assert.deepStrictEqual(Object.keys(config.agent.explorer.tools).filter((k) => config.agent.explorer.tools[k]), ['read', 'grep', 'glob']);
-  assert.ok(notes.some((x) => /Frobnicate/.test(x)) && notes.some((x) => /haiku is a Claude model/.test(x)), 'no equivalents given: the run model, with a note');
-  // ---- subagent models: a Claude alias through the stack's equivalents ----
-  const EQ = { haiku: 'openrouter/anthropic/claude-haiku-5.5', sonnet: 'openrouter/anthropic/claude-sonnet-5.5', opus: 'openrouter/anthropic/claude-opus-5.5', fable: 'openrouter/anthropic/claude-fable-5.2' };
-  const subs = {
-    tools: { allow: [], deny: [] }, subagentModel: 'sonnet',
-    subagents: [
-      { name: 'explorer', description: 'd', model: 'haiku', prompt: 'p', tools: [] },
-      { name: 'own', description: 'd', model: 'openrouter/z-ai/glm-5.3-flash', prompt: 'p', tools: [] },
-      { name: 'plain', description: 'd', model: null, prompt: 'p', tools: [] },
-      { name: 'same', description: 'd', model: 'inherit', prompt: 'p', tools: [] },
-    ],
-  };
-  const sm = H.opencodeConfig(subs, { equivalents: EQ });
-  assert.strictEqual(sm.config.agent.explorer.model, 'openrouter/anthropic/claude-haiku-5.5', 'haiku maps to its OpenRouter equivalent');
-  assert.strictEqual(sm.config.agent.own.model, 'openrouter/z-ai/glm-5.3-flash', 'a provider/model stays');
-  assert.strictEqual(sm.config.agent.plain.model, EQ.sonnet, "no model of its own: the profile's subagent model (CLAUDE_CODE_SUBAGENT_MODEL's twin)");
-  assert.strictEqual(sm.config.agent.same.model, undefined, 'inherit is the run model');
-  assert.deepStrictEqual([sm.config.agent.general, sm.config.agent.explore], [{ model: EQ.sonnet }, { model: EQ.sonnet }], "opencode's built-in subagents get the default too");
-  assert.deepStrictEqual(sm.notes, []);
-  const noEq = H.opencodeConfig({ ...subs, subagentModel: null }, { equivalents: { sonnet: EQ.sonnet } });
-  assert.strictEqual(noEq.config.agent.explorer.model, undefined, 'no equivalent: the run model');
-  assert.ok(noEq.notes.some((x) => /explorer: haiku is a Claude model with no opencode equivalent/.test(x)));
-  assert.strictEqual(noEq.config.agent.general, undefined, 'no default subagent model: built-ins untouched');
-  // The Claude side, the other way: a provider/model subagent is the alias it is the equivalent of, else left out.
-  const P = require('../src/build/profiles.ts');
-  assert.match(P.agentFile({ name: 'x', description: 'd', model: EQ.opus, prompt: 'p', tools: [] }, EQ), /\nmodel: opus\n/);
-  assert.doesNotMatch(P.agentFile({ name: 'x', description: 'd', model: 'openrouter/z/y', prompt: 'p', tools: [] }, EQ), /model:/);
-
-  // ---- read-only runs: opencode's own matcher (last match wins; ` *` at the end also matches the bare command) ----
-  const match = (input, pattern) => {
-    let e = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
-    if (e.endsWith(' .*')) e = e.slice(0, -3) + '( .*)?';
-    return new RegExp('^' + e + '$', 's').test(input);
-  };
-  const decide = (rules, cmd) => { let out = 'ask'; for (const [p, how] of Object.entries(rules)) if (match(cmd, p)) out = how; return out; };
-  const roCfg = H.opencodeConfig({ tools: { allow: ['Bash(npm test:*)'], deny: [] }, subagents: [] }, { pa: 'node "/pa.js"', readOnly: true }).config;
-  assert.deepStrictEqual(roCfg.tools, { 'jarvis_*': false }, 'core_four writes files: a read-only run goes without it (as Claude dontAsk denies it)');
-  assert.strictEqual(H.opencodeConfig({ tools: { allow: [], deny: [] }, subagents: [] }, {}).config.tools, undefined, 'a writing run keeps it');
-  const ro = roCfg.permission;
-  assert.strictEqual(ro.edit, 'deny');
-  const keys = Object.keys(ro.bash);
-  assert.strictEqual(keys[0], '*', 'the catch-all comes first: the last matching pattern wins');
-  assert.strictEqual(keys[keys.length - 1], 'node "/pa.js" run *', 'the way home is last, so nothing overrides it');
-  assert.strictEqual(ro.bash['*'], 'deny');
-  for (const cmd of ['ls', 'ls -la src', 'pwd', 'tree -L 2', 'cat a.ts', 'head -n 5 a', 'wc -l a', 'stat a', 'file a', 'du -sh .', 'rg -n foo src', 'fd ts$', 'find . -name "*.ts"', 'jq .a x.json',
-    'sed -n 1,20p a.ts', 'which node', 'echo hi', 'node --version', 'git status', 'git status --short', 'git log --oneline -5', 'git diff HEAD~1', 'git show HEAD:a', 'git ls-files', 'git rev-parse HEAD',
-    'git blame a.ts', 'git grep -n foo', 'git config --get user.name', 'git branch', 'git branch -a', 'git remote -v', 'npm test -- --changed', 'node "/pa.js" run note "done > half"', 'node "/pa.js" run done --result x']) {
-    assert.strictEqual(decide(ro.bash, cmd), 'allow', `read-only run may: ${cmd}`);
+  if (!available()) {
+    if (process.env.CI) throw new Error('the SQLite driver is not installed in CI');
+    return console.log('SKIP build harness API: no SQLite driver');
   }
-  for (const cmd of ['rm -rf x', 'touch a', 'mv a b', 'cp a b', 'mkdir d', 'awk 1 a', 'xargs rm', 'node -e 1', 'python3 x.py', 'sh -c ls', 'npm install', 'git commit -m x', 'git push', 'git checkout b', 'git reset --hard',
-    'git branch -D main', 'git branch new', 'git tag v1', 'git config user.name x', 'git remote add o u', 'git stash', 'git -c core.pager=x log', 'tee out',
-    'find . -exec rm {} ;', 'find -exec rm {} ;', 'find . -name x -delete', 'find . -execdir sh ;', 'find . -ok rm {} ;', 'find . -fprint out', 'fd -x rm', 'fd ts --exec rm', 'rg --pre ./x foo',
-    'sed -i s/a/b/ f', 'sed -n -i s/a/b/p f', "sed -n '1w out' f", "sed -n '1e rm -rf x' f", 'sed s/a/b/ f', 'git diff --output=x', 'git log --output=x', 'git grep -Ovim foo', 'git diff --ext-diff', 'sort -o a a', 'file -C -m x',
-    'cat a > b', 'echo x >> f', 'ls 2>/dev/null', 'git log > out']) {
-    assert.strictEqual(decide(ro.bash, cmd), 'deny', `read-only run may not: ${cmd}`);
-  }
-  for (const p of H.READ_ONLY_BASH) assert.ok(!/^(awk|xargs|node|python3?|sh|bash|make|npx) .*\*/.test(p), `nothing that runs code, version checks only: ${p}`);
+  const db = require('../src/db');
+  const repo = require('../src/repo');
+  const termhub = require('../src/dispatch/termhub.ts');
+  termhub.sessionUrl = async (id) => `http://hub/#session=${id}`;
+  const hub = { api: async () => { const e = new Error('no'); e.status = 404; throw e; } };
+  termhub.forMachine = () => hub;
+  const server = require('../src/dashboard/server.ts');
+  const call = (method, url) => new Promise((resolve, reject) => {
+    const { Readable } = require('stream');
+    const req = Readable.from([]);
+    Object.assign(req, { method, url, headers: { host: '127.0.0.1:7300' } });
+    const res = { status: 0, headers: {}, body: '', writeHead(s, h) { this.status = s; this.headers = h; }, end(b) { this.body = String(b || ''); resolve(this); } };
+    server.handle(req, res).catch(reject);
+  });
+  try {
+    await require('../src/db/migrate.ts').migrate();
+    const a = await repo.buildRuns.insert({ task: 'fix', model: 'sonnet', profile: 'feature', costCapUsd: 5, wallCapMin: 120 });
+    await repo.buildRuns.update(a.id, { state: 'failed', ended_at: new Date().toISOString(), gate_result: gate('fail'), done_report: JSON.stringify(code), session_id: 's-a' });
+    const b = await repo.buildRuns.insert({ task: 'fix', model: 'sonnet', costCapUsd: 5, wallCapMin: 120, profile: 'feature', loopId: a.id, attempt: 2, prevRunId: a.id });
+    await repo.buildRuns.update(b.id, { state: 'done', ended_at: new Date().toISOString(), gate_result: gate('pass'), done_report: JSON.stringify(code), session_id: 's-b',
+      track: JSON.stringify({ agents: [{ id: 'main', kind: 'main', state: 'done', started_at: new Date().toISOString(), ended_at: new Date().toISOString(), calls: [{ id: 'c', name: 'Bash', args: 'ls', at: new Date().toISOString(), ok: true }] }], totals: { calls: 1 } }) });
+    fs.writeFileSync(path.join(process.env.PA_WORKTREES_ROOT, `build-${b.id}.PROMPT.md`), '## The task\n\nfix\n\n## Context\n\n' + 'x'.repeat(100) + '\n');
 
-  // ---- the command and env ----
-  const l = H.launch(t, { promptPath: 'C:\\w\\build-7.PROMPT.md', config: { a: 1 }, effort: 'medium', variants: ['low', 'high'] });
-  assert.strictEqual(l.command, 'opencode --auto -m openrouter/deepseek/deepseek-v4.1-flash-1017 --prompt "Read C:/w/build-7.PROMPT.md for your full instructions, then do the task it describes."');
-  assert.deepStrictEqual(JSON.parse(l.env.JARVIS_STEER), { variant: 'high', maxTokens: 65536, tier: 'workhorse-bm' });
-  assert.deepStrictEqual(JSON.parse(l.env.OPENCODE_CONFIG_CONTENT), { a: 1 });
+    const board = JSON.parse((await call('GET', '/api/build')).body);
+    const rb = board.runs.find((r) => r.id === b.id);
+    assert.strictEqual(rb.timeline.attempts, 2, 'the board carries the timeline with both attempts');
+    assert.deepStrictEqual(rb.timeline.lanes.map((l) => l.id), ['loop', 'main']);
+    assert.strictEqual(rb.evals.verdict, 'pass');
+    assert.strictEqual(rb.profile, 'feature');
 
-  // ---- tracking from an export ----
-  const ex = {
-    info: { id: 'ses_1', cost: 0.0123, model: { providerID: 'openrouter', id: 'z/x' }, time: { created: 1000, updated: 9000 }, tokens: { input: 900, output: 40, reasoning: 10, cache: { read: 5000, write: 0 } } },
-    messages: [
-      { info: { role: 'user', time: { created: 1000 } }, parts: [{ type: 'text', text: 'go' }] },
-      { info: { role: 'assistant', providerID: 'openrouter', modelID: 'z/x', time: { created: 2000, completed: 5000 }, tokens: { input: 800, cache: { read: 5000, write: 0 } } },
-        parts: [{ type: 'tool', tool: 'bash', callID: 'c1', state: { status: 'completed', input: { command: 'npm   test' }, time: { start: 3000, end: 4000 } } }, { type: 'tool', tool: 'read', callID: 'c2', state: { status: 'error', input: { filePath: '/a' }, time: { start: 4000, end: 4100 } } }] },
-    ],
-  };
-  const p = H.parseExport(ex);
-  assert.deepStrictEqual([p.model, p.turns, p.messages, p.context_tokens, p.cost_usd], ['openrouter/z/x', 1, 1, 5800, 0.0123]);
-  assert.deepStrictEqual(p.tokens, { in: 900, out: 50, cache_read: 5000, cache_write: 0 });
-  assert.deepStrictEqual(p.calls.map((c) => [c.name, c.args, c.ok, c.ms]), [['bash', 'npm test', true, 1000], ['read', '/a', false, 100]]);
-  const view = require('../src/build/track.ts').summarize([{ id: 'main', kind: 'main', type: 'main', parsed: p }], { runLive: true });
-  assert.strictEqual(view.totals.cost_usd, 0.0123, 'the real cost carries into the run totals (and the cost cap)');
-  assert.strictEqual(view.totals.calls, 2);
-  // ---- the provider's reported cost wins over opencode's own when larger ----
-  {
-    const v = { totals: { cost_usd: 0.0003, in: 1 } };
-    const out = H.withReportedCost(v, { capture: { reported: { cost_usd: 0.002, calls: 3 } } });
-    assert.deepStrictEqual([out.totals.cost_usd, out.totals.cost_harness_usd, out.totals.cost_is], [0.002, 0.0003, 'reported by the provider (3 calls)']);
-    assert.strictEqual(H.withReportedCost(v, null), v, 'no termhub view: opencode\'s figure');
-    assert.strictEqual(H.withReportedCost(v, { capture: { reported: { cost_usd: 0.0001, calls: 1 } } }), v, 'a smaller reported figure (calls the proxy missed) keeps the larger');
+    const ev = await call('GET', '/api/build/evals?days=7');
+    assert.strictEqual(ev.status, 200);
+    const s = JSON.parse(ev.body);
+    assert.deepStrictEqual([s.days, s.total.loops, s.total.after_retry], [7, 1, 1]);
+
+    const mem = await call('GET', `/api/build/${b.id}/memory`);
+    assert.strictEqual(mem.status, 200);
+    const m = JSON.parse(mem.body);
+    assert.strictEqual(m.harness, null, 'termhub had nothing');
+    assert.match(m.note, /termhub has no memory view/);
+    assert.deepStrictEqual(m.jarvis.parts.map((p) => p.kind), ['task', 'card', 'instructions']);
+    // Kept in the run folder: read from there once termhub forgets.
+    fs.mkdirSync(path.join(dir, 'build-runs', `run-${b.id}`, 'core-four'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'build-runs', `run-${b.id}`, 'core-four', 'memory.json'), JSON.stringify({ files: [{ path: '/r/CLAUDE.md' }], skills: { available: [], invoked: [] } }));
+    const m2 = JSON.parse((await call('GET', `/api/build/${b.id}/memory`)).body);
+    assert.deepStrictEqual([m2.source, m2.harness.files[0].path], ['archive', '/r/CLAUDE.md']);
+    assert.strictEqual((await call('GET', '/api/build/99999/memory')).status, 404);
+
+    const js = await call('GET', '/build-harness.js');
+    assert.strictEqual(js.status, 200);
+    assert.match(js.headers['Content-Type'], /javascript/);
+    const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'dashboard', 'factory.html'), 'utf8');
+    assert.ok(html.indexOf('<script src="build-harness.js">') > 0 && html.indexOf('<script src="build-harness.js">') < html.indexOf('<script src="build-board.js">'), 'the harness file loads before the board');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'dashboard', 'build.harness.client.js'), 'utf8');
+    assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(src), 'textContent only');
+    console.log('build harness ok');
+  } finally {
+    await db.close?.();
   }
-console.log('buildHarness ok');
-})().catch((e) => { console.error(e); process.exit(1); });
+})().catch((err) => { console.error(err); process.exit(1); });
