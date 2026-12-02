@@ -61,10 +61,10 @@ echo "  root: $ROOT"
 
 # --- prerequisites -------------------------------------------------------------
 
-command -v node >/dev/null 2>&1 || { echo "node not found — install Node.js 20+ first" >&2; exit 1; }
+command -v node >/dev/null 2>&1 || { echo "node not found — install Node.js 22.18+ first" >&2; exit 1; }
 NODE="$(command -v node)"
-NODE_MAJOR="$("$NODE" -p 'process.versions.node.split(".")[0]')"
-[ "$NODE_MAJOR" -ge 20 ] || { echo "Node $NODE_MAJOR is too old — need 20+" >&2; exit 1; }
+"$NODE" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=18)?0:1)' \
+  || { echo "Node $("$NODE" --version) is too old: need 22.18+ (it runs the .ts sources directly)" >&2; exit 1; }
 command -v systemctl >/dev/null 2>&1 || warn "no systemctl — units are written but nothing is enabled; run the worker by hand (node src/worker.js)"
 
 # --- dependencies --------------------------------------------------------------

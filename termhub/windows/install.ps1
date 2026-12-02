@@ -42,7 +42,7 @@ function Test-Admin {
 
 # --- prerequisites ---------------------------------------------------------
 $node = Get-Command node -ErrorAction SilentlyContinue
-if (-not $node) { Write-Error "node not found. Install Node.js 18+ (https://nodejs.org) and re-run." }
+if (-not $node) { Write-Error "node not found. Install Node.js 22.18+ (https://nodejs.org) and re-run." }
 $NodePath = $node.Source
 Write-Host "termhub: node = $NodePath ($(& $NodePath --version))"
 

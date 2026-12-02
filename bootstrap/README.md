@@ -62,7 +62,7 @@ every step skips work already done.
 |------|--------|
 | Hostname | `NEW_HOSTNAME` (optional) via `hostnamectl` |
 | Base pkgs | `git curl ca-certificates gnupg jq build-essential python3` (build-essential is cargo's linker for ptyd) |
-| Node.js | `NODE_MAJOR` (default 20) via NodeSource, with a fallback to the distro's `nodejs`/`npm` — guarantees ≥18 |
+| Node.js | `NODE_MAJOR` (default 24) via NodeSource, with a fallback to the distro's `nodejs`/`npm`; refuses anything older than 22.18, which termhub and the PA need to run their `.ts` sources |
 | Tailscale | official installer + `tailscale up` (auth key, else interactive; non-fatal if it fails) |
 | GitHub | installs `gh`, runs `gh auth login` (device-code flow), wires gh as git's credential helper, rewrites `git@github.com:`→HTTPS, sets `user.name`/`user.email` from your GitHub account, clones `REPOS` into `REPO_ROOT` |
 | Claude Code | installs the CLI via the native installer (`curl -fsSL https://claude.ai/install.sh \| bash`) if not already present — needed for termhub's watchdog escalation (`watchdog/watchdog.sh`) |

@@ -75,7 +75,7 @@ function Get-TermhubDataDir {
 
 function Get-NodePath {
   $node = Get-Command node -ErrorAction SilentlyContinue
-  if (-not $node) { throw "node not found on PATH. Install Node.js 18+." }
+  if (-not $node) { throw "node not found on PATH. Install Node.js 22.18+." }
   return $node.Source
 }
 

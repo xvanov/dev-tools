@@ -11,7 +11,7 @@ echo "termhub: project dir = $DIR"
 
 # --- prerequisites ---------------------------------------------------------
 if ! command -v node >/dev/null 2>&1; then
-  echo "ERROR: node not found. Install Node.js 18+ first (e.g. via nvm or your package manager)." >&2
+  echo "ERROR: node not found. Install Node.js 22.18+ first (e.g. via nvm or your package manager)." >&2
   exit 1
 fi
 NODE="$(command -v node)"

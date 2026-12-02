@@ -32,7 +32,7 @@
 #   NEW_HOSTNAME If set, renames the machine (sudo hostnamectl).
 #   TOOLS        Space-separated tools to install.
 #                Default: "termhub claude-ctx-statusline"
-#   NODE_MAJOR   Node.js major version.                Default: 20
+#   NODE_MAJOR   Node.js major version.                Default: 24
 #   SKIP_SKILLS  Any non-empty value skips installing Jarvis's Claude Code skills.
 #   TERMHUB_PORT termhub's port for the reachability check. Default: 7000
 #
@@ -51,7 +51,7 @@ GIT_NAME="${GIT_NAME:-}"     # resolved from the GitHub account after gh login
 GIT_EMAIL="${GIT_EMAIL:-}"   # resolved from the GitHub account after gh login
 NEW_HOSTNAME="${NEW_HOSTNAME:-}"
 TOOLS="${TOOLS:-termhub claude-ctx-statusline}"
-NODE_MAJOR="${NODE_MAJOR:-20}"
+NODE_MAJOR="${NODE_MAJOR:-24}"
 
 SKIP_UPGRADE=0
 ASSUME_YES=0
@@ -100,18 +100,19 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
   git curl ca-certificates gnupg jq build-essential python3
 
 # ---------------------------------------------------------------------------
-# 3. Node.js (NodeSource -> guaranteed >= 18 on arm64/amd64)
+# 3. Node.js >= 22.18 (termhub and the PA run their .ts sources directly)
 # ---------------------------------------------------------------------------
+# True when node is at least MAJOR.MINOR, e.g. have_node_ge 22 18.
 have_node_ge() { command -v node >/dev/null 2>&1 && \
-  [[ "$(node -p 'process.versions.node.split(".")[0]')" -ge "$1" ]]; }
+  node -e 'const [a,b]=process.versions.node.split(".").map(Number),[x,y]=process.argv.slice(1).map(Number);process.exit(a>x||(a===x&&b>=y)?0:1)' "$1" "${2:-0}"; }
 
-if have_node_ge 18; then
+if have_node_ge 22 18; then
   step "Node.js already present: $(node --version)"
 else
   step "Installing Node.js ${NODE_MAJOR}.x via NodeSource"
   # NodeSource may not yet publish a repo for very new distro releases (e.g.
   # Debian trixie). If its setup script fails, fall back to the distro's own
-  # nodejs package — modern Debian/Ubuntu ship Node >= 18, which is enough.
+  # nodejs package; the check below refuses it if it is older than 22.18.
   if curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | sudo -E bash - \
      && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs; then
     info "node $(node --version), npm $(npm --version) (NodeSource)"
@@ -119,7 +120,7 @@ else
     warn "NodeSource install failed — falling back to the distro nodejs/npm packages."
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs npm
   fi
-  have_node_ge 18 || die "Node.js >= 18 still not available after install."
+  have_node_ge 22 18 || die "Node.js >= 22.18 still not available after install (set NODE_MAJOR to 22 or newer)."
   info "node $(node --version), npm $(npm --version)"
 fi
 
