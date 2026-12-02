@@ -425,7 +425,7 @@ function findSecretFile(roots: string[], cwd: string | null, limit = 20_000): st
         if (++seen > limit) return `${r} (too big to check)`;
         const full = nodePath.join(dir, e.name);
         if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) queue.push(full); continue; }
-        if (isSecretPath(full)) return nodePath.relative(cwd || process.cwd(), full) || full;
+        if (isSecretPath(full)) return (nodePath.relative(cwd || process.cwd(), full) || full).split(nodePath.sep).join('/'); // one form on Windows too
       }
     }
   }
