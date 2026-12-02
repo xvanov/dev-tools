@@ -1903,7 +1903,7 @@ not in the Map is not done, and a new one gets added there first.
     `pa run reply`, report written. Run 2 (docs, haiku, dev-tools worktree): draft PR, but 528 s and $0.22 against
     the < 2 min / < $0.10 target: four commits through dev-tools' pre-commit hook (~90 s each) and an unasked test
     file; the agent prompt now says to do exactly what was asked and wait out hooks.
-  - [ ] **8.7.6 The Loop (D38)**: structured `pa run done`, code checks (claims, local tests, CI), fresh-agent
+  - [x] **8.7.6 The Loop (D38)** (d67e891): structured `pa run done`, code checks (claims, local tests, CI), fresh-agent
     retries with a handover (max 2), hand-back to the owner, `pa run blocked`, recipes `quick-fix`/`report`.
 - [ ] **8.6 Every PA dispatch through the factory (D28).**
   - [x] **8.6.1 A read-only `plan` job kind** (6ffea2f): `factory job submit --kind plan`; on
