@@ -2080,7 +2080,8 @@ happens to them:
   `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_SESSION_TYPE`), and a terminal this sessiond did not
   start that way (`session.sharesClipboard` false: adopted after a sessiond restart) gets the file route.
 - Anything else → saved under `<data dir>/attachments/`, reply `{kind:'file', path}`, and the
-  client types the path in. Both agents read an image given a path, so this route always works;
+  client pastes the path in (bracketed, as a native drag-drop does: Claude Code turns a pasted image path into
+  `[Image #1]`, where typed it stayed as long wrapped text). Both agents read an image given a path, so this route always works;
   it is the honest answer, not a degraded one.
 
 **"Provably" is the whole of it.** This path worked on the machine the browser was sitting at and

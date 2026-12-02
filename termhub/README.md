@@ -345,12 +345,12 @@ first when one of them has died.
     paste that isn't there. Anything it can't stage that way — a headless Linux box with no
     X or Wayland display, a JPEG away from Windows (the agents ask the clipboard for
     `image/png` by name), or a clipboard that just didn't take — is saved to
-    `<data dir>/attachments/` instead and its **path** is typed into the terminal input;
+    `<data dir>/attachments/` instead and its **path** is pasted into the terminal input (Claude Code shows it as `[Image #1]`);
     Claude Code and opencode both read an image given a path. Attachments older than a week are
     cleaned up in the background. They deliberately do *not* go in the session's working
     directory: that's usually a git checkout, and pasted screenshots have no business in it.
   - **Any other file** (PDF, `.md`, `.txt`, …) is saved into the session's working directory
-    and its path is typed into the terminal input for you to use.
+    and its path is pasted into the terminal input for you to use.
   - Caps: **100 MB** per file, and per image too on a machine that saves images to disk — so a
     20 MB phone photo is fine. The tighter **15 MB** image cap applies only where the image goes
     onto a real OS clipboard, which is what can't take a larger one. Over the cap you're told

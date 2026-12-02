@@ -1166,11 +1166,14 @@ function uploadWithProgress(url, headers, file, onProgress) {
   });
 }
 
-// Type a path into the terminal input line (without pressing Enter) so the user
-// can finish the prompt around it — same as a native OS file drag-drop.
+// Put a path into the terminal input line (without pressing Enter) so the user
+// can finish the prompt around it — as a native OS file drag-drop does, which is
+// a *paste*, not typing. Claude Code recognises a pasted image path and turns it
+// into an attachment (`[Image #1]`); typed one key at a time the same path stayed
+// as long plain text, wrapped over lines, and typing after it redrew garbled.
 function insertPath(t, p) {
   const needsQuoting = /\s/.test(p);
-  sendInput(t, needsQuoting ? `"${p}" ` : `${p} `);
+  pasteInto(t, needsQuoting ? `"${p}" ` : `${p} `);
 }
 
 function errorText(res, fallback) {
