@@ -229,6 +229,9 @@ function opencodeConfig(r: Json, { mcp = {}, pa = null, readOnly = false, equiva
   }
   const config: Json = { $schema: 'https://opencode.ai/config.json' };
   if (Object.keys(permission).length) config.permission = permission;
+  // termhub's `jarvis` MCP server (core_four) writes files, so a read-only run goes without it, as Claude Code's
+  // dontAsk and plan modes deny it (no allow rule for mcp__jarvis__core_four in profiles.ts launchFlags).
+  if (readOnly) config.tools = { 'jarvis_*': false };
   const servers: Json = {};
   for (const [name, s] of Object.entries(mcp || {})) {
     const m = mcpOf(s);
@@ -396,6 +399,20 @@ async function readRun(run: Row): Promise<Json | null> {
   return { ...view, harness: 'opencode', session: id, last_at: agents.map((a) => a.parsed.last_at).filter(Boolean).sort().pop() || null, ...(found ? { found } : {}), exports };
 }
 
+/**
+ * Pure: a run view whose real cost is the provider's own figure when termhub's proxy saw one (`cf`: termhub's
+ * core-four view of the run's session; its `capture.reported` sums the cost OpenRouter reported on each reply).
+ * opencode prices from its registry and undercounted OpenRouter 4 to 7 times in live runs, which would let a run
+ * pass its cost cap. The larger figure wins (calls the proxy does not see still count); the same rule as
+ * termhub's view (termhub/lib/coreFour/index.ts withReportedCost).
+ */
+function withReportedCost(view: Json, cf: Json | null): Json {
+  const r = cf?.capture?.reported;
+  const own = n(view?.totals?.cost_usd);
+  if (!r || !view?.totals || n(r.cost_usd) <= own) return view;
+  return { ...view, totals: { ...view.totals, cost_usd: n(r.cost_usd), cost_harness_usd: own, cost_is: `reported by the provider (${n(r.calls)} call${n(r.calls) === 1 ? '' : 's'})` } };
+}
+
 let registry: { file: string; mtime: number; data: Json } | null = null;
 /** A provider/model's context window from opencode's cached model registry (<cache>/opencode/models.json, models.dev); null when unknown. */
 function registryContext(model: string): number | null {
@@ -419,4 +436,4 @@ function archive(view: Json | null, dest: string): void {
   }
 }
 
-module.exports = { CLAUDE, modelName, harnessOf, costKind, splitCost, modelHelp, modelChoices, knownTiers, stack, equivalents, nearestVariant, resolveModel, ruleOf, mcpOf, opencodeConfig, launch, bin, findSession, parseExport, readRun, registryContext, archive, READ_ONLY_BASH, READ_ONLY_DENY };
+module.exports = { CLAUDE, modelName, harnessOf, costKind, splitCost, modelHelp, modelChoices, knownTiers, stack, equivalents, nearestVariant, resolveModel, ruleOf, mcpOf, opencodeConfig, launch, bin, findSession, parseExport, readRun, withReportedCost, registryContext, archive, READ_ONLY_BASH, READ_ONLY_DENY };

@@ -89,7 +89,10 @@ assert.strictEqual(H.nearestVariant(null, ['low']), null);
     return new RegExp('^' + e + '$', 's').test(input);
   };
   const decide = (rules, cmd) => { let out = 'ask'; for (const [p, how] of Object.entries(rules)) if (match(cmd, p)) out = how; return out; };
-  const ro = H.opencodeConfig({ tools: { allow: ['Bash(npm test:*)'], deny: [] }, subagents: [] }, { pa: 'node "/pa.js"', readOnly: true }).config.permission;
+  const roCfg = H.opencodeConfig({ tools: { allow: ['Bash(npm test:*)'], deny: [] }, subagents: [] }, { pa: 'node "/pa.js"', readOnly: true }).config;
+  assert.deepStrictEqual(roCfg.tools, { 'jarvis_*': false }, 'core_four writes files: a read-only run goes without it (as Claude dontAsk denies it)');
+  assert.strictEqual(H.opencodeConfig({ tools: { allow: [], deny: [] }, subagents: [] }, {}).config.tools, undefined, 'a writing run keeps it');
+  const ro = roCfg.permission;
   assert.strictEqual(ro.edit, 'deny');
   const keys = Object.keys(ro.bash);
   assert.strictEqual(keys[0], '*', 'the catch-all comes first: the last matching pattern wins');
@@ -131,5 +134,13 @@ assert.strictEqual(H.nearestVariant(null, ['low']), null);
   const view = require('../src/build/track.ts').summarize([{ id: 'main', kind: 'main', type: 'main', parsed: p }], { runLive: true });
   assert.strictEqual(view.totals.cost_usd, 0.0123, 'the real cost carries into the run totals (and the cost cap)');
   assert.strictEqual(view.totals.calls, 2);
-  console.log('buildHarness ok');
+  // ---- the provider's reported cost wins over opencode's own when larger ----
+  {
+    const v = { totals: { cost_usd: 0.0003, in: 1 } };
+    const out = H.withReportedCost(v, { capture: { reported: { cost_usd: 0.002, calls: 3 } } });
+    assert.deepStrictEqual([out.totals.cost_usd, out.totals.cost_harness_usd, out.totals.cost_is], [0.002, 0.0003, 'reported by the provider (3 calls)']);
+    assert.strictEqual(H.withReportedCost(v, null), v, 'no termhub view: opencode\'s figure');
+    assert.strictEqual(H.withReportedCost(v, { capture: { reported: { cost_usd: 0.0001, calls: 1 } } }), v, 'a smaller reported figure (calls the proxy missed) keeps the larger');
+  }
+console.log('buildHarness ok');
 })().catch((e) => { console.error(e); process.exit(1); });

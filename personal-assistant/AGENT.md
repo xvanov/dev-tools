@@ -614,13 +614,15 @@ with the profile carried in `OPENCODE_CONFIG_CONTENT` — allow/deny rules as op
 bash pattern; a read-only mode denies edits and every command but `harness.ts` `READ_ONLY_BASH` — listing, reading,
 searching, git inspection, version checks — with `READ_ONLY_DENY` after it for the flags that write or run code
 (`find -exec`, `fd --exec`, `rg --pre`, `sed -i`, `git --output`, any `>`; opencode lets the last matching pattern
-decide) and `pa run …` last), MCP servers, subagents (a Claude model maps through the model stack's `equivalents`
+decide) and `pa run …` last; termhub's `jarvis_core_four` tool is turned off, since it writes files, as Claude's
+read-only modes deny it), MCP servers, subagents (a Claude model maps through the model stack's `equivalents`
 to its OpenRouter twin, else the run's model with a note; the profile's subagent model is the default for
 subagents without one, opencode's built-in `general` and `explore` too) — and effort (mapped onto the model's
 variants) and the tier's output cap as `JARVIS_STEER`, which termhub's core-four plugin applies. The other way, a
 Claude run's subagent with a `provider/model` gets the Claude alias the equivalents map back to, else none. The run's
 opencode session is found by its folder; `track.ts` reads it and its subagent sessions from opencode's store
-(`opencode db`, `opencode export`) with the **real** provider cost, so the cost cap is real money (the board says
+(`opencode db`, `opencode export`) with the **real** provider cost — OpenRouter's own reported figure from termhub's
+capture when it is larger than opencode's estimate (`harness.withReportedCost`) — so the cost cap is real money (the board says
 so; the context window comes from the stack, else opencode's cached model registry, else unknown); the kept run
 folder gets the raw exports. A claude tier (`cc-sonnet`) is that Claude
 model. Not for opencode runs: the subscription limit meters and the folder-trust answer (opencode has neither). The software factory that used to sit beside it was removed in D32 (git history, `4eee22f`).

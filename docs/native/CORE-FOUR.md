@@ -1,6 +1,6 @@
 # Core four in Jarvis (plan H)
 
-Status: done, 2026-12-02 (H1–H7). Source: the `ia3-1` lesson repo ("Agentic Engineering Primitives", IndyDevDan,
+Status: done, 2026-12-02 (H1–H9). Source: the `ia3-1` lesson repo ("Agentic Engineering Primitives", IndyDevDan,
 cloned at `~/ia3-1`, `harness_engineering/core-four/`), a Pi extension that exposes an agent's **core four**:
 context, model, prompt, tools. Builds on BUILD-ENRICHMENT.md (A–G), which already made each Build agent a
 configured core four (profiles). Decision D34 in PLAN.md.
@@ -30,7 +30,7 @@ ia3-1's own split matches ours:
 | `/model-stack` | models as **tiers** (perf, $ in/out, context), alias instead of brand; switch by alias | Profiles pick `haiku/sonnet/opus/fable` + effort; termhub read the model (badge since removed) | **Yes, in Run** (D35): `termhub/model-stack.json` tiers across Claude Code and opencode (~40 models), price and context from opencode's registry. Build stays Claude Code on the subscription |
 | footer | `tier  TPS \| cost \| [###---] ctx%` always visible | model badge in the termhub sidebar | **Yes**: a footer under the active terminal: tier (or the model, `(not in stack)`), effort, ctx %, cost, tokens/s, compactions |
 | auto-dump on `agent_end` / shutdown | writes context.md, model.md, system-prompt.md, tools.md | end of run copies transcripts + summary.json to `<data>/build-runs/run-<id>/` | **Yes**: the run folder also gets the four (`core-four/`), which also feeds the profile eval (F) |
-| `core_four` tool | the agent writes its own four to disk | — | **Yes, in opencode** (H6): the plugin registers it; sessiond renders the four. Claude Code has no plugin tool hook, so its sessions get the same files from the panel |
+| `core_four` tool | the agent writes its own four to disk | — | **Yes, both harnesses** (H9): sessiond serves it over MCP (`/cf/<id>/mcp`); Claude Code sees `mcp__jarvis__core_four`, opencode `jarvis_core_four`. It writes files, so read-only Build runs go without it |
 | in-loop vs out-loop | `just agent-in-loop` / `agent-out-loop` | Run / Build | Same split, used to decide where control lives |
 | `/commands`, `/install` `/prime` `/explain` skills | discovery and onboarding | `pa` verbs, AGENT.md | No |
 
@@ -206,3 +206,11 @@ One HTTP route controls both: `POST /api/sessions/:id/core-four/control` with a 
   system prompt, the four as markdown (panel, plugin `core_four` tool), tier footer with TPS.
 - [x] H7 (Build on opencode) (0f8dcba). Runs on an opencode model or tier: launch with the profile as opencode config,
   tracking from opencode's store with real cost, the four in the run folder.
+- [x] H8 (one core, two adapters, D37) (b2d336c, 9a565d7). `termhub/lib/coreFour/` shared, `harness/claude.ts` and
+  `harness/opencode.ts`; every Change field on both; one control route, one dump route; Build treats both alike.
+- [x] H9 (capture and tool parity, D37) (5632d63). opencode's OpenRouter calls through the same proxy (`wire/openai.ts`:
+  exact prompt and tools, OpenRouter's reported cost, time to first token); `core_four` over MCP for both; effort
+  reaches the provider (the plugin applies the model's variant options in `chat.params`: setting the message's
+  variant alone sent no reasoning setting); the real cost of an opencode session or Build run is OpenRouter's
+  reported figure when larger than opencode's own (a live call: $0.00118 reported, $0.0003 by opencode), so the
+  cost cap counts real money.

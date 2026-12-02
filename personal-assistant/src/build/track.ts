@@ -349,7 +349,9 @@ async function tick(now = Date.now()): Promise<{ updated: number; stopped: numbe
     const oc = H.harnessOf(run) === 'opencode';
     const full: Json | null = oc ? await H.readRun(run).catch((err: Error) => { log.warn('could not read the opencode run', { run: run.id, message: err.message }); return null; }) : readRun(run);
     if (oc && full?.found) { await repo().update(run.id, { claude_session: full.found }); run.claude_session = full.found; }
-    const view: Json | null = full ? (({ exports: _e, found: _f, ...rest }) => rest)(full) : null;
+    let view: Json | null = full ? (({ exports: _e, found: _f, ...rest }) => rest)(full) : null;
+    // opencode's own cost undercounts OpenRouter; termhub's proxy keeps what the provider reported (harness.withReportedCost).
+    if (oc && view) view = H.withReportedCost(view, await require('./coreFour.ts').view(run).catch(() => null));
     if (!view) {
       if (!live) { await archive(run, null); continue; }
       if (live) {
