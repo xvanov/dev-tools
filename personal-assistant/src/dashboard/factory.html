@@ -139,6 +139,8 @@
 </head>
 <body>
 <h1 class="sr-only">Build</h1>
+<!-- [panel | the runs] side by side (theme.css .jframe); without it the open panel covers the runs. -->
+<div class="jframe">
 <aside class="jside" id="factory-settings" data-jside aria-label="Build settings">
 <div>
   <h2>Status</h2>
@@ -176,6 +178,7 @@
 <div id="usageline" class="usageline" hidden aria-live="polite"></div>
 <div id="board" data-permission-card></div>
 </main>
+</div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="events.js"></script>
 <!-- Jarvis's permission prompt (e.g. its build_reply), answerable here too.

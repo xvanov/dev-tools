@@ -249,6 +249,10 @@ button, .j-btn, [role="button"] { touch-action: manipulation; -webkit-tap-highli
 
 .jpanel-nav { display: flex; flex-direction: column; gap: 6px; }
 .jpanel-top { display: flex; justify-content: flex-end; align-items: center; gap: 8px; min-height: 28px; }
+/* The corner toggle (fixed, top-left) sits over this row: keep clear of it, and let a long version label
+   shorten rather than run underneath it. */
+.jpanel-top { padding-left: 34px; min-width: 0; }
+.jpanel-top > :first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jpanel-update { display: inline-flex; align-items: center; width: auto; padding: 0 8px; gap: 8px; font: var(--text-sm)/1 var(--font-sans, inherit); }
 .jpanel-update code { font: var(--text-xs)/1 var(--font-mono); color: var(--ink-3); }
 .jpanel-update.available span { color: var(--ink); font-weight: 600; }
