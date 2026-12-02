@@ -44,6 +44,14 @@ other machines to maintain.
   resumes the same conversation (its own `/model` and `/effort` would also change your default for
   every new session); `/compact` is typed live while the agent waits on you. A Build run's terminal is
   view-only. `TERMHUB_CORE_FOUR=off` turns the proxy off.
+  **opencode sessions** get the same footer and panel, with real provider costs. termhub loads the
+  Jarvis plugin (`opencode/jarvis-core-four.js`) into each opencode session it starts: it sends the exact
+  system prompt, and before each new message it applies the session's *steer* from the panel — model and
+  effort, agent, appended prompt, tools on/off — live, no restart. (opencode's own `/api/session/:id/model`
+  is not enough: its screen sends its own model with every message.) Compaction is opencode's own
+  command. The **model stack** (`model-stack.json`, ia3-1's tiers; a per-machine copy at
+  `<data dir>/model-stack.json` wins) lists tiers across both harnesses with price and context from
+  opencode's registry; its tiers are also offered as launch commands in the New terminal dialog.
 - **Keys** — Run tab > **Keys**: API keys and account passwords for the stack, saved into `pass`
   (the Linux password store, one GPG-encrypted file each under `~/.password-store/termhub/`).
   The page shows names and whether each is saved, never a value. From another device it needs
@@ -610,6 +618,9 @@ On Linux set these with `systemctl --user edit termhub`; on Windows via `setx` +
 | `lib/sessionLinks.js` | `POST /api/sessions {links?}` / `PATCH {links?}`: the card, PA run, factory job, step, story and PR a session belongs to (ids only; anything else dropped, never a refusal), kept for its restore, returned in `GET /api/sessions` and shown as links in the sidebar; `/api/info` `features` has `session-links` |
 | `lib/coreFour.ts` | The core four of a Claude session: the transcript read incrementally (context fill, per-reply usage and cost, compactions, tools used), the `/cf/<id>` pass-through proxy that records each request's system prompt, tools, model, effort, usage and speed (kept in `<data dir>/core-four/<id>.json`, 30 days), tools rendered as TypeScript, and the restart-with-new-flags command |
 | `web/coreFour.js` | The core-four footer and panel |
+| `lib/coreFourOpencode.ts` | The core four of an opencode session from its own API (session totals with real cost, recent messages, the model registry, tools per model), recording the plugin's prompt captures, the steer, and the model stack |
+| `opencode/jarvis-core-four.js` | The opencode plugin termhub loads (`OPENCODE_CONFIG_CONTENT`): sends each call's system prompt to `/cf/<id>/_record`, applies `/cf/<id>/_steer` to each new message |
+| `model-stack.json` | The model stack: tiers (harness claude or opencode, model, perf, note) |
 | `lib/resources.js` | `GET /api/resources`: this machine's RAM (total minus available), swap, the disk under the home directory and NVIDIA GPU memory (`nvidia-smi`, cached 15 s), with the `warn`/`danger` levels the sidebar's resource strip turns amber/red at; a part that can't be read is `null` and left out |
 | `lib/shell.js` | The session shell: `defaultShell()`, and `shellArgs(shell, {noRc})` — `POST /api/sessions {noRc: true}` starts it without rc/profile files (bash `--norc --noprofile`, zsh `-f`, fish `--no-config`, pwsh/powershell `-NoProfile`, sh/dash with `ENV` removed, cmd `/D`) so they can't re-export what `unsetEnv` removed; answered with `rcSkipped: true\|false` (false for a shell it doesn't know, which then starts normally) and kept for the session's restore |
 | `lib/requestGuard.js` | The browser guard on every `/api/*`, `/pa/*` and `/ws/*` request, on both tiers: `Host` must name this machine (DNS rebinding), no foreign `Origin` (CSRF, websocket hijacking), and a state-changing request needs `X-Termhub: 1` and a non-form Content-Type (`/api/exec`: JSON only) |

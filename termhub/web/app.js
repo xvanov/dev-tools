@@ -1711,7 +1711,9 @@ async function dirItems(value) {
 // Suggestions for the command field: the presets, filtered by what's typed.
 function commandItems(value) {
   const v = value.trim().toLowerCase();
-  const matches = COMMAND_PRESETS.filter((c) => c.toLowerCase().includes(v));
+  // Plus the model stack's tiers as launch commands (web/coreFour.js, termhub/model-stack.json).
+  const presets = COMMAND_PRESETS.concat((window.coreFourPresets || []).filter((c) => !COMMAND_PRESETS.includes(c)));
+  const matches = presets.filter((c) => c.toLowerCase().includes(v));
   // Don't bother showing a lone suggestion identical to what's already typed.
   if (matches.length === 1 && matches[0].toLowerCase() === v) return [];
   return matches;

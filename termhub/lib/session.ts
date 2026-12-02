@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const { defaultShell, shellArgs } = require('./shell.ts');
 const { resolveTranscript, readLastModel, formatModelName } = require('./claudeModel.ts');
 const coreFour = require('./coreFour.ts');
+const coreFourOpencode = require('./coreFourOpencode.ts');
 
 /** JSON read or built key by key (lib/types.ts). */
 type Json = import('./types.ts').Json;
@@ -171,6 +172,9 @@ class Session {
   declare _opencodePortPromise: any;
   declare _modelCache: any;
   declare _cfTally: any;
+  declare _ocCore: any;
+  declare coreFourSteer: any;
+  declare _ocRefreshing: boolean;
   declare coreFourCapture: boolean;
   declare cols: any;
   declare rows: any;
@@ -304,6 +308,7 @@ class Session {
     }
     this._modelCache = { file: null, mtimeMs: -1, model: null, modelLabel: null };
     this._cfTally = null;
+    this.coreFourSteer = null; // opencode: what the plugin applies to each new message (lib/coreFourOpencode.ts)
     this.coreFourCapture = false;
 
     this.cols = cols || 80;
@@ -385,9 +390,13 @@ class Session {
     // pass-through proxy so the panel can show the exact prompt and tools. Added at
     // spawn, not stored in envSpec: a restore gets a new id, so it is recomputed. A
     // caller that sets its own ANTHROPIC_BASE_URL keeps it.
-    const cfUrl = this.kind === 'claude' ? coreFour.baseUrlFor(this.id) : null;
-    const env = cfUrl && !(spec.env && spec.env.ANTHROPIC_BASE_URL) ? { ...(spec.env || {}), ANTHROPIC_BASE_URL: cfUrl } : spec.env || {};
-    this.coreFourCapture = env.ANTHROPIC_BASE_URL === cfUrl && !!cfUrl;
+    // An opencode session instead loads the Jarvis plugin (opencode/jarvis-core-four.js), which
+    // sends the system prompt to the same capture address; the rest comes from opencode's API.
+    const cfUrl = this.kind === 'claude' || this.kind === 'opencode' ? coreFour.baseUrlFor(this.id) : null;
+    let env = spec.env || {};
+    if (this.kind === 'claude' && cfUrl && !env.ANTHROPIC_BASE_URL) env = { ...env, ANTHROPIC_BASE_URL: cfUrl };
+    if (this.kind === 'opencode') env = { ...env, ...coreFourOpencode.pluginEnv(cfUrl, env) };
+    this.coreFourCapture = !!cfUrl && (env.ANTHROPIC_BASE_URL === cfUrl || env.JARVIS_CF_URL === cfUrl);
     this.pty = new RemotePty({
       id: this.id,
       create: {
@@ -642,6 +651,7 @@ class Session {
   // The core four (lib/coreFour.ts): the transcript tally (read incrementally, so
   // the 2 s sidebar poll costs only what was appended) and the proxy's capture.
   coreFour(): Json | null {
+    if (this.kind === 'opencode') return this._ocCore ? this._ocCore.view : null;
     if (this.kind !== 'claude' && this.kind !== 'shell') return null;
     const file = this.transcriptFile();
     this._cfTally = coreFour.readTally(this._cfTally, file);
@@ -651,16 +661,43 @@ class Session {
     return { id: this.id, kind: this.kind, command: this.command, agentSessionId: this.agentSessionId, capturing: this.coreFourCapture, transcript, capture };
   }
 
+  // An opencode session's core four comes from its own API (lib/coreFourOpencode.ts): async, so
+  // the route awaits this and the footer reads the last answer (refreshed at most every 5 s).
+  async coreFourAsync(): Promise<Json | null> {
+    if (this.kind !== 'opencode') return this.coreFour();
+    const port = this._opencodeApi && this._opencodeApi.ready ? this.opencodePort : null;
+    let transcript = null;
+    let error = null;
+    if (port && this.agentSessionId) {
+      try { transcript = await coreFourOpencode.view(port, this.agentSessionId); } catch (e) { error = (e as Error).message; }
+    }
+    const view = {
+      id: this.id, kind: this.kind, harness: 'opencode', command: this.command, agentSessionId: this.agentSessionId,
+      capturing: this.coreFourCapture, live: !!port, steer: this.coreFourSteer || {}, transcript, capture: coreFour.captureView(this.id), ...(error ? { error } : {}),
+    };
+    this._ocCore = { at: Date.now(), view };
+    return view;
+  }
+
   // One line's worth for the footer under the terminal: model, context fill, cost, speed.
   coreSummary(): Json | null {
-    if (this.kind !== 'claude') return null;
+    if (this.kind === 'opencode') {
+      if (!this._ocCore || Date.now() - this._ocCore.at > 5000) {
+        if (!this._ocRefreshing) {
+          this._ocRefreshing = true;
+          this.coreFourAsync().catch(() => {}).finally(() => { this._ocRefreshing = false; });
+        }
+      }
+    } else if (this.kind !== 'claude') return null;
     const c = this.coreFour();
     if (!c) return null;
     const t = c.transcript || {};
     const last = c.capture?.last || null;
     return {
+      harness: this.kind,
+      agent: t.agent || last?.agent || null,
       model: t.model || last?.model || null,
-      effort: last?.effort || null,
+      effort: t.variant || last?.effort || null,
       ctxTokens: t.context?.tokens ?? null,
       ctxWindow: t.context?.window ?? null,
       ctxPct: t.context?.pct ?? null,

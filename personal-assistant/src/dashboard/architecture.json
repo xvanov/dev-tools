@@ -1497,7 +1497,8 @@
         "termhub/lib/secrets.ts",
         "termhub/lib/secretsApi.ts",
         "termhub/web/keys.js",
-        "termhub/web/coreFour.js"
+        "termhub/web/coreFour.js",
+        "termhub/model-stack.json"
       ]
     },
     {
@@ -1522,14 +1523,17 @@
         "Restore": "a claude session re-opens as `claude --resume <uuid>` in its old cwd (the id termhub pinned with --session-id)",
         "Restart": "restarting sessiond adopts the terminals ptyd still has (same id). It does not restart ptyd. Do it on purpose. A sessiond process from before the node-pty retirement that is not yet on ptyd ends its terminals once",
         "Live state (plan E3)": "the idle hub classifies every agent session once a second (working, waiting on you, limited); each change and each exit goes out as a `session-state` message on the page-wide /ws/voice feed, and Run redraws its sidebar on it instead of waiting for its 2 s poll",
-        "Core four (CORE-FOUR.md, D34)": "Every claude session termhub starts gets ANTHROPIC_BASE_URL=http://127.0.0.1:7010/cf/<session id>: sessiond forwards its API calls unchanged (accept-encoding dropped so the SSE reply is readable) and keeps per session the system prompt and tool list exactly as sent (one variant per distinct pair: main agent, subagents, side calls) and per request model, effort, usage, time to first token and tokens/s, in <termhub data>/core-four/<id>.json (30 days). GET /api/sessions/:id/core-four adds the transcript read incrementally (context fill, per-reply usage and cost, compactions, tools used). POST .../core-four/relaunch restarts the CLI with a changed model, effort, permission mode, appended prompt (--append-system-prompt-file, --system-prompt-snapshot off) or tool set and --resume the same conversation; a Build run is refused without force. TERMHUB_CORE_FOUR=off stops the injection."
+        "Core four (CORE-FOUR.md, D34)": "Every claude session termhub starts gets ANTHROPIC_BASE_URL=http://127.0.0.1:7010/cf/<session id>: sessiond forwards its API calls unchanged (accept-encoding dropped so the SSE reply is readable) and keeps per session the system prompt and tool list exactly as sent (one variant per distinct pair: main agent, subagents, side calls) and per request model, effort, usage, time to first token and tokens/s, in <termhub data>/core-four/<id>.json (30 days). GET /api/sessions/:id/core-four adds the transcript read incrementally (context fill, per-reply usage and cost, compactions, tools used). POST .../core-four/relaunch restarts the CLI with a changed model, effort, permission mode, appended prompt (--append-system-prompt-file, --system-prompt-snapshot off) or tool set and --resume the same conversation; a Build run is refused without force. TERMHUB_CORE_FOUR=off stops the injection.",
+        "Core four for opencode (D35)": "An opencode session termhub starts loads the Jarvis plugin (termhub/opencode/jarvis-core-four.js via OPENCODE_CONFIG_CONTENT, JARVIS_CF_URL=…/cf/<id>): it POSTs each call's system prompt, agent, model and effort to /cf/<id>/_record (recorded with the tools opencode offers that model) and, before each new message, applies GET /cf/<id>/_steer (model, effort variant, agent, appended prompt, tools on/off). POST /api/sessions/:id/core-four/live sets the steer; compact runs the TUI's own command. Usage and real cost come from opencode's API (session totals, recent messages); GET /api/model-stack resolves termhub/model-stack.json (tiers across claude and opencode) against opencode's model registry."
       },
       "code": [
         "termhub/sessiond.ts",
         "termhub/lib/session.ts",
         "termhub/lib/restore.ts",
         "termhub/lib/idleHub.ts",
-        "termhub/lib/coreFour.ts"
+        "termhub/lib/coreFour.ts",
+        "termhub/lib/coreFourOpencode.ts",
+        "termhub/opencode/jarvis-core-four.js"
       ],
       "env": [
         {

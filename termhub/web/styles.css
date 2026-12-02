@@ -691,6 +691,7 @@ body.focus .term-pane { padding: 4px 6px; }
   border: 1px solid var(--border); border-radius: 8px; background: var(--bg-3); color: var(--fg);
   cursor: pointer; font: inherit; font-size: 12px;
 }
+.cf-tier.off { opacity: 0.45; cursor: default; }
 .cf-tier.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .cf-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
 .cf-chip { font: 11px/1.6 var(--font-mono); padding: 0 6px; border-radius: 4px; background: var(--bg-3); color: var(--fg-dim); }

@@ -50,6 +50,7 @@ const { parseNoRc } = require('./lib/shell.ts');
 const ptydClient = require('./lib/ptydClient.ts');
 const resources = require('./lib/resources.ts');
 const coreFour = require('./lib/coreFour.ts');
+const coreFourOpencode = require('./lib/coreFourOpencode.ts');
 
 // A pasted/dropped image, base64-inflated in transit — cap comfortably above a
 // full-screen screenshot (a few MB as PNG) while still bounding memory use.
@@ -285,6 +286,26 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
     // The core-four capture proxy (lib/coreFour.ts): a claude session's own API
     // traffic, streamed through unchanged. Before the guard: the caller is the
     // CLI, not a browser, and nothing here is under /api/.
+    // ... and what the opencode plugin (opencode/jarvis-core-four.js) sends: the system prompt of
+    // each model call, recorded with the tools opencode offers that model (lib/coreFourOpencode.ts).
+    const recMatch = req.method === 'POST' ? /^\/cf\/([A-Za-z0-9_-]{1,64})\/_record$/.exec(pathname) : null;
+    if (recMatch) {
+      const session = sessions.get(recMatch[1]);
+      const rec = await readBody(req).catch(() => null);
+      if (!session || !rec || !Array.isArray(rec.system)) return sendJson(res, session ? 400 : 404, { error: 'not recorded' });
+      let tools: any[] = [];
+      if (session.opencodePort && rec.provider && rec.model) {
+        tools = await coreFourOpencode.toolsFor(session.opencodePort, String(rec.provider), String(rec.model)).catch(() => []);
+      }
+      coreFour.record(session.id, coreFourOpencode.summarizeRecord(rec, tools));
+      return sendJson(res, 204, {});
+    }
+    // The plugin asks for the session's steer before each new message (lib/coreFourOpencode.ts).
+    const steerMatch = req.method === 'GET' ? /^\/cf\/([A-Za-z0-9_-]{1,64})\/_steer$/.exec(pathname) : null;
+    if (steerMatch) {
+      const session = sessions.get(steerMatch[1]);
+      return sendJson(res, 200, (session && session.coreFourSteer) || {});
+    }
     if (pathname.startsWith('/cf/') && coreFour.handleProxy(req, res, pathname, url.search, (id: string) => sessions.has(id))) return;
 
     const refused = checkRequest(req, pathname);
@@ -417,7 +438,7 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
           return v ? sendJson(res, 200, v) : sendJson(res, 404, { error: 'no such capture' });
         }
         const session = sessions.get(id);
-        const view = session ? session.coreFour() : null;
+        const view = session ? await session.coreFourAsync() : null;
         if (view) return sendJson(res, 200, view);
         const capture = coreFour.captureView(id);
         return capture ? sendJson(res, 200, { id, capture, transcript: null, live: false }) : sendJson(res, 404, { error: 'no core-four data for this session' });
@@ -458,6 +479,59 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
         sessions.set(session.id, session);
         archive.upsert(session.archiveEntry());
         return sendJson(res, 201, { ...session.info(), replaced: oldId, command });
+      }
+
+      // Core four, control of an opencode session (lib/coreFourOpencode.ts): set its steer — model,
+      // effort variant, agent, appended prompt, tools on/off — which the plugin applies to every new
+      // message (live, no restart; `clear: true` drops it), and/or run the TUI's own `compact` or
+      // `variant: "cycle"`. A Build run is refused without `force`.
+      const liveMatch = /^\/api\/sessions\/([^/]+)\/core-four\/live$/.exec(pathname);
+      if (req.method === 'POST' && liveMatch) {
+        const session = sessions.get(decodeURIComponent(liveMatch[1]!));
+        if (!session) return sendJson(res, 404, { error: 'no such session' });
+        if (session.kind !== 'opencode') return sendJson(res, 400, { error: 'for opencode sessions; a claude session uses core-four/relaunch' });
+        const body = await readBody(req).catch(() => ({}));
+        if (/^build-/.test(String(session.links?.external || '')) && body.force !== true) return sendJson(res, 409, { error: 'this is a Build run: view only' });
+        if (!session.coreFourCapture) return sendJson(res, 409, { error: 'this opencode session was started without the Jarvis plugin; start a new one' });
+        const done: string[] = [];
+        const { cycle, compact, force, ...steerBody } = body;
+        if (Object.keys(steerBody).length) {
+          const parsed = coreFourOpencode.parseSteer(steerBody, session.coreFourSteer);
+          if (parsed.error) return sendJson(res, 400, { error: parsed.error });
+          session.coreFourSteer = parsed.steer;
+          done.push(Object.keys(parsed.steer).length ? `steer: ${Object.keys(parsed.steer).join(', ')} (from the next message)` : 'steer cleared');
+        }
+        const port = session._opencodeApi && session._opencodeApi.ready ? session.opencodePort : null;
+        if (cycle === true || compact === true) {
+          if (!port) return sendJson(res, 409, { error: 'this opencode session has no API yet', done });
+          try {
+            if (cycle === true) { await coreFourOpencode.tuiCommand(port, 'variant.cycle'); done.push('effort cycled'); }
+            if (compact === true) { await coreFourOpencode.tuiCommand(port, 'session.compact'); done.push('compacting'); }
+          } catch (e: any) {
+            return sendJson(res, 502, { error: e.message, done });
+          }
+        }
+        if (!done.length) return sendJson(res, 400, { error: 'nothing to do: send model, variant, agent, appendPrompt, tools, clear, cycle or compact' });
+        return sendJson(res, 200, { ok: true, done, steer: session.coreFourSteer || {}, view: await session.coreFourAsync() });
+      }
+
+      // The model stack (termhub/model-stack.json; lib/coreFourOpencode.ts): tiers with price and
+      // context from opencode's registry, and, with ?session=<id> of an opencode session, its agents
+      // and every model it can switch to.
+      if (req.method === 'GET' && pathname === '/api/model-stack') {
+        const sid = url.searchParams.get('session');
+        const pick = sid ? sessions.get(sid) : null;
+        const ready = (x: any) => x && x.kind === 'opencode' && x._opencodeApi && x._opencodeApi.ready && x.opencodePort;
+        const oc = ready(pick) ? pick : [...sessions.values()].find(ready) || null;
+        const port = oc ? oc.opencodePort : null;
+        const stack = await coreFourOpencode.resolveStack(port);
+        if (pick && ready(pick)) {
+          const reg = await coreFourOpencode.registry(port).catch(() => new Map());
+          stack.models = [...reg.values()].map((m: any) => ({ model: `${m.provider}/${m.id}`, name: m.name, cost_in: m.cost?.input ?? null, cost_out: m.cost?.output ?? null, context: m.limit?.context ?? null, variants: m.variants }));
+          stack.agents = await coreFourOpencode.agents(port).catch(() => []);
+        }
+        stack.registry = port ? 'opencode' : 'none (no opencode session running: opencode tiers show no price)';
+        return sendJson(res, 200, stack);
       }
 
       // Re-open a session archived from a previous run (e.g. before a reboot).

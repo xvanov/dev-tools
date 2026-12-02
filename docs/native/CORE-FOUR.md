@@ -1,6 +1,6 @@
 # Core four in Jarvis (plan H)
 
-Status: done, 2026-12-01 (H1–H4). Source: the `ia3-1` lesson repo ("Agentic Engineering Primitives", IndyDevDan,
+Status: done, 2026-12-01 (H1–H5). Source: the `ia3-1` lesson repo ("Agentic Engineering Primitives", IndyDevDan,
 cloned at `~/ia3-1`, `harness_engineering/core-four/`), a Pi extension that exposes an agent's **core four**:
 context, model, prompt, tools. Builds on BUILD-ENRICHMENT.md (A–G), which already made each Build agent a
 configured core four (profiles). Decision D34 in PLAN.md.
@@ -27,7 +27,7 @@ ia3-1's own split matches ours:
 | `/context` | the active, compaction-aware conversation; per reply: in/out/cache tokens, cost, running total; header with context fill % | `src/build/track.ts`: totals per agent (main, each subagent), cost, tool calls. No context fill, no per-turn line, no compaction marker. Run: nothing | **Yes**: per-turn usage, context fill (last request's input + cache tokens against the window), compactions, for both Run and Build |
 | `/system-prompt` | the effective system prompt, verbatim, with size | Only the part Jarvis appends (`agent-prompt.md` + profile text). Claude Code builds the rest and does not expose it | **Yes, verbatim**, through the capture proxy (below) |
 | `/tools` | every wired tool, rendered as TypeScript declarations | Tool *calls* from the transcript; the allow/deny rules we set. Not the list the model was offered | **Yes**: the exact tool list from the request, rendered as TypeScript declarations, with which ones were used |
-| `/model-stack` | models as **tiers** (perf, $ in/out, context), alias instead of brand; switch by alias | Profiles pick `haiku/sonnet/opus/fable` + effort; termhub read the model (badge since removed) | **Partly**: the Run model picker shows each model with its price and context window. No OpenRouter stack: Build and Run are Claude Code on the subscription |
+| `/model-stack` | models as **tiers** (perf, $ in/out, context), alias instead of brand; switch by alias | Profiles pick `haiku/sonnet/opus/fable` + effort; termhub read the model (badge since removed) | **Yes, in Run** (D35): `termhub/model-stack.json` tiers across Claude Code and opencode (~40 models), price and context from opencode's registry. Build stays Claude Code on the subscription |
 | footer | `tier  TPS \| cost \| [###---] ctx%` always visible | model badge in the termhub sidebar | **Yes**: a footer under the active Claude terminal: model, effort, ctx %, cost, tokens/s, compactions |
 | auto-dump on `agent_end` / shutdown | writes context.md, model.md, system-prompt.md, tools.md | end of run copies transcripts + summary.json to `<data>/build-runs/run-<id>/` | **Yes**: the run folder also gets the four (`core-four/`), which also feeds the profile eval (F) |
 | `core_four` tool | the agent writes its own four to disk | — | No: an agent reading its own system prompt buys nothing here; the four are on disk per run already |
@@ -83,9 +83,48 @@ TypeScript. When a run ends, its folder `<data>/build-runs/run-<id>/core-four/` 
 `model.md`, `system-prompt.md`, `tools.md` and `capture.json` (ia3-1's auto-dump), so the four outlive
 termhub's 30 days and are there for the profile eval (F).
 
+## opencode, and the model stack (D35)
+
+opencode is the multi-provider harness in Run: through OpenCode Go and its free models it reaches ~40
+models (DeepSeek, GPT, Gemini, Kimi, GLM, Qwen, MiniMax, Grok, Claude Haiku…). Its own HTTP API already
+gives what Claude Code hides — session totals with the **real** provider cost, per-message usage, every
+model's price, context and effort variants (`/config/providers`), the tools offered per model
+(`/experimental/tool`) — so there is no proxy. What it does not give is the system prompt, and its
+`/api/session/:id/model` switch does not take: the terminal UI sends its own model with every message
+(verified on 1.18.15: the reply still came from the old model, and a restart with
+`--session <id> -m <model>` keeps the conversation's last model too).
+
+Both gaps close with one plugin, `termhub/opencode/jarvis-core-four.js`, loaded into every opencode
+session termhub starts (`OPENCODE_CONFIG_CONTENT={"plugin":[…]}` and `JARVIS_CF_URL`):
+
+- **observe**: `experimental.chat.system.transform` + `chat.params` → the exact system prompt, agent,
+  model and effort of each call, recorded in the same capture store as Claude's.
+- **control**: `chat.message` runs on each new user message before anything is sent; its message
+  carries model, effort variant, agent, extra system text and a tool on/off map. The plugin applies the
+  session's *steer* (set from the panel, held by sessiond) to it. Verified: model, agent, appended
+  prompt and tools all took effect, live, with no restart.
+
+The **model stack** (`termhub/model-stack.json`) is ia3-1's tier idea across both harnesses: claude
+tiers (subscription) and opencode tiers, price and context filled from opencode's registry. The panel's
+Model tab and the New terminal dialog offer them.
+
+### Pi vs opencode (research, 2026-12-01)
+
+Not interchangeable. **Pi** exposes the core four most completely from inside (`getSystemPrompt`,
+`getAllTools`, and `before_provider_request` sees the exact outgoing request for any provider — a capture
+proxy built in) but has no HTTP server: termhub would drive it through an extension or its stdin/stdout
+RPC mode, and it has no built-in subagents or permission rules. **opencode** is the more complete product
+(HTTP server and event stream that termhub already uses, subagents, per-agent permissions, MCP) but hides
+the system prompt from its API and its v2 server API is still marked experimental; termhub uses its v1
+routes plus the plugin. Neither replaces Claude Code on the subscription (Pi bills a Pro/Max login as
+per-token extra usage; opencode's Claude provider runs Claude Code underneath). Decision for now: opencode
+in Run (what is installed and integrated); revisit Pi if Build gets a multi-provider harness.
+
 ## Steps
 
 - [x] H1–H3 (termhub) (c83963a). The capture proxy in sessiond, the transcript tally, the footer and the panel
   (Context, Model, Prompt, Tools), and the Run controls (compact live; restart-and-resume for the rest).
 - [x] H4 (Build) (e87df04). Compactions in `track.ts`, the core-four section on the run card
   (`GET /api/build/:id/core-four`), the end-of-run `core-four/` snapshot.
+- [ ] H5 (opencode + model stack). The opencode plugin (prompt capture, steer), the opencode core-four
+  view and live controls, the model stack and its New terminal presets.

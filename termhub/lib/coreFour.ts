@@ -217,6 +217,8 @@ function readTally(t: Tally | null, file: string | null): Tally {
 let sessiondPort: number | null = null;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const REQUESTS_KEPT = 200;
+/** opencode's helper agents: they write titles and summaries, they are not the agent you talk to. */
+const HELPERS = /^(title|summary|compaction)$/;
 
 function enabled(): boolean {
   return String(process.env.TERMHUB_CORE_FOUR || '').toLowerCase() !== 'off';
@@ -305,7 +307,7 @@ function feedSse(s: Sse, chunk: string, now: number): Sse {
   return s;
 }
 
-interface Variant { variant: string; model: string | null; system: string[]; tools: Json[]; tool_names: string[]; chars: Json; count: number; first_at: string; last_at: string }
+interface Variant { variant: string; model: string | null; agent?: string | null; system: string[]; tools: Json[]; tool_names: string[]; chars: Json; count: number; first_at: string; last_at: string }
 interface Capture { id: string; variants: Map<string, Variant>; requests: Json[]; dirty: boolean; timer: any }
 const captures = new Map<string, Capture>();
 
@@ -362,9 +364,9 @@ function record(id: string, sum: Json): Json {
   const now = new Date().toISOString();
   const v = c.variants.get(sum.variant);
   if (v) { v.count++; v.last_at = now; v.model = sum.model; } else {
-    c.variants.set(sum.variant, { variant: sum.variant, model: sum.model, system: sum.system, tools: sum.tools, tool_names: sum.tool_names, chars: sum.chars, count: 1, first_at: now, last_at: now });
+    c.variants.set(sum.variant, { variant: sum.variant, model: sum.model, agent: sum.agent || null, system: sum.system, tools: sum.tools, tool_names: sum.tool_names, chars: sum.chars, count: 1, first_at: now, last_at: now });
   }
-  const req: Json = { at: now, variant: sum.variant, model: sum.model, effort: sum.effort, thinking: sum.thinking, messages: sum.messages, chars: sum.chars, status: null };
+  const req: Json = { at: now, variant: sum.variant, model: sum.model, effort: sum.effort, thinking: sum.thinking, messages: sum.messages, chars: sum.chars, status: null, ...(sum.agent ? { agent: sum.agent } : {}) };
   c.requests.push(req);
   if (c.requests.length > REQUESTS_KEPT) c.requests.splice(0, c.requests.length - REQUESTS_KEPT);
   persist(c);
@@ -460,8 +462,10 @@ function captureView(id: string): Json | null {
   for (const r of reqs) counts.set(r.variant, (counts.get(r.variant) || 0) + 1);
   // The main agent: the variant with the most tools (subagents and side calls get fewer), ties by use.
   const variants = [...c.variants.values()]
-    .map((v) => ({ variant: v.variant, model: v.model, count: v.count, first_at: v.first_at, last_at: v.last_at, chars: v.chars, tool_names: v.tool_names, tools: v.tool_names.length, preview: (v.system.find((s) => !/^x-anthropic-billing-header/.test(s)) || '').slice(0, 160) }))
-    .sort((a, b) => b.tools - a.tools || b.count - a.count);
+    .map((v) => ({ variant: v.variant, model: v.model, agent: v.agent || null, count: v.count, first_at: v.first_at, last_at: v.last_at, chars: v.chars, tool_names: v.tool_names, tools: v.tool_names.length, preview: (v.system.find((s) => !/^x-anthropic-billing-header/.test(s)) || '').slice(0, 160) }))
+    // Helper calls (title, summary, compaction) never count as the main agent; then most tools,
+    // most use, longest prompt.
+    .sort((a, b) => Number(HELPERS.test(a.agent || '')) - Number(HELPERS.test(b.agent || '')) || b.tools - a.tools || b.count - a.count || (b.chars?.system || 0) - (a.chars?.system || 0));
   return {
     variants,
     main: variants[0]?.variant || null,

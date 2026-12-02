@@ -66,3 +66,5 @@ termhub/test/mobile/out/
 
 # npm download caches (termhub/.cache/npm from an install run with npm_config_cache)
 .cache/
+# and termhub's model stack (core four, D35)
+!termhub/model-stack.json

@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "opencode plugins termhub loads into the opencode sessions it starts (see jarvis-core-four.js)."
+}
