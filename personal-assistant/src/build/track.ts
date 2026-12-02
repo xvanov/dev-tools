@@ -101,12 +101,18 @@ function parseAgent(text: string, fallbackModel?: string | null): Json {
   let model: string | null = null;
   let turns = 0;
   let context = 0; // tokens in the context at the newest assistant message: its input + cache read + cache write
+  const compactions: Json[] = []; // `system` compact_boundary lines: when, auto or manual, tokens before and after
   for (const line of String(text).split('\n')) {
     if (!line.trim()) continue;
     let o: Json;
     try { o = JSON.parse(line); } catch { continue; }
     const at: string | null = o.timestamp || null;
     if (at) { started = started || at; last = at; }
+    if (o.type === 'system' && o.subtype === 'compact_boundary') {
+      const cm = o.compactMetadata || {};
+      compactions.push({ at, trigger: String(cm.trigger || 'unknown'), pre: n(cm.preTokens), post: n(cm.postTokens) });
+      continue;
+    }
     const m = o.message;
     if (!m || typeof m !== 'object') continue;
     if (o.type === 'assistant') {
@@ -149,7 +155,7 @@ function parseAgent(text: string, fallbackModel?: string | null): Json {
     cost += costOf(usage, mm || model, fallbackModel);
   }
   return {
-    model, turns, started_at: started, last_at: last, cost_usd: cost, messages: msgs.size, context_tokens: context,
+    model, turns, started_at: started, last_at: last, cost_usd: cost, messages: msgs.size, context_tokens: context, compactions,
     tokens: { in: total.in, out: total.out, cache_read: total.cacheRead, cache_write: total.cacheWrite5m + total.cacheWrite1h },
     calls,
   };
@@ -184,7 +190,7 @@ function summarize(agents: Array<{ id: string; kind: 'main' | 'subagent'; type?:
   const win = windowOf(main?.parsed.model, used);
   return {
     agents: out,
-    context: { tokens: used, window: win, pct: Math.min(100, Math.round((used / win) * 100)), model: main?.parsed.model || null },
+    context: { tokens: used, window: win, pct: Math.min(100, Math.round((used / win) * 100)), model: main?.parsed.model || null, compactions: main?.parsed.compactions || [] },
     totals: {
       cost_usd: sum((a) => a.cost_usd), in: sum((a) => a.tokens.in), out: sum((a) => a.tokens.out),
       cache_read: sum((a) => a.tokens.cache_read), cache_write: sum((a) => a.tokens.cache_write), calls: sum((a) => a.call_count),
@@ -287,6 +293,7 @@ async function archive(run: Row, view: Json | null): Promise<string | null> {
       errors: agents.reduce((t, a) => t + Number(a.errors || 0), 0), messages: msgs.length, archived_at: new Date().toISOString(),
     };
     fs.writeFileSync(path.join(dest, 'summary.json'), JSON.stringify(summary, null, 2));
+    await require('./coreFour.ts').snapshot(run, view, dest);
     return dest;
   } catch (err) {
     log.warn('could not archive the run', { run: run.id, message: (err as Error).message });

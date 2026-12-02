@@ -117,6 +117,10 @@
   @media (prefers-reduced-motion: reduce) { .blk.running { animation: none; } }
 
   .calls > summary { cursor: pointer; font-size: var(--text-sm); color: var(--ink-2); }
+  .cf dl.cfkv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0; font-size: 12px; }
+  .cf dl.cfkv dt { color: var(--ink-2); } .cf dl.cfkv dd { margin: 0; overflow-wrap: anywhere; }
+  .cfchips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; } .chip.cfused { border-color: var(--ok); color: var(--ok); }
+  pre.cfpre { max-height: 420px; overflow: auto; margin: 6px 0; padding: 8px; font: 11px/1.45 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); border-radius: 6px; }
   ul.steps, ul.msgs { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; }
   ul.steps li { display: flex; gap: 8px; align-items: baseline; min-width: 0; font-size: 12px; }
   .tname { font: 600 12px var(--font-mono); flex: none; }

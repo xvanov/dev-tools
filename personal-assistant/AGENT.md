@@ -628,6 +628,13 @@ prompt is one file, `src/build/agent-prompt.md`; edit it there. The software fac
   `CLAUDE_CODE_SUBAGENT_MODEL`. Subagents are `.claude/agents/<name>.md` in the run's folder, listed in the
   worktree's `info/exclude` so the agent never commits them; the repo's own agent of the same name wins. The profile
   is on `build_run` and in `summary.json`.
+- **Core four, observed** (`src/build/coreFour.ts`; D34, docs/native/CORE-FOUR.md): each run card on the Build board has a
+  *core four* section (`GET /api/build/:id/core-four[?variant=]`, read-only, from the run's termhub `GET /api/sessions/<session_id>/core-four`):
+  model, effort and thinking as sent, request count and tokens/s, context fill and compactions (`track.ts` now reads
+  `compact_boundary` lines), what fills the window, the offered tools with the used ones marked, the system prompt verbatim and
+  the tools as TypeScript. termhub's sessiond proxies the run's API calls to get these. When a run ends, `archive` writes
+  `<data>/build-runs/run-<id>/core-four/` (`context.md`, `model.md`, `system-prompt.md`, `tools.md`, `capture.json`). Build is
+  view-only here: the profile decides what a run launches with; termhub refuses to restart a Build terminal with new settings.
 - **Agent settings and parity** (`src/agentSettings.ts`; BUILD-ENRICHMENT.md B): the dashboard's **Agents** page (`/agents`, linked from
   Build) edits every Build profile (model, effort, permission mode, subagent model, caps, repo, the prompt appended to the read-only
   base prompt, MCP servers, allow/deny rules, subagents; reset a built-in one to what ships; a built-in one cannot be deleted, the planner names it), the PA chat's model and each worker

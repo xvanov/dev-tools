@@ -447,8 +447,63 @@
     var k = function (n) { return n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : Math.round(n / 1000) + 'k'; };
     var cls = c.pct >= 90 ? ' crit' : c.pct >= 70 ? ' warn' : '';
     return el('div', { class: 'ctx' + cls, title: 'Tokens in context at the last model message, against the model’s window (' + (c.model || 'model unknown') + ')' },
-      el('span', { text: 'context ' + k(c.tokens) + ' / ' + k(c.window) + ' (' + c.pct + '%)' }),
+      el('span', { text: 'context ' + k(c.tokens) + ' / ' + k(c.window) + ' (' + c.pct + '%)' + (c.compactions && c.compactions.length ? ' · compacted ' + c.compactions.length + '×' : '') }),
       el('span', { class: 'ctxbar' }, el('i', { style: 'width:' + Math.min(100, c.pct) + '%' })));
+  }
+
+  // The core four as observed (src/build/coreFour.ts, D34): what the model actually got — the
+  // system prompt verbatim, the offered tools as TypeScript, model/effort/speed per request,
+  // what fills the context. Read from the run's termhub when opened; view only (the profile
+  // decides what a run launches with).
+  function loadCoreFour(id) {
+    state.cf = state.cf || {};
+    if (state.cf[id] && state.cf[id].loading) return;
+    state.cf[id] = Object.assign({}, state.cf[id], { loading: true });
+    var json = function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); };
+    fetch('api/build/' + id + '/core-four').then(json).then(function (v) {
+      var main = v.capture && v.capture.main;
+      var had = state.cf[id] && state.cf[id].main;
+      if (!main || (had && had.variant === main)) return { v: v, main: had || null };
+      return fetch('api/build/' + id + '/core-four?variant=' + encodeURIComponent(main)).then(json).then(function (m) { return { v: v, main: m }; });
+    }).then(function (r) { state.cf[id] = { at: Date.now(), v: r.v, main: r.main }; }, function (e) { state.cf[id] = { at: Date.now(), error: e.message }; })
+      .then(draw);
+  }
+  function coreFour(run) {
+    var key = run.id + ':cf';
+    var d = el('details', { class: 'calls cf' }, el('summary', { text: 'core four · context, model, prompt, tools' }));
+    var c = state.cf && state.cf[run.id];
+    if (state.open[key]) {
+      d.setAttribute('open', '');
+      if (!c || (!c.loading && Date.now() - c.at > (isLive(run) ? 15000 : 600000))) loadCoreFour(run.id);
+    }
+    d.addEventListener('toggle', function () { state.open[key] = d.open; if (d.open) loadCoreFour(run.id); });
+    if (!c || (!c.v && !c.error)) { d.append(el('div', { class: 'meta', text: 'Loading…' })); return d; }
+    if (c.error) { d.append(el('div', { class: 'meta', text: 'Not available: ' + c.error })); return d; }
+    var v = c.v, cap = v.capture, t = v.transcript, last = cap && cap.last, m = c.main;
+    var k = function (n) { n = Number(n) || 0; return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n); };
+    var rows = [];
+    rows.push(['model', ((last && last.model) || (t && t.model) || run.model) + ' · effort ' + ((last && last.effort) || run.effort || '—') + ' · thinking ' + ((last && last.thinking) || '—')]);
+    if (cap) rows.push(['requests', cap.count + ' captured' + (cap.tps ? ' · ' + cap.tps + ' tok/s avg' : '') + ' · ' + cap.variants.length + ' agent variant' + (cap.variants.length === 1 ? '' : 's')]);
+    if (t) rows.push(['context', k(t.context.tokens) + ' / ' + k(t.context.window) + ' (' + t.context.pct + '%) · ' + t.compactions.length + ' compaction' + (t.compactions.length === 1 ? '' : 's')]);
+    if (last && last.chars && last.context) {
+      var ch = last.chars, tot = ch.system + ch.tools + ch.messages || 1;
+      rows.push(['fills it', 'system ≈' + k(last.context * ch.system / tot) + ' · tools ≈' + k(last.context * ch.tools / tot) + ' · messages ≈' + k(last.context * ch.messages / tot) + ' (estimated from size)']);
+    }
+    d.append(el.apply(null, ['dl', { class: 'cfkv' }].concat([].concat.apply([], rows.map(function (r) { return [el('dt', { text: r[0] }), el('dd', { text: r[1] })]; })))));
+    if (!m) { d.append(el('div', { class: 'meta', text: 'Prompt and tools not captured: the run\'s termhub did not proxy it (started before capture, or TERMHUB_CORE_FOUR=off).' })); return d; }
+    var used = (t && t.tools) || {};
+    d.append(el.apply(null, ['div', { class: 'cfchips' }].concat(m.tool_names.map(function (n) {
+      return el('span', { class: 'chip mono' + (used[n] ? ' cfused' : ''), text: n + (used[n] ? ' ×' + used[n] : '') });
+    }))));
+    var sub = function (name, label, text) {
+      var x = el('details', { class: 'calls' }, el('summary', { text: label }), el('pre', { class: 'cfpre', text: text }));
+      if (state.open[key + name]) x.setAttribute('open', '');
+      x.addEventListener('toggle', function () { state.open[key + name] = x.open; });
+      return x;
+    };
+    d.append(sub(':p', 'system prompt · ' + m.system_chars.toLocaleString() + ' chars · ≈' + k(m.system_tokens_est) + ' tokens', m.system));
+    d.append(sub(':t', 'tools as TypeScript · ' + m.tool_names.length + ' offered · ≈' + k(m.tools_tokens_est) + ' tokens', m.tools_ts));
+    return d;
   }
 
   // The newest tool-call sentences, oldest first; the last one is what the agent is doing now.
@@ -494,6 +549,7 @@
       open.map(function (a) { return askBox(run, a); }),
       timeline(run, now),
       steps(run),
+      coreFour(run),
       run.messages.length ? el.apply(null, ['ul', { class: 'msgs' }].concat(run.messages.map(msgRow))) : null,
       live ? el('div', { class: 'row' }, sendIn, sendBtn) : null);
   }

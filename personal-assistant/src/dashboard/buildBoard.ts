@@ -145,6 +145,16 @@ async function route(req: Req, res: Res, url: URL, { send, readJson }: { send: C
     send(res, 200, await data(url));
     return true;
   }
+  // A run's core four as observed (src/build/coreFour.ts, D34): read-only, from the run's termhub.
+  // `?variant=<hash>` is one captured prompt + tool list in full. Above the POST guard: it is a read.
+  const cf = req.method === 'GET' ? /^\/api\/build\/(\d+)\/core-four$/.exec(url.pathname) : null;
+  if (cf) {
+    const run = await require('../repo').buildRuns.byId(Number(cf[1]));
+    if (!run) { send(res, 404, { error: 'no such run' }); return true; }
+    const v = await require('../build/coreFour.ts').view(run, url.searchParams.get('variant'));
+    send(res, v ? 200 : 404, v || { error: 'termhub has no core-four data for this run' });
+    return true;
+  }
   if (req.method !== 'POST' || !url.pathname.startsWith('/api/build/')) return false;
   if (req.headers['x-pa'] !== '1') {
     send(res, 403, { error: 'missing X-PA header' });

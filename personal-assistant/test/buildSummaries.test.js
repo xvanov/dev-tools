@@ -56,7 +56,7 @@ const viewOf = (n, over = {}) => ({ totals: { calls: n }, agents: [{ id: 'main',
     const parsed = T.parseAgent(text, 'opus');
     assert.strictEqual(parsed.context_tokens, 91_020, 'the newest message: input + cache read + cache write');
     const sum = T.summarize([{ id: 'main', kind: 'main', parsed }], { runLive: true });
-    assert.deepStrictEqual(sum.context, { tokens: 91_020, window: 1_000_000, pct: 9, model: 'claude-opus-5-5' });
+    assert.deepStrictEqual(sum.context, { tokens: 91_020, window: 1_000_000, pct: 9, model: 'claude-opus-5-5', compactions: [] });
   }
 
   // ----------------------------------------------------------------------- settings ----
