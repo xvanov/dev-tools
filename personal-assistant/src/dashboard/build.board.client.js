@@ -7,7 +7,11 @@
  * calls as steps; and the messages the agent and Jarvis exchanged (notes,
  * asks, replies), an open ask with its reply box. Runs the agents asked about
  * are lifted into "Needs you". Ten runs a page. A second opinion's two runs are
- * grouped under their fused report (BUILD-ENRICHMENT G).
+ * grouped under their fused report (BUILD-ENRICHMENT G). Above the runs, "Run
+ * sessions": agent sessions opened in termhub by hand (not by Build), observed
+ * only, each with the Plan card it works on or an amber "not in plan", and a
+ * picker to correct that (GET api/build/sessions, POST api/build/sessions/match;
+ * src/build/runSessions.ts), re-read every 15 s.
  *
  * Data: GET api/build (src/dashboard/buildBoard.ts), re-read every 5 s while an
  * agent is live, every 30 s otherwise, and at once on an action. Everything an
@@ -200,7 +204,33 @@
     return out;
   }
 
-  var pure = { extraView: extraView, usageSummary: usageSummary, resetsIn: resetsIn, meterView: meterView, dur: dur, money: money, elapsed: elapsed, decisionAnswers: decisionAnswers, resultLink: resultLink, pageCount: pageCount, evalRows: evalRows, lanes: lanes, order: order, grouped: grouped, isLive: isLive, PAGE: PAGE };
+  /**
+   * A Run session's Plan match as a chip: {text, cls, title}. Not in plan is amber; a card is "plan #12";
+   * not judged yet is plain. The title says who decided (rule, model, by hand) and why.
+   */
+  function sessionVerdict(x) {
+    var v = (x && x.verdict) || {};
+    var by = v.source === 'manual' ? 'set by hand' : v.source === 'rule' ? 'matched by a rule' : v.source === 'model' ? 'matched by the plan-match model' + (v.confidence != null ? ' (' + Math.round(num(v.confidence) * 100) + '% sure)' : '') : '';
+    var why = [by, v.reason].filter(Boolean).join(': ');
+    if (v.state === 'planned' && v.card) return { text: 'plan #' + v.card.id, cls: 'rs-planned', title: why };
+    if (v.state === 'unplanned') return { text: 'not in plan', cls: 'rs-unplanned', title: why };
+    return { text: 'not judged yet', cls: '', title: why || 'the worker has not looked at this session yet' };
+  }
+
+  /** Run sessions in board order: not in plan first, then not judged, then planned; working ones first within each. */
+  function sessionOrder(list) {
+    var rank = function (x) { var s = x.verdict && x.verdict.state; return s === 'unplanned' ? 0 : s === 'planned' ? 2 : 1; };
+    return (list || []).slice().sort(function (a, b) { return rank(a) - rank(b) || (b.working ? 1 : 0) - (a.working ? 1 : 0) || String(a.title).localeCompare(String(b.title)); });
+  }
+
+  /** The correction picker's value for a session: 'auto' (no correction), 'none' (marked not in plan) or a card id. */
+  function matchValue(x) {
+    var v = (x && x.verdict) || {};
+    if (v.source !== 'manual') return 'auto';
+    return v.card ? String(v.card.id) : 'none';
+  }
+
+  var pure = { sessionVerdict: sessionVerdict, sessionOrder: sessionOrder, matchValue: matchValue, extraView: extraView, usageSummary: usageSummary, resetsIn: resetsIn, meterView: meterView, dur: dur, money: money, elapsed: elapsed, decisionAnswers: decisionAnswers, resultLink: resultLink, pageCount: pageCount, evalRows: evalRows, lanes: lanes, order: order, grouped: grouped, isLive: isLive, PAGE: PAGE };
   if (typeof document === 'undefined') return pure;
 
   // ---- the browser half ------------------------------------------------------------
@@ -253,7 +283,7 @@
     });
   }
 
-  var state = { data: null, page: 1, timer: null, open: {}, usage: null, usageTimer: null, drafts: {} };
+  var state = { data: null, page: 1, timer: null, open: {}, usage: null, usageTimer: null, drafts: {}, sessions: null, sessionsTimer: null };
 
   // The subscription limits (api/factory/usage, cached a minute server side; stale numbers say so): bars by severity, the Fable one lit when Fable is the chosen model.
   function drawUsage() {
@@ -335,10 +365,70 @@
     state.timer = setTimeout(load, live ? 5000 : 30000);
   }
 
-  // A redraw rebuilds the cards: not while you are typing in one.
+  // A redraw rebuilds the cards: not while you are typing in one (or have a picker open).
   function typing() {
     var a = document.activeElement;
-    return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && document.getElementById('board').contains(a);
+    return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT') && document.getElementById('board').contains(a);
+  }
+
+  // Run sessions (api/build/sessions): read every 15 s; the board redraws with them.
+  function loadSessions() {
+    clearTimeout(state.sessionsTimer);
+    return fetch('api/build/sessions').then(function (r) { return r.json(); }).then(function (d) { state.sessions = d; draw(); })
+      .catch(function () { /* the section is optional */ })
+      .then(function () { state.sessionsTimer = setTimeout(loadSessions, 15000); });
+  }
+
+  function sessionRow(x, cards) {
+    var v = sessionVerdict(x);
+    var c = x.verdict && x.verdict.card;
+    var k = function (n) { return n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : Math.round(n / 1000) + 'k'; };
+    var pick = el('select', { 'aria-label': 'Plan card for session ' + x.title, class: 'replyin rspick' },
+      el('option', { value: 'auto', text: 'Automatic match' }),
+      el('option', { value: 'none', text: 'Not in plan' }));
+    var known = {};
+    (cards || []).forEach(function (cd) { known[cd.id] = true; pick.append(el('option', { value: String(cd.id), text: '#' + cd.id + ' ' + cd.title })); });
+    if (c && !known[c.id]) pick.append(el('option', { value: String(c.id), text: '#' + c.id + ' ' + (c.title || '') + (c.status && c.status !== 'open' ? ' (' + c.status + ')' : '') }));
+    pick.value = matchValue(x);
+    pick.addEventListener('change', function () {
+      var val = pick.value;
+      var body = { machine: x.machine, session: x.id };
+      if (val === 'auto') body.auto = true; else if (val === 'none') body.unplanned = true; else body.card = Number(val);
+      pick.disabled = true;
+      post('api/build/sessions/match', body).then(function () { toast(val === 'auto' ? 'back to the automatic match' : val === 'none' ? 'marked not in plan' : 'linked to card #' + val); pick.blur(); return loadSessions(); })
+        .catch(function (e) { toast(e.message); }).then(function () { pick.disabled = false; });
+    });
+    var auto = x.auto ? (x.auto.card ? 'automatic: plan #' + x.auto.card.id : 'automatic: ' + (x.auto.state === 'unplanned' ? 'not in plan' : 'not judged yet')) : null;
+    return el('article', { class: 'job rs' + (v.cls === 'rs-unplanned' ? ' rs-off' : ''), id: 'rs-' + x.machine + '-' + x.id },
+      el('div', { class: 't', text: x.title || x.cwd }),
+      el('div', { class: 'chips' },
+        chip(v.text, v.cls, v.title),
+        chip(x.working ? 'working' : (x.last_activity_at ? 'idle since ' + clock(x.last_activity_at) : 'idle'), x.working ? 's-running' : ''),
+        chip(x.harness, 'mono'),
+        x.model ? chip(x.model, 'mono') : null,
+        x.cost_usd != null ? (x.cost_is === 'real'
+          ? chip(money(x.cost_usd), 'mono', 'What the provider charged (opencode), as termhub reports it')
+          : chip(money(x.cost_usd) + ' notional', 'mono', 'What this would cost at API prices; the subscription is not billed per session')) : null,
+        x.context && x.context.pct != null ? chip(Math.round(x.context.pct) + '% context', 'mono', k(x.context.tokens) + (x.context.window ? ' of ' + k(x.context.window) : '') + ' tokens') : null,
+        chip(x.machine, 'mono', 'The machine whose termhub runs it')),
+      el('div', { class: 'meta mono', text: x.cwd }),
+      c ? el('div', { class: 'why result' }, 'Plan card: ', el('a', { href: './#card-' + c.id, text: '#' + c.id + (c.title ? ' ' + c.title : '') }), c.status && c.status !== 'open' ? ' (' + c.status + ')' : '') : null,
+      x.verdict && x.verdict.reason ? el('div', { class: 'why', text: (x.verdict.source === 'manual' ? 'By hand' : x.verdict.source === 'rule' ? 'Rule' : x.verdict.source === 'model' ? 'Model' : 'Not judged') + ': ' + x.verdict.reason + (auto ? ' · ' + auto : '') }) : null,
+      el('div', { class: 'actions' },
+        x.url ? el('a', { class: 'btn', href: x.url, target: '_blank', rel: 'noopener noreferrer', text: 'Open in termhub' }) : null,
+        pick));
+  }
+
+  function sessionsSection() {
+    var d = state.sessions;
+    if (!d || (!(d.sessions || []).length && !(d.errors || []).length)) return null;
+    var list = sessionOrder(d.sessions);
+    var off = list.filter(function (x) { return x.verdict && x.verdict.state === 'unplanned'; }).length;
+    return el.apply(null, ['section', { class: 'runsessions', id: 'runsessions' },
+      el('h2', {}, 'Run sessions', el('span', { class: 'n', text: String(list.length) }), off ? el('span', { class: 'chip rs-unplanned', text: off + ' not in plan' }) : null),
+      el('div', { class: 'meta', text: 'Agent sessions opened in termhub by hand. Observed only: Build does not stop, steer or cap them.' })]
+      .concat(list.map(function (x) { return sessionRow(x, d.cards); }),
+        (d.errors || []).map(function (e) { return el('div', { class: 'meta bad', text: e.machine + ' did not answer: ' + e.error }); })));
   }
 
   function act(button, fn, done) {
@@ -607,6 +697,7 @@
         return el('div', { class: 'job' }, el('div', { class: 't', text: '#' + n.run + (n.kind === 'idle' ? ' (idle) ' : ' ') + n.task }), el('div', { class: 'why', text: n.question }),
           el('a', { class: 'btn', href: '#run-' + n.run, text: n.kind === 'idle' ? 'Look at its card' : 'Answer on its card' }));
       }))) : null,
+      sessionsSection(),
       el.apply(null, ['section', { class: 'runsec' }, el('h2', {}, 'Agents', el('span', { class: 'n', text: String(d.total) }))].concat(
         runs.length ? runs.map(function (it) { return it.group ? groupCard(it, d.now) : card(it.run, d.now); }) : [el('div', { class: 'empty', text: 'No agent runs yet. Do on a Plan card starts one.' })])),
       pager(d.total)].filter(function (n) { return n != null; }));
@@ -640,9 +731,10 @@
   if (modelSel) modelSel.addEventListener('change', drawUsage);
 
   load();
+  loadSessions();
   loadUsage();
   loadEval();
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(); loadUsage(); loadEval(); } });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(); loadSessions(); loadUsage(); loadEval(); } });
   window.addEventListener('focus', loadUsage);
   return Object.assign({ load: load }, pure);
 });

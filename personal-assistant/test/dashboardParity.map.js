@@ -27,6 +27,7 @@ module.exports = {
     // ---- Build ----
     'buildBoard.ts /api/build/runs': { tool: 'build_start', verb: 'do' },
     'buildBoard.ts /api/build/:id/{stop|reply|send}': { tool: ['build_stop', 'build_reply', 'build_send'], verb: ['run stop', 'run reply', 'run send'] },
+    'buildBoard.ts /api/build/sessions/match': { tool: 'build_session_match', verb: 'run match' },
     'server.ts /api/commitments/:id/dispatch': { tool: 'build_start', verb: 'do' },
     'server.ts /api/commitments/:id/build-settings': { tool: 'card_build_settings', verb: 'card settings' },
 

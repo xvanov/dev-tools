@@ -636,6 +636,14 @@ const config = {
     // the two reports. A strong model by default; the `fuse` pass on the Agents page can point it at an
     // `azure/` open-weight model. Purpose build-fuse (discretionary spend).
     fuseModel: modelEnv('PA_FUSE_MODEL', 'claude-opus-5-5'),
+    // Run sessions on Build (src/build/runSessions.ts): agent sessions opened in termhub by hand, observed
+    // only, each matched to an open Plan card (or none: not in the plan). Rules first; then one short call
+    // on this cheap model (the `plan-match` pass on the Agents page; purpose build-plan-match, discretionary
+    // spend), only when the session's prompts changed and at most once per planMatchGapS per session.
+    // PA_PLAN_MATCH=0 keeps the list and the rules but makes no model call.
+    planMatchEnabled: env('PA_PLAN_MATCH', '1') !== '0',
+    planMatchModel: modelEnv('PA_PLAN_MATCH_MODEL', 'azure/pa'),
+    planMatchGapS: envInt('PA_PLAN_MATCH_GAP_S', 600),
   },
 
   // Jarvis pages (src/pages): one JSON file per page under PA_PAGES_DIR, rendered
@@ -699,7 +707,7 @@ const config = {
       return Number.isFinite(n) ? n : 10;
     })(),
     essential: env('PA_BUDGET_ESSENTIAL', 'distill,reconcile,connector,reply-close').split(',').map((s) => s.trim()).filter(Boolean),
-    discretionary: env('PA_BUDGET_DISCRETIONARY', 'eager,research,digest,planner,card,propose,dedupe,build-summary,build-fuse').split(',').map((s) => s.trim()).filter(Boolean),
+    discretionary: env('PA_BUDGET_DISCRETIONARY', 'eager,research,digest,planner,card,propose,dedupe,build-summary,build-fuse,build-plan-match').split(',').map((s) => s.trim()).filter(Boolean),
   },
 
   // OpenTelemetry into Meter (plan 7.5; src/telemetry). Spans of the main hops

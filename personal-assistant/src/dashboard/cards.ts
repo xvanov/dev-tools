@@ -18,7 +18,7 @@ type Session = Row & { role?: string };
 /** What forCommitments() knows about one commitment. */
 type Info = {
   links: Link[]; sessions: Session[]; context: unknown; context_at: unknown; who: unknown;
-  project: unknown; source: unknown; occurred_at: unknown; item: Row; chain: unknown[]; build?: unknown;
+  project: unknown; source: unknown; occurred_at: unknown; item: Row; chain: unknown[]; build?: unknown; run_sessions?: unknown[];
 };
 /** The dashboard state enrich() adds to (server.js's /api/state). */
 type State = { commitments?: Row[]; selfNotes?: { items?: Row[] }[]; needsYou?: Row[]; looksDone?: Row[] };
@@ -64,6 +64,8 @@ async function forCommitments(ids: unknown[], { evidenceIds = [] }: { evidenceId
   const h = hubs();
   const chains = await chainsFor(want).catch(() => new Map());
   const builds = await buildsFor(want).catch(() => new Map());
+  // Run sessions (agent sessions opened in termhub by hand) matched to these cards (src/build/runSessions.ts).
+  const live = await require('../build/runSessions.ts').forCards(want).catch(() => new Map());
   for (const d of found) {
     const text = [d.summary, d.detail, d.body, d.later].filter(Boolean).join('\n');
     const built = L.cardLinks({
@@ -85,6 +87,7 @@ async function forCommitments(ids: unknown[], { evidenceIds = [] }: { evidenceId
       item: itemOf(d),
       chain: chains.get(String(d.id)) || [],
       build: builds.get(String(d.id)) || null,
+      run_sessions: live.get(String(d.id)) || [],
     });
   }
   const evidence = new Map<string, Row>(ev.map((e: Row) => [String(e.evidence_id), e]));
@@ -194,6 +197,7 @@ function attach(card: Row, info: Info | null | undefined) {
   card.links = info.links;
   card.chain = info.chain || [];
   card.build = info.build || null;
+  card.run_sessions = info.run_sessions || [];
   card.sessions = info.sessions;
   card.context = info.context;
   card.context_at = info.context_at;

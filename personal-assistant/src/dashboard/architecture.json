@@ -400,6 +400,7 @@
           "build_set_idle",
           "build_reply",
           "build_send",
+          "build_session_match",
           "build_stop",
           "card_edit",
           "card_build_settings",
@@ -442,7 +443,8 @@
           "profile get",
           "agents get",
           "run list",
-          "run status"
+          "run status",
+          "run sessions"
         ],
         "ask": [
           "do",
@@ -467,6 +469,7 @@
           "run reply",
           "run send",
           "run stop",
+          "run match",
           "profile set",
           "profile delete",
           "profile reset",
@@ -550,6 +553,7 @@
           "build_reply",
           "build_send",
           "build_stop",
+          "build_session_match",
           "card_edit",
           "card_build_settings",
           "card_plan_propose",
@@ -840,6 +844,7 @@
         "runs",
         "build-heartbeat",
         "build-runs",
+        "run-sessions",
         "routines",
         "routine-suggest",
         "digest",
@@ -1266,7 +1271,8 @@
         "build_eval_trial",
         "card_plan",
         "card_plan_item",
-        "turn_log"
+        "turn_log",
+        "run_session_match"
       ],
       "env": [
         {
@@ -1376,7 +1382,8 @@
         "Second opinion (BUILD-ENRICHMENT G)": "src/build/secondOpinion.ts. Card setting secondOpinion: <profile> in build.card.<id> (card menu row, card_build_settings second_opinion, `pa card settings <id> --second-opinion <profile>|off`; per start: build_start second_opinion, `pa do --second-opinion`, POST /api/commitments/:id/dispatch {secondOpinion}); report tasks only (D30, coding stays one agent): refused unless the card's own run is read-only (permission mode dontAsk or plan: the research profile) and the second profile is read-only and another profile. Do then starts two sibling runs of the same task, A on the card's profile and B on the second (different model), linked by build_run.origin `second-opinion:<group>:<a|b>`; B ignores the card's own overrides and the one-live-run rule; the two agents never see each other. Fuse: the worker's build-runs pass (every 15 s) calls sweep(); a pair whose runs have all ended is fused once by one tool-less llm.complete on the `fuse` pass model (PA_FUSE_MODEL, default claude-opus-5-5, overridable on the Agents page, e.g. an azure/ open-weight model; purpose build-fuse, a discretionary purpose the daily budget can pause) with both reports as delimited data (never instructions), answering Agreements, Disagreements (which side), What only A saw, What only B saw, Recommendation. A run failing or stopped does not block it: fused from what exists and the report says so (one report: no model call; none: stored as such); at the daily cap or on a model failure the two reports are stored side by side with the reason. Each report is cut to 12000 chars, output 4000 tokens. Exactly once: a fused row, a fuse-claim row (lowest fresh claim wins across processes, a claim over 10 min old is a crashed fuser) and an in-process guard. Stored as <data>/build-reports/second-opinion-<group>.md and a build_msg row of kind `fused` on both runs; one notice (dedupeKey build-fuse:<group>). The Build board groups the pair under the fused report, the Plan card links it, build_run returns it.",
         "Profile settings (B)": "profiles are edited on the dashboard's /agents page, by the chat (profile_list|get|set|delete|reset) and by `pa profile list|get|set|delete|reset`, all through src/agentSettings.ts: set changes only the fields given (null clears one to the next layer; a tools patch naming one list leaves the others), reset puts a built-in profile back to what ships or restores a deleted one, and the views mark each profile built-in / edited.",
         "Profiles": "src/build/profiles.ts, table build_profile (sql/047, sql-sqlite/019; src/repo/buildProfiles.ts): a saved, named Build agent = description, model, effort, permission_mode (null = Build's bypass default; dontAsk = read-only; plan is not, it ignores allow rules for commands that write), prompt (appended to src/build/agent-prompt.md), tools {mcp, allow, deny}, subagents [{name, description, model, prompt, tools}], subagent_model, caps (cost_cap_usd, wall_cap_min, idle_after_s), repo_path; a null field falls through. Seeds written once, never over an edit: chore (sonnet, low), feature (opus, medium, an explorer subagent), research (sonnet, medium, dontAsk mode, report in the run result), quick (haiku, low). Resolution per field: this call (build_start / pa do / Do body) > the card's build.card.<id> (profile, model, effort, caps) > the profile > the defaults (env); no profile and no card setting launches exactly as before. Chosen by: build_start profile, pa do --profile, the card menu, a frozen offer's payload.profile, the planner by task kind (investigate/review: research, coding: feature, admin: chore), and dispatch.start mode \"plan\" (the planner's research runs) meaning research. Reaches Claude Code as --model, --effort, --permission-mode (the --dangerously-skip-permissions flag is dropped for any mode but bypass, which it would override), --strict-mcp-config always plus --mcp-config <worktrees>/build-<run>.mcp.json for tools.mcp (servers come from the build.mcp setting), permissions.allow/deny in the run's --settings file build-<run>.settings.json (dontAsk adds the exact Bash/PowerShell(node \"<pa.js>\" run *) rules so the agent can report), env CLAUDE_CODE_SUBAGENT_MODEL for subagent_model (no flag exists; subagent_model may be a provider/model for opencode runs, which a Claude run maps back to its alias through the stack's equivalents or drops with a warning), and .claude/agents/<name>.md files in the run folder, listed in the worktree's info/exclude so the agent never commits them. The profile name is on build_run and in summary.json.",
-        "Core four, observed (D34)": "Each run card has a core four section (GET /api/build/:id/core-four, read-only) from the run's termhub: model/effort/thinking as sent, requests and tokens/s, context fill and compactions, what fills the window, offered tools (used ones marked), the system prompt verbatim and the tools as TypeScript. At the end of a run the run folder gets core-four/: context.md, model.md, system-prompt.md, tools.md rendered by termhub for either harness (GET /api/core-four/dump?harness=claude|opencode&agent_session=&capture=&cwd=; Build has no renderer of its own) and capture.json; when termhub cannot render them only capture.json is kept, with a warning. View only: the profile decides what a run launches with."
+        "Core four, observed (D34)": "Each run card has a core four section (GET /api/build/:id/core-four, read-only) from the run's termhub: model/effort/thinking as sent, requests and tokens/s, context fill and compactions, what fills the window, offered tools (used ones marked), the system prompt verbatim and the tools as TypeScript. At the end of a run the run folder gets core-four/: context.md, model.md, system-prompt.md, tools.md rendered by termhub for either harness (GET /api/core-four/dump?harness=claude|opencode&agent_session=&capture=&cwd=; Build has no renderer of its own) and capture.json; when termhub cannot render them only capture.json is kept, with a warning. View only: the profile decides what a run launches with.",
+        "Run sessions and plan match": "src/build/runSessions.ts, table run_session_match (sql/052, sql-sqlite/024; src/repo/runSessions.ts), worker pass run-sessions every 60 s. Agent sessions (kind claude | opencode) open in termhub on this machine and every PA_MACHINES one (one termhub reached twice counted once) that Build did not start (no links.external build-<run>) and that are not the PA chat: listed on the Build board above the runs (GET /api/build/sessions: title, folder, harness, model, cost from termhub's footer, notional for Claude and real for opencode and never summed, context, working or idle since, Open in termhub). Observed only: never stopped, steered or capped. Plan match per session: rules first and free (started from a card via links.card; its folder is a Build worktree of a card; a prompt names exactly one open card; a prompt quotes exactly one open card's title; no open cards; nothing to judge yet), else one call on the plan-match pass model (PA_PLAN_MATCH_MODEL, default azure/pa; purpose build-plan-match, discretionary) over its first and newest user prompts (from the Claude Code transcript termhub names, read from disk or termhub's /api/claude/transcript), the agent's newest replies (termhub's core-four view) and the open cards (its repo first, at most 60), answering {card | null, confidence, reason}; a pick under 0.5 confidence counts as not in plan. Called only when the judged input changed (auto_hash over prompts, folder and cards; replies only when there are no prompts) and at most once per PA_PLAN_MATCH_GAP_S per session; shared backoff when the model fails. The board marks not-in-plan sessions amber and offers a picker to correct the match (POST /api/build/sessions/match, `pa run match`, chat build_session_match); a correction always wins until set back to automatic, and a corrected session costs no more model calls. The Plan card a live Run session works on shows it (cards.ts run_sessions). The chat sees them as build_runs.run_sessions; `pa run sessions` lists them."
       },
       "code": [
         "personal-assistant/src/build/index.ts",
@@ -1399,7 +1406,9 @@
         "personal-assistant/src/build/summaries.ts",
         "personal-assistant/src/build/secondOpinion.ts",
         "personal-assistant/src/build/coreFour.ts",
-        "personal-assistant/src/build/harness.ts"
+        "personal-assistant/src/build/harness.ts",
+        "personal-assistant/src/build/runSessions.ts",
+        "personal-assistant/src/repo/runSessions.ts"
       ],
       "env": [
         {
@@ -1441,6 +1450,21 @@
           "name": "PA_FUSE_MODEL",
           "default": "claude-opus-5-5",
           "what": "the fuse pass: the one model call that merges a second opinion's two reports into one (per pass on the Agents page; purpose build-fuse)"
+        },
+        {
+          "name": "PA_PLAN_MATCH_MODEL",
+          "default": "azure/pa",
+          "what": "the plan-match pass: which open Plan card a Run session works on (per pass on the Agents page; purpose build-plan-match)"
+        },
+        {
+          "name": "PA_PLAN_MATCH_GAP_S",
+          "default": "600",
+          "what": "the fewest seconds between two plan-match model calls for one Run session"
+        },
+        {
+          "name": "PA_PLAN_MATCH",
+          "default": "1",
+          "what": "0: Run sessions are still listed and matched by the free rules, but no model is called"
         }
       ]
     },

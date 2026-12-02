@@ -15,6 +15,9 @@
 //   POST /api/build/<id>/reply          {text} or {answers: {<question id>: answer}, text?, ask?}: answer its open
 //                                       question, or all of a questionnaire's at once (needs_you kind `decisions`)
 //   POST /api/build/<id>/send           {text}: type into its session
+//   GET  /api/build/sessions            {sessions, cards, errors, now}: Run sessions (agent sessions opened in termhub by
+//                                       hand), observed only, each with its Plan match (src/build/runSessions.ts)
+//   POST /api/build/sessions/match      {machine?, session, card? | unplanned? | auto?}: the owner's correction of a match
 //
 // POSTs carry X-PA like every dashboard action. What an agent wrote (task,
 // notes, tool arguments) is data: the page sets it with textContent only.
@@ -142,6 +145,11 @@ async function route(req: Req, res: Res, url: URL, { send, readJson }: { send: C
     send(res, 200, { needs_you: await require('../build/messages.ts').needsYou() });
     return true;
   }
+  // Run sessions (src/build/runSessions.ts): read-only, termhub's lists plus the stored verdicts.
+  if (req.method === 'GET' && url.pathname === '/api/build/sessions') {
+    send(res, 200, await require('../build/runSessions.ts').list());
+    return true;
+  }
   if (req.method === 'GET' && url.pathname === '/build-board.js') {
     send(res, 200, fs.readFileSync(CLIENT, 'utf8'), 'text/javascript; charset=utf-8');
     return true;
@@ -173,6 +181,11 @@ async function route(req: Req, res: Res, url: URL, { send, readJson }: { send: C
       if (!String(body.task || '').trim()) return send(res, 400, { error: 'say what the agent should do' }), true;
       const run = await B.start({ task: String(body.task).trim(), model: body.model || null, repoPath: body.repo ? String(body.repo).trim() : null, costCapUsd: body.costCapUsd || null, wallCapMin: body.wallCapMin || null, idleAfterS: body.idleAfterS || null });
       send(res, 200, { id: run.id, model: run.model, state: run.state, url: run.url, branch: run.branch, timings: run.timings });
+      return true;
+    }
+    if (url.pathname === '/api/build/sessions/match') {
+      const r = await require('../build/runSessions.ts').setMatch({ machine: body.machine || null, session: String(body.session || ''), card: body.card ?? null, unplanned: body.unplanned === true, auto: body.auto === true });
+      send(res, 200, r);
       return true;
     }
     const m = /^\/api\/build\/(\d+)\/(stop|reply|send)$/.exec(url.pathname);

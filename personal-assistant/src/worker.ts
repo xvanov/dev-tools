@@ -461,6 +461,11 @@ const memoryPass = (file: string, opts?: unknown) => () => (MEMORY_PASSES[file] 
     // Second opinions (BUILD-ENRICHMENT G): a pair whose two runs have ended is fused, once.
     await require('./build/secondOpinion.ts').sweep();
   });
+  // Run sessions (src/build/runSessions.ts): agent sessions opened in termhub by hand, observed only, and
+  // which open Plan card each works on: rules first, the plan-match model only when a session's prompts changed.
+  every(60, 'run-sessions', async () => {
+    await require('./build/runSessions.ts').sweep();
+  });
 
   // Routines: due ones run one at a time; a missed slot runs once, never a
   // backlog (src/routines). Suggestions are proposed nightly, never enabled.

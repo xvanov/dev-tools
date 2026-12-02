@@ -18,7 +18,7 @@
 //            Allowed without a prompt (src/chat/index.js CHAT_READ_TOOLS).
 //            In-process over the same modules the dashboard uses; compact
 //            JSON (ids, short fields) for a model to read, never page markup.
-//   actions  session_start, build_start, build_set_idle, build_reply, build_send, build_stop, card_edit, card_build_settings, card_plan_apply,
+//   actions  session_start, build_start, build_set_idle, build_reply, build_send, build_stop, build_session_match, card_edit, card_build_settings, card_plan_apply,
 //            profile_set, profile_delete, profile_reset, agent_settings_set (the Agents page's writes)
 //            Run without a prompt and audited (D33, CHAT_AUTO_TOOL_NAMES), except
 //            profile_delete and profile_reset (CHAT_ASK_TOOL_NAMES), which ask on
@@ -50,7 +50,7 @@ const BUILD_MODELS: string = require('../build/harness.ts').modelHelp();
 const SUBAGENT_MODELS = 'haiku, sonnet, opus or fable, inherit (the run\'s model), or an opencode provider/model (openrouter/…); a Claude run maps a provider/model back to its Claude alias through the model stack\'s equivalents, an opencode run maps a Claude alias to its OpenRouter twin';
 
 const CHAT_READ_TOOL_NAMES = ['board', 'card', 'sessions', 'build_runs', 'build_run', 'card_plan_propose', 'profile_list', 'profile_get', 'agent_settings_get', 'eval_build_report'];
-const CHAT_ACTION_TOOL_NAMES = ['session_start', 'build_start', 'build_set_idle', 'build_reply', 'build_send', 'build_stop', 'card_edit', 'card_build_settings', 'card_plan_apply', 'profile_set', 'profile_delete', 'profile_reset', 'agent_settings_set'];
+const CHAT_ACTION_TOOL_NAMES = ['session_start', 'build_start', 'build_set_idle', 'build_reply', 'build_send', 'build_stop', 'build_session_match', 'card_edit', 'card_build_settings', 'card_plan_apply', 'profile_set', 'profile_delete', 'profile_reset', 'agent_settings_set'];
 // The actions that still prompt on every call (D33): they cannot be undone from the chat.
 const CHAT_ASK_TOOL_NAMES = ['profile_delete', 'profile_reset'];
 // The routine actions: they run without a prompt and are audited (D33).
@@ -120,7 +120,7 @@ const READ_TOOLS = [
   {
     name: 'build_runs',
     description:
-      'Build agents (one agent per task, started by Do; Claude Code, or opencode for an opencode model): the live ones and the recent ones, each with state (running, waiting = it asked a question, done, failed, stopped), model, harness, cost (`cost_is`: notional API-price dollars on the subscription for Claude runs, real provider money for opencode runs; never add the two), branch, result, and `needs_you`: the open questions agents are blocked on (answer one with build_reply) and idle agents (state idle: last tool call, last output, how long; decide: build_run to look, build_send to nudge, build_set_idle if the wait is fine, build_stop). Call this for "what are the agents doing", "is anything waiting on me".',
+      'Build agents (one agent per task, started by Do; Claude Code, or opencode for an opencode model): the live ones and the recent ones, each with state (running, waiting = it asked a question, done, failed, stopped), model, harness, cost (`cost_is`: notional API-price dollars on the subscription for Claude runs, real provider money for opencode runs; never add the two), branch, result, and `needs_you`: the open questions agents are blocked on (answer one with build_reply) and idle agents (state idle: last tool call, last output, how long; decide: build_run to look, build_send to nudge, build_set_idle if the wait is fine, build_stop). Also `run_sessions`: agent sessions the user opened in termhub by hand (observed only), each with the Plan card it works on (`plan` planned | unplanned = not in the plan | unknown, `matched_by` rule | model | manual); correct one with build_session_match. Call this for "what are the agents doing", "is anything waiting on me", "is anything off-plan".',
     inputSchema: {
       type: 'object',
       properties: { all: { type: 'boolean', default: false, description: 'Include ended runs (the last 15).' } },
@@ -350,6 +350,22 @@ const ACTION_TOOLS = [
     name: 'build_stop',
     description: 'Stop a Build agent: kills its terminal session and marks the run stopped (the user approves each call).',
     inputSchema: { type: 'object', properties: { run: { type: 'integer', minimum: 1 } }, required: ['run'], additionalProperties: false },
+  },
+  {
+    name: 'build_session_match',
+    description: "Correct which Plan card a Run session works on. Run sessions are agent sessions (Claude Code, opencode) the user opened in termhub by hand; build_runs lists them under `run_sessions` with the card Jarvis matched automatically (or none: not in the plan). Give exactly one of `card` (link it to that open card), `unplanned` (mark it not in the plan) or `auto` (drop the correction, back to the automatic match). A correction wins over the automatic match until cleared. Observed only: this never touches the session itself.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        session: { type: 'string', maxLength: 80, description: 'The termhub session id (run_sessions[].id).' },
+        machine: { type: 'string', maxLength: 80, description: 'run_sessions[].machine; needed only when the id is on several machines.' },
+        card: { type: 'integer', minimum: 1, description: 'An open Plan card id.' },
+        unplanned: { type: 'boolean', description: 'Mark it as not working on anything in the plan.' },
+        auto: { type: 'boolean', description: 'Clear the correction.' },
+      },
+      required: ['session'],
+      additionalProperties: false,
+    },
   },
   {
     name: 'session_start',
@@ -617,7 +633,13 @@ function runView(r: Row): Json {
 async function buildRunsTool({ all = false }: { all?: boolean } = {}) {
   const B = require('../build/index.ts');
   const runs: Row[] = await B.list({ live: !all, limit: 15 });
-  return { runs: runs.map(runView), needs_you: await require('../build/messages.ts').needsYou() };
+  // Run sessions (src/build/runSessions.ts): agent sessions opened in termhub by hand, observed only, with their Plan match.
+  const rs: Json = await require('../build/runSessions.ts').list().catch(() => ({ sessions: [] }));
+  const run_sessions = rs.sessions.map((x: Json) => ({
+    machine: x.machine, id: x.id, title: x.title, cwd: x.cwd, harness: x.harness, model: x.model, cost_usd: x.cost_usd, cost_is: x.cost_is, working: x.working,
+    plan: x.verdict.state, card: x.verdict.card ? { id: x.verdict.card.id, title: x.verdict.card.title } : null, matched_by: x.verdict.source, reason: x.verdict.reason,
+  }));
+  return { runs: runs.map(runView), needs_you: await require('../build/messages.ts').needsYou(), run_sessions };
 }
 
 async function buildRunTool({ run }: { run?: number }) {
@@ -716,6 +738,10 @@ async function handle(name: string, args: Json = {}) {
       if (args.summary_every !== undefined) patch.summaryEvery = args.summary_every;
       if (args.summary_lines !== undefined) patch.summaryLines = args.summary_lines;
       return require('../agentSettings.ts').setAgents(patch);
+    }
+    case 'build_session_match': {
+      const r = await require('../build/runSessions.ts').setMatch({ machine: args.machine || null, session: String(args.session || ''), card: args.card ?? null, unplanned: args.unplanned === true, auto: args.auto === true });
+      return { machine: r.machine, session: r.id, plan: r.verdict?.state, card: r.verdict?.card || null, matched_by: r.verdict?.source || null };
     }
     case 'build_stop': {
       const r = await require('../build/index.ts').stop(Number(args.run), 'stopped from the chat');

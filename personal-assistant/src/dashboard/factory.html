@@ -81,6 +81,12 @@
   .chip.s-needs_human, .chip.s-waiting, .chip.s-idle { color: var(--amber); background: var(--amber-soft); }
   .chip.s-failed, .chip.s-stopped { color: var(--bad); }
   .chip.s-done { color: var(--ok); }
+  /* Run sessions: agent sessions opened in termhub by hand, with their Plan match (src/build/runSessions.ts). */
+  .chip.rs-unplanned { color: var(--amber); background: var(--amber-soft); font-weight: 600; }
+  .chip.rs-planned { color: var(--ok); }
+  section.runsessions h2 .chip { margin-left: 8px; }
+  .job.rs-off { border-left: 3px solid var(--amber); padding-left: 10px; }
+  select.rspick { flex: 0 1 22rem; max-width: 100%; }
   .chip.s-running, .chip.s-starting { color: var(--signal); }
   .why { color: var(--ink-2); font-size: var(--text-sm); border-left: 2px solid var(--line); padding-left: 8px; overflow-wrap: anywhere; }
   .why.err { border-left-color: var(--bad); color: var(--bad); }

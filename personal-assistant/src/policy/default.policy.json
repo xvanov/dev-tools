@@ -28,7 +28,7 @@
     },
     {
       "id": "chat-actions-allow",
-      "tools": ["session_start", "build_start", "build_set_idle", "build_reply", "build_send", "build_stop", "card_edit", "card_build_settings", "card_plan_apply", "profile_set", "agent_settings_set"],
+      "tools": ["session_start", "build_start", "build_set_idle", "build_reply", "build_send", "build_stop", "build_session_match", "card_edit", "card_build_settings", "card_plan_apply", "profile_set", "agent_settings_set"],
       "actions": ["call"],
       "channels": ["chat"],
       "decision": "allow",
@@ -53,7 +53,7 @@
     },
     {
       "id": "approve-chat-actions",
-      "tools": ["session_start", "build_start", "build_set_idle", "build_reply", "build_send", "build_stop", "card_edit", "card_build_settings", "card_plan_apply", "profile_set", "profile_delete", "profile_reset", "agent_settings_set"],
+      "tools": ["session_start", "build_start", "build_set_idle", "build_reply", "build_send", "build_stop", "build_session_match", "card_edit", "card_build_settings", "card_plan_apply", "profile_set", "profile_delete", "profile_reset", "agent_settings_set"],
       "actions": ["approve"],
       "channels": ["dashboard", "voice", "termhub", "cli", "chat", "e2e"],
       "decision": "allow",

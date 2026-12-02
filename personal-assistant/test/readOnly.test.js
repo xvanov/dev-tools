@@ -295,7 +295,7 @@ test('gate: reads inside the read roots run unasked, off secret paths; outside, 
 test('gate: routine actions run on the policy\'s allow; destructive and sensitive ones, and a missing policy, ask', () => {
   const ctx = { roots: [], cwd: '/', dataDir: null };
   const allow = { decision: 'allow', rule: 'chat-actions-allow', tags: [] };
-  for (const t of ['session_start', 'build_start', 'build_set_idle', 'build_reply', 'build_send', 'build_stop', 'card_edit', 'card_build_settings', 'card_plan_apply', 'profile_set', 'agent_settings_set']) {
+  for (const t of ['session_start', 'build_start', 'build_set_idle', 'build_reply', 'build_send', 'build_stop', 'build_session_match', 'card_edit', 'card_build_settings', 'card_plan_apply', 'profile_set', 'agent_settings_set']) {
     assert.strictEqual(G.gate(`mcp__pa-chat__${t}`, {}, allow, ctx).decision, 'allow', t);
   }
   for (const t of ['profile_delete', 'profile_reset']) assert.strictEqual(G.gate(`mcp__pa-chat__${t}`, {}, allow, ctx).decision, 'ask', `${t}: even a rule that allows it`);

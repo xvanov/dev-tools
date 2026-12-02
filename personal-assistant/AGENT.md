@@ -690,8 +690,8 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   free:** `build_run.waiting_ms`/`waiting_since` (sql/048, sql-sqlite/020) accumulate the time in `waiting`, and `overCap`
   in `track.ts` takes it off the wall-clock cap; a `waiting` run is never idle.
 - Jarvis verbs: `pa run list|status|stop <id>`, `pa run reply <id> "<text>"` (answers the open ask),
-  `pa run send <id> "<text>"` (typed into the session). Chat tools: `build_runs`, `build_run`, `build_reply`,
-  `build_send`, `build_stop`, `build_start` (`profile`, `model`, `effort`, `second_opinion`), `build_set_idle`. An open ask is a "needs you" notice and a lane on Build (`/factory`).
+  `pa run send <id> "<text>"` (typed into the session), `pa run sessions`, `pa run match` (Run sessions, below). Chat tools: `build_runs`, `build_run`, `build_reply`,
+  `build_send`, `build_stop`, `build_start` (`profile`, `model`, `effort`, `second_opinion`), `build_set_idle`, `build_session_match`. An open ask is a "needs you" notice and a lane on Build (`/factory`).
 - A run whose session vanishes without `pa run done` is failed at once, with an urgent notice (heartbeat).
 - **Heartbeat** (`src/build/heartbeat.ts`, worker pass `build-heartbeat`, every 10 s): stat calls on the
   transcript and subagent transcripts, one sessiond list call (is the session alive, is the PTY busy), the
@@ -779,6 +779,27 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   (`dedupeKey build-fuse:<group>`). Surfaces: the Build board groups the pair under the fused report (`second_opinion` on each run in
   `GET /api/build`, `grouped()` in `build.board.client.js`), the Plan card line links it (`cards.ts buildsFor`, `second_opinion`), `build_run`
   returns `second_opinion {group, runs, fused}`. Tests: `test/buildSecondOpinion.test.js`.
+- **Run sessions** (`src/build/runSessions.ts`, table `run_session_match`: sql/052, sql-sqlite/024, `src/repo/runSessions.ts`;
+  worker pass `run-sessions`, every 60 s): agent sessions (`kind` claude | opencode) open in termhub on this machine and every
+  PA_MACHINES one (one termhub reached under two names counts once, by the machine name it reports) that Build did not start (no
+  `links.external` `build-<run>`) and that are not the PA chat (its home folder). The Build board lists them above the runs
+  (`GET /api/build/sessions`): title, folder, harness, model, termhub's footer cost (notional for Claude, real for opencode, never summed),
+  context, working or idle since, Open in termhub. **Observed only:** nothing here stops, steers or caps them. **Plan match:** rules first,
+  free — `links.card` (started from a card), the folder is a Build worktree of a card (`build_run.cwd`), a prompt names exactly one open
+  card (`card 12`, `#card-12`, `/commitments/12`; a bare `#12` is not read, it is usually a PR), a prompt quotes exactly one open card's
+  title (at least 3 words and 20 characters), no open cards (unplanned), nothing to judge yet (unknown). Else one call on the
+  **`plan-match` pass** (`PA_PLAN_MATCH_MODEL`, default `azure/pa`, editable on `/agents`; purpose `build-plan-match`, in
+  `PA_BUDGET_DISCRETIONARY`) with the first and newest user prompts (from the Claude Code transcript termhub's core-four view names:
+  read from disk on this machine, else termhub's read-only `/api/claude/transcript`), the agent's newest replies (core-four turns) and the
+  open cards (mine, open or dispatched; the session's repo first, at most 60), answering `{card | null, confidence, reason}`; a pick under
+  0.5 confidence counts as not in plan. **When it re-runs:** only when `auto_hash` changes (prompts, folder, card list; replies only for a
+  session with no prompts, i.e. opencode, whose prompts termhub's view does not keep) and at most once per `PA_PLAN_MATCH_GAP_S` (600)
+  per session; a failing model backs every session off 1, 2, 4 … 10 min; `PA_PLAN_MATCH=0` keeps the rules and makes no call.
+  **Correction:** the board's picker (`POST /api/build/sessions/match {machine?, session, card | unplanned | auto}`), `pa run match
+  [<machine>/]<session> --card <id> | --unplanned | --auto`, the chat's `build_session_match`. **A correction always wins** over the
+  automatic verdict until it is set back to automatic (decided: a session is short-lived and a sticky choice is predictable; "until the
+  work clearly changes" would need a second judgement); a corrected session gets no model calls. Reads: `pa run sessions`, the chat's
+  `build_runs.run_sessions`, and a Plan card shows the live Run sessions matched to it (`cards.ts` `run_sessions`, seen in the last 3 min).
 - The Plan card of a task with a Build run shows its state chip, start to end and elapsed, cost, and
   links to the board card and the termhub session; several runs add the count, the span and the total
   (`src/dashboard/cards.ts buildSummary`).

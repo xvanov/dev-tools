@@ -17,6 +17,9 @@ const HELP = `
     pa run reply <id> "<answer>" [--ask <n>]   answer the run's open question
     pa run reply <id> --answer q1=<a> --answer q2=<b>   answer a questionnaire (a free text may stand in for a lone question)
     pa run send <id> "<text>"           type text into its live session
+    pa run sessions                     Run sessions: agent sessions opened in termhub by hand, and the Plan card each works on
+    pa run match [<machine>/]<session> --card <id> | --unplanned | --auto
+                                        correct a Run session's Plan match (--auto: back to the automatic verdict)
     Inside an agent (the run id is $JARVIS_RUN_ID):
     pa run note "<text>"                progress or an FYI; does not wait
     pa run ask "<question>"             needs a human: waits (PA_BUILD_ASK_TIMEOUT_MIN, default 4 h; off the wall-clock cap) and prints the answer
@@ -96,6 +99,30 @@ function make(out: (s: string) => void, fail: (s: string) => void) {
         if (r.url) out(`  open: ${r.url}`);
         if (r.branch) out(`  branch: ${r.branch}`);
         if (r.error) out(`  note: ${r.error}`);
+        return;
+      }
+      // Run sessions (src/build/runSessions.ts): observed only; the match is the one thing set here.
+      if (sub === 'sessions') {
+        const v = await require('../build/runSessions.ts').list();
+        for (const e of v.errors) out(`(${e.machine} did not answer: ${e.error})`);
+        if (!v.sessions.length) return out('no Run sessions (agent sessions opened in termhub by hand)');
+        for (const x of v.sessions) {
+          const c = x.verdict.card;
+          const verdict = x.verdict.state === 'planned' ? `card #${c?.id}${c?.title ? ` ${c.title}` : ''}` : x.verdict.state === 'unplanned' ? 'NOT IN PLAN' : 'not judged yet';
+          const cost = x.cost_usd == null ? '' : `  $${Number(x.cost_usd).toFixed(2)} ${x.cost_is}`;
+          out(`${x.machine}/${x.id}  ${x.harness}  ${String(x.title).slice(0, 40)}  ${x.cwd}${cost}\n    ${verdict}  (${x.verdict.source || '-'}${x.verdict.reason ? `: ${x.verdict.reason}` : ''})`);
+        }
+        return;
+      }
+      if (sub === 'match') {
+        const ref = String(args[1] || '');
+        const slash = ref.lastIndexOf('/');
+        const r = await require('../build/runSessions.ts').setMatch({
+          machine: slash > 0 ? ref.slice(0, slash) : null, session: slash > 0 ? ref.slice(slash + 1) : ref,
+          card: flags.card != null && flags.card !== true ? String(flags.card) : null, unplanned: flags.unplanned === true, auto: flags.auto === true,
+        });
+        const c = r.verdict?.card;
+        out(`${r.machine}/${r.id}: ${r.verdict?.state === 'planned' ? `card #${c?.id}${c?.title ? ` ${c.title}` : ''}` : r.verdict?.state}${r.verdict?.source === 'manual' ? ' (by hand)' : ''}`);
         return;
       }
       if (sub === 'idle') {

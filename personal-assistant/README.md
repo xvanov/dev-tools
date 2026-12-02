@@ -952,7 +952,13 @@ report cards only (coding stays one agent): `pa card settings <id> --second-opin
 or the chat's `build_start second_opinion`) makes Do start the card's profile *and* that other read-only profile (another model) on the
 same task; when both have ended, one model call (`PA_FUSE_MODEL`, the `fuse` pass on `/agents`, default `claude-opus-5-5`) writes a single
 report — agreements, disagreements, what only each saw, a recommendation — shown on the Build board over the two runs and linked on the card; if
-one run failed it is fused from the other and says so. `pa propose …` puts it on a card instead
+one run failed it is fused from the other and says so. **Run sessions:** agent sessions (Claude Code, opencode) you open
+in termhub by hand show on the Build board too, observed only (Build never stops, steers or caps them), each with the Plan card it
+works on or an amber **not in plan**: free rules first (started from a card, a Build worktree, a prompt that names or quotes one card),
+else one short call on the `plan-match` pass (`PA_PLAN_MATCH_MODEL`, default `azure/pa`) when its prompts changed, at most every
+10 min per session. Correct a match from the board's picker, `pa run match <machine>/<session> --card <id> | --unplanned | --auto` or
+the chat (`build_session_match`); your choice wins until you set it back to automatic. `pa run sessions` lists them; a card one works
+on says so on Plan. `pa propose …` puts it on a card instead
 (dashboard → On me), frozen as shown; `pa do … --preview` prints that card. There is no route, end state, pipeline,
 runtime, kind or done-criteria to choose any more: those were the software factory's (PM → SM → dev → reviewer →
 merge gates, its own repo), which never worked well enough and was removed from the tree in D32 (git history keeps it:
@@ -968,7 +974,7 @@ permission prompt (D33; every call is in the audit log), or puts it on a card (`
 without a prompt: `board` (today's to-dos grouped todo / blocked / unblocked / looks done, with ids,
 who, due, repo, blockers, live run), `card <id>` (one card's full context: source excerpt, links,
 blockers, runs, offers), `sessions` (termhub), `build_runs` and `build_run <run>`. Routine actions run
-without a prompt too (D33: prompts for them blocked work), each call audited (`pa audit tail`): `build_start`, `build_reply`, `build_send`, `build_stop`, `build_set_idle`, `session_start`, `card_build_settings` (a card's profile, model, effort and caps for its next run), `card_edit` (change a
+without a prompt too (D33: prompts for them blocked work), each call audited (`pa audit tail`): `build_start`, `build_reply`, `build_send`, `build_stop`, `build_set_idle`, `build_session_match` (which Plan card a Run session works on), `session_start`, `card_build_settings` (a card's profile, model, effort and caps for its next run), `card_edit` (change a
 card's title, details, due date, project or add a note in place, instead of dismissing and recreating it),
 `card_plan_propose` (no prompt: stores a whole set of card changes, close / edit / create, for you to untick and approve
 once on the dashboard) with `card_plan_apply` (one call for the set), `profile_set` and `agent_settings_set`.

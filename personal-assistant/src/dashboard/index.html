@@ -657,6 +657,16 @@ function buildLine(c) {
   return el('div', { class: 'links chain' }, ...parts);
 }
 
+// Run sessions working on this card: agent sessions opened in termhub by hand that Build matched to it
+// (src/build/runSessions.ts; by a rule, the plan-match model, or by hand), seen in the last few minutes.
+function runSessionLine(c) {
+  const list = c.run_sessions || [];
+  if (!list.length) return null;
+  return el('div', { class: 'links chain' },
+    el('span', { class: 'chip s-running', title: 'An agent session opened in termhub by hand is working on this card' }, list.length > 1 ? `${list.length} Run sessions` : 'Run session'),
+    ...list.slice(0, 3).map((x) => el('a', { href: x.board, title: `${x.machine} · ${x.cwd}${x.source === 'manual' ? ' · linked by hand' : ''}` }, x.title || x.session)));
+}
+
 function chainLines(x) {
   const http = (u) => /^https?:\/\//.test(u || '');
   return (x.chain || []).filter((r) => r.session?.url || (r.prs || []).length).map((r) => {
@@ -872,6 +882,7 @@ function commitmentCard(c) {
     alsoInChips(c),
     ...chainLines(c),
     buildLine(c),
+    runSessionLine(c),
     c.settled ? settledBlock(c) : null,
     ...asks.map((p) => askBlock(p, false)),
     c.waitingOn && c.block?.why ? el('div', { class: 'sub need' }, `You need: ${c.block.why}`) : null,
