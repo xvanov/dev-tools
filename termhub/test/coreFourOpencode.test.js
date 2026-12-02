@@ -67,6 +67,51 @@ const O = require('../lib/coreFourOpencode.ts');
   assert.strictEqual(mine.skipped.length, 2, 'bad rows are dropped with a reason');
 }
 
+// ---- tiers, the default tier, output cap and own prompt in the steer ----
+{
+  const stack = { default: 'cheap', tiers: [
+    { alias: 'cheap', harness: 'opencode', model: 'openrouter/deepseek/x', thinking: 'high', maxTokens: 4096 },
+    { alias: 'cc', harness: 'claude', model: 'sonnet' },
+  ] };
+  assert.deepStrictEqual(O.parseSteer({ tier: 'cheap' }, { appendPrompt: 'keep me' }, stack).steer,
+    { appendPrompt: 'keep me', model: 'openrouter/deepseek/x', tier: 'cheap', variant: 'high', maxTokens: 4096 }, 'a tier sets model, effort and cap');
+  assert.ok(O.parseSteer({ tier: 'cc' }, {}, stack).error, 'a claude tier cannot steer opencode');
+  assert.ok(O.parseSteer({ tier: 'nope' }, {}, stack).error);
+  assert.strictEqual(O.parseSteer({ model: 'a/b' }, { tier: 'cheap', model: 'openrouter/deepseek/x' }, stack).steer.tier, undefined, 'another model leaves the tier');
+  assert.deepStrictEqual(O.parseSteer({ systemPrompt: 'You are X.', maxTokens: 2000 }, {}).steer, { systemPrompt: 'You are X.', maxTokens: 2000 });
+  assert.ok(O.parseSteer({ maxTokens: 10 }, {}).error, 'cap too small');
+  assert.deepStrictEqual(O.defaultSteer('opencode', stack), { model: 'openrouter/deepseek/x', tier: 'cheap', variant: 'high', maxTokens: 4096 });
+  assert.strictEqual(O.defaultSteer('opencode -m opencode/big-pickle', stack), null, 'a command that names a model keeps it');
+  assert.strictEqual(O.defaultSteer('opencode --session ses_abc', stack), null, 'a resumed conversation keeps its model');
+  assert.strictEqual(O.defaultSteer('opencode', { default: 'cc', tiers: stack.tiers }), null, 'a claude default is not an opencode steer');
+}
+
+// ---- plugin env (merged into a caller's config) and provider keys from .env ----
+{
+  const e = O.pluginEnv('http://127.0.0.1:1/cf/s1', { OPENCODE_CONFIG_CONTENT: JSON.stringify({ agent: { x: { mode: 'primary' } }, plugin: ['file:///other.js'] }) });
+  const cfg = JSON.parse(e.OPENCODE_CONFIG_CONTENT);
+  assert.deepStrictEqual(Object.keys(cfg.agent), ['x'], 'the caller\'s config is kept');
+  assert.strictEqual(cfg.plugin.length, 2);
+  assert.ok(/jarvis-core-four\.js$/.test(cfg.plugin[1]));
+  assert.deepStrictEqual(O.pluginEnv('http://127.0.0.1:1/cf/s1', { OPENCODE_CONFIG_CONTENT: 'not json' }), {}, 'config that is not JSON is left alone');
+  const envFile = path.join(tmp, 'keys.env');
+  fs.writeFileSync(envFile, 'OPENROUTER_KEY=sk-test-123\n');
+  const saved = process.env.OPENROUTER_API_KEY;
+  delete process.env.OPENROUTER_API_KEY;
+  assert.deepStrictEqual(O.providerEnv({}, [envFile]), { OPENROUTER_API_KEY: 'sk-test-123' });
+  assert.deepStrictEqual(O.providerEnv({ OPENROUTER_API_KEY: 'mine' }, [envFile]), {}, 'the caller\'s key wins');
+  if (saved !== undefined) process.env.OPENROUTER_API_KEY = saved;
+}
+
+// ---- the registry from `opencode models --verbose`, and speed ----
+{
+  const reg = O.parseModelsVerbose('openrouter/z-ai/glm\n{\n  "id": "z-ai/glm",\n  "name": "GLM",\n  "cost": {"input": 0.15, "output": 0.5},\n  "limit": {"context": 1000},\n  "variants": {"low": {}, "high": {}}\n}\nopencode/x\n{"id":"x","name":"X"}\n');
+  assert.deepStrictEqual([...reg.keys()], ['openrouter/z-ai/glm', 'opencode/x']);
+  assert.deepStrictEqual(reg.get('openrouter/z-ai/glm').variants, ['low', 'high']);
+  const v = O.viewFrom({}, [{ info: { role: 'assistant', time: { created: 0, completed: 3000 }, tokens: { output: 150, reasoning: 50 } }, parts: [{ type: 'tool', tool: 'bash', state: { status: 'completed', time: { start: 1000, end: 2000 } } }] }], null);
+  assert.strictEqual(v.tps, 100, '200 tokens over 2 s of answering (3 s minus 1 s of tools)');
+}
+
 // ---- the plugin, against a fake sessiond ----
 (async () => {
   const got = [];

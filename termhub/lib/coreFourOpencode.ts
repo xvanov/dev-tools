@@ -57,8 +57,43 @@ function request(port: number, method: string, p: string, body: Json | null, tim
 // ---- the registry: every model's price, context and variants ----
 
 const registryCache = new Map<number, { at: number; models: Map<string, Json> }>();
-/** provider/model -> {name, cost, limit, variants, reasoning}, cached 10 minutes per port. */
-async function registry(port: number): Promise<Map<string, Json>> {
+
+/** opencode's CLI (OPENCODE_BIN, else on PATH), for what must work with no opencode session running. */
+function cli(args: string[], timeoutMs = 30_000): Promise<string> {
+  const { execFile } = require('child_process');
+  const env = { ...process.env, ...providerEnv({}) };
+  return new Promise((resolve, reject) => {
+    execFile(process.env.OPENCODE_BIN || 'opencode', args, { env, timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024, windowsHide: true }, (err: Error | null, out: string) => (err ? reject(err) : resolve(String(out))));
+  });
+}
+
+/** Pure: `opencode models --verbose` output (a `provider/model` line, then that model's JSON) as the registry. */
+function parseModelsVerbose(text: string): Map<string, Json> {
+  const models = new Map<string, Json>();
+  for (const block of String(text || '').split(/\n(?=[A-Za-z0-9._-]+\/\S+\n\{)/)) {
+    const nl = block.indexOf('\n');
+    if (nl < 0) continue;
+    const key = block.slice(0, nl).trim();
+    let m: Json;
+    try { m = JSON.parse(block.slice(nl + 1)); } catch { continue; }
+    const slash = key.indexOf('/');
+    models.set(key, { provider: key.slice(0, slash), id: key.slice(slash + 1), name: m.name || m.id, cost: m.cost || null, limit: m.limit || null, variants: m.variants ? Object.keys(m.variants) : [], reasoning: !!m.capabilities?.reasoning });
+  }
+  return models;
+}
+
+/**
+ * provider/model -> {name, cost, limit, variants, reasoning}: from a running session's API (`port`), cached
+ * 10 minutes per port, else from `opencode models --verbose` (a few seconds; cached an hour, port 0).
+ */
+async function registry(port: number | null): Promise<Map<string, Json>> {
+  if (!port) {
+    const hit = registryCache.get(0);
+    if (hit && Date.now() - hit.at < 3_600_000) return hit.models;
+    const models = parseModelsVerbose(await cli(['models', '--verbose'], 60_000));
+    if (models.size) registryCache.set(0, { at: Date.now(), models });
+    return models;
+  }
   const hit = registryCache.get(port);
   if (hit && Date.now() - hit.at < 600_000) return hit.models;
   const j = await request(port, 'GET', '/config/providers', null);
@@ -89,6 +124,10 @@ function viewFrom(session: Json, messages: Json[], window: number | null): Json 
   const compactions: Json[] = [];
   let lastCtx = 0;
   let lastModel: string | null = session?.model ? `${session.model.providerID}/${session.model.id}` : null;
+  // Speed (ia3-1's footer TPS): output tokens over the seconds the provider spent answering, which is a
+  // reply's wall time minus the time its tools ran.
+  let tpsOut = 0;
+  let tpsMs = 0;
   for (const m of messages || []) {
     const info = m.info || m;
     const parts: Json[] = m.parts || [];
@@ -102,13 +141,19 @@ function viewFrom(session: Json, messages: Json[], window: number | null): Json 
     if (info.modelID) lastModel = `${info.providerID}/${info.modelID}`;
     const names: string[] = [];
     let text = '';
+    let toolMs = 0;
     for (const p of parts) {
       if (p.type === 'tool') {
+        const ts = p.state?.time || {};
+        if (num(ts.end) > num(ts.start)) toolMs += num(ts.end) - num(ts.start);
         names.push(String(p.tool));
         tools[p.tool] = (tools[p.tool] || 0) + 1;
         if (p.state?.status === 'error') errors++;
       } else if (p.type === 'text' && !text) text = String(p.text || '').replace(/\s+/g, ' ').trim().slice(0, 240);
     }
+    const wall = num(info.time?.completed) - num(info.time?.created);
+    const outTok = num(t.output) + num(t.reasoning);
+    if (wall > 0 && outTok > 0 && wall - toolMs > 50) { tpsOut += outTok; tpsMs += wall - toolMs; }
     turns.push({
       at: info.time?.created ? new Date(info.time.created).toISOString() : null, model: info.modelID ? `${info.providerID}/${info.modelID}` : null,
       agent: info.agent || info.mode || null, in: num(t.input), out: num(t.output) + num(t.reasoning), cache_read: num(t.cache?.read), cache_write: num(t.cache?.write),
@@ -130,6 +175,7 @@ function viewFrom(session: Json, messages: Json[], window: number | null): Json 
       in: num(tok.input), out: num(tok.output) + num(tok.reasoning), cache_read: num(tok.cache?.read), cache_write: num(tok.cache?.write),
       cost_usd: round(num(session?.cost)), messages: turns.length, cost_is: 'opencode (real provider price)',
     },
+    tps: tpsMs > 0 ? Math.round((tpsOut / tpsMs) * 1000) : null,
     compactions,
     tools,
     tool_calls: Object.values(tools).reduce((a, b) => a + b, 0),
@@ -137,6 +183,14 @@ function viewFrom(session: Json, messages: Json[], window: number | null): Json 
     turns: turns.slice(-TURNS),
     window_note: 'tool and compaction counts cover the newest messages only',
   };
+}
+
+/** A stored opencode session ({info, messages}) through its CLI: works after its terminal has closed. */
+async function exportSession(sessionId: string): Promise<Json | null> {
+  if (!/^ses_[A-Za-z0-9]{6,64}$/.test(String(sessionId || ''))) return null;
+  const out = await cli(['export', sessionId], 60_000);
+  const start = out.indexOf('{');
+  return start >= 0 ? JSON.parse(out.slice(start)) : null;
 }
 
 /** The live view of one opencode session; null when its API is not up. */
@@ -184,6 +238,7 @@ function summarizeRecord(rec: Json, allTools: Json[]): Json {
     max_tokens: rec.max_tokens || null,
     messages: null,
     agent: rec.agent || null,
+    prompt_mode: rec.prompt_mode || null,
     variant: crypto.createHash('sha256').update(`${rec.agent || ''}\u0000${sysText}\u0000${toolsText}`).digest('hex').slice(0, 12),
     system,
     tools,
@@ -192,12 +247,60 @@ function summarizeRecord(rec: Json, allTools: Json[]): Json {
   };
 }
 
-/** Where the plugin lives, and the env an opencode session gets so it loads it. */
+const PLUGIN_FILE = path.join(__dirname, '..', 'opencode', 'jarvis-core-four.js');
+
+/**
+ * The env an opencode session gets so it loads the plugin. A caller's own OPENCODE_CONFIG_CONTENT (Build
+ * sends its run's agent, permissions and MCP servers that way) keeps everything it says; the plugin is
+ * added to its `plugin` list. Config that is not a JSON object is left alone, without the plugin.
+ */
 function pluginEnv(cfUrl: string | null, existing: Json = {}): Json {
-  if (!cfUrl || existing.OPENCODE_CONFIG_CONTENT) return {};
-  const file = path.join(__dirname, '..', 'opencode', 'jarvis-core-four.js');
+  if (!cfUrl) return {};
   const { pathToFileURL } = require('url');
-  return { JARVIS_CF_URL: cfUrl, OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugin: [pathToFileURL(file).href] }) };
+  const href = pathToFileURL(PLUGIN_FILE).href;
+  let config: Json = {};
+  if (existing.OPENCODE_CONFIG_CONTENT) {
+    try { config = JSON.parse(String(existing.OPENCODE_CONFIG_CONTENT)); } catch { return {}; }
+    if (!config || typeof config !== 'object' || Array.isArray(config)) return {};
+  }
+  const plugins = Array.isArray(config.plugin) ? config.plugin.slice() : [];
+  if (!plugins.includes(href)) plugins.push(href);
+  return { JARVIS_CF_URL: cfUrl, OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...config, plugin: plugins }) };
+}
+
+/**
+ * Provider keys an opencode session needs that live in the repo's .env under Jarvis's names (the process
+ * env and the caller's env win): OPENROUTER_KEY becomes opencode's OPENROUTER_API_KEY. Read at each spawn,
+ * so a new key takes effect on the next session without a restart.
+ */
+function providerEnv(existing: Json = {}, files?: string[]): Json {
+  const out: Json = {};
+  if (!existing.OPENROUTER_API_KEY && !process.env.OPENROUTER_API_KEY) {
+    const dotenv = require('./dotenv.ts');
+    const hit = dotenv.lookup('OPENROUTER_API_KEY', files) || dotenv.lookup('OPENROUTER_KEY', files);
+    if (hit) out.OPENROUTER_API_KEY = hit.value;
+  }
+  return out;
+}
+
+/** Pure: does an opencode command line choose its own model or conversation (then no default tier is applied)? */
+function choosesModel(command: string): boolean {
+  return /(^|\s)(-m|--model|-s|--session|-c|--continue)(=|\s|$)/.test(String(command || ''));
+}
+
+/** Pure: a tier as the steer the plugin applies. */
+function tierSteer(t: Json): Json {
+  const s: Json = { model: t.model, tier: t.alias };
+  if (t.thinking) s.variant = t.thinking;
+  if (t.maxTokens) s.maxTokens = t.maxTokens;
+  return s;
+}
+
+/** The steer a new opencode session starts with: the stack's default tier, unless the command chose a model. */
+function defaultSteer(command: string, stack: Json = loadStack()): Json | null {
+  if (choosesModel(command) || !stack.default) return null;
+  const t = stack.tiers.find((x: Json) => x.alias === stack.default);
+  return t && t.harness === 'opencode' ? tierSteer(t) : null;
 }
 
 // ---- control: the steer ----
@@ -210,10 +313,20 @@ function pluginEnv(cfUrl: string | null, existing: Json = {}): Json {
 // message. Compaction and effort cycling are the TUI's own commands (POST /tui/execute-command).
 
 /** Pure: check a steer change. Unset fields keep the current steer; null clears one; {clear: true} clears all. */
-function parseSteer(body: Json, current: Json): { steer?: Json; error?: string } {
+function parseSteer(body: Json, current: Json, stack: Json | null = null): { steer?: Json; error?: string } {
   const b = body && typeof body === 'object' ? body : {};
   const next: Json = b.clear === true ? {} : { ...(current || {}) };
   const set = (k: string, v: unknown) => { if (v === null) delete next[k]; else next[k] = v; };
+  // A tier (ia3-1's `/model-stack <alias>`): its model, effort and output cap in one go.
+  if (b.tier !== undefined && b.tier !== null) {
+    const t = ((stack || loadStack()).tiers || []).find((x: Json) => x.alias === String(b.tier));
+    if (!t) return { error: `tier: no tier "${b.tier}" in the model stack` };
+    if (t.harness !== 'opencode') return { error: `tier: ${t.alias} runs in ${t.harness}, not opencode` };
+    delete next.variant; delete next.maxTokens;
+    Object.assign(next, tierSteer(t));
+  }
+  // Any other model change leaves the tier it came from.
+  if (b.model !== undefined && b.tier === undefined) delete next.tier;
   if (b.model !== undefined) {
     if (b.model !== null && !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._\-/]+$/.test(String(b.model))) return { error: 'model: provider/model' };
     set('model', b.model === null ? null : String(b.model));
@@ -229,6 +342,15 @@ function parseSteer(body: Json, current: Json): { steer?: Json; error?: string }
   if (b.appendPrompt !== undefined) {
     if (b.appendPrompt !== null && (typeof b.appendPrompt !== 'string' || b.appendPrompt.length > 50_000)) return { error: 'appendPrompt: a string up to 50,000 characters' };
     set('appendPrompt', b.appendPrompt ? b.appendPrompt : null);
+  }
+  if (b.systemPrompt !== undefined) {
+    if (b.systemPrompt !== null && (typeof b.systemPrompt !== 'string' || b.systemPrompt.length > 200_000)) return { error: 'systemPrompt: a string up to 200,000 characters' };
+    set('systemPrompt', b.systemPrompt ? b.systemPrompt : null);
+  }
+  if (b.maxTokens !== undefined) {
+    const n = Number(b.maxTokens);
+    if (b.maxTokens !== null && !(Number.isInteger(n) && n >= 256 && n <= 1_048_576)) return { error: 'maxTokens: a whole number from 256 to 1,048,576' };
+    set('maxTokens', b.maxTokens === null ? null : n);
   }
   if (b.tools !== undefined) {
     if (b.tools !== null) {
@@ -295,32 +417,42 @@ function loadStack(): Json {
       if (t.harness !== 'claude' && t.harness !== 'opencode') { skipped.push(`${t.alias}: harness must be claude or opencode`); continue; }
       if (!/^[A-Za-z0-9._\-[\]/]{1,80}$/.test(String(t.model || ''))) { skipped.push(`${t.alias}: bad model`); continue; }
       if (t.harness === 'opencode' && !String(t.model).includes('/')) { skipped.push(`${t.alias}: opencode models are provider/model`); continue; }
-      tiers.push({ alias: t.alias, label: t.label || t.alias, harness: t.harness, model: t.model, variant: t.variant || null, perf: Number.isFinite(t.perf) ? t.perf : null, note: t.note || '' });
+      const thinking = t.thinking || t.variant || null;
+      if (thinking && !/^[a-z0-9-]{1,20}$/.test(String(thinking))) { skipped.push(`${t.alias}: bad thinking`); continue; }
+      const maxTokens = t.maxTokens == null ? null : Number(t.maxTokens);
+      if (maxTokens != null && !(Number.isInteger(maxTokens) && maxTokens >= 256)) { skipped.push(`${t.alias}: bad maxTokens`); continue; }
+      tiers.push({ alias: t.alias, label: t.label || t.alias, harness: t.harness, model: t.model, thinking, variant: thinking, maxTokens, perf: Number.isFinite(t.perf) ? t.perf : null, note: t.note || '' });
     }
-    return { file, tiers, skipped };
+    const def = typeof raw.default === 'string' && tiers.some((t) => t.alias === raw.default) ? raw.default : null;
+    if (raw.default && !def) skipped.push(`default: no tier "${raw.default}"`);
+    return { file, tiers, skipped, default: def };
   }
-  return { file: null, tiers: [], skipped: ['no model-stack.json'] };
+  return { file: null, tiers: [], skipped: ['no model-stack.json'], default: null };
 }
 
 /** The stack with price, context and availability filled in (from `port`'s opencode registry when given). */
 async function resolveStack(port: number | null): Promise<Json> {
   const stack = loadStack();
   let reg: Map<string, Json> | null = null;
-  if (port) { try { reg = await registry(port); } catch { reg = null; } }
+  try { reg = await registry(port); } catch { reg = null; }
   const top = Math.max(1, ...stack.tiers.map((t: Json) => t.perf || 0));
   stack.tiers = stack.tiers.map((t: Json) => {
-    const out = { ...t, perf: t.perf != null ? Math.round((100 * t.perf) / top) : null, name: t.model, cost_in: null as number | null, cost_out: null as number | null, context: null as number | null, variants: [] as string[], available: null as boolean | null };
+    const out = { ...t, perf: t.perf != null ? Math.round((100 * t.perf) / top) : null, name: t.model, cost_in: null as number | null, cost_out: null as number | null, context: null as number | null, variants: [] as string[], available: null as boolean | null, why: null as string | null, default: t.alias === stack.default };
     if (t.harness === 'claude') {
       const c = CLAUDE[t.model];
       if (c) Object.assign(out, { name: c.name, cost_in: c.in, cost_out: c.out, context: c.context, variants: ['low', 'medium', 'high', 'xhigh', 'max'], available: true });
     } else if (reg) {
       const m = reg.get(t.model);
       if (m) Object.assign(out, { name: m.name, cost_in: m.cost?.input ?? null, cost_out: m.cost?.output ?? null, context: m.limit?.context ?? null, variants: m.variants, available: true });
-      else out.available = false;
+      else {
+        out.available = false;
+        const provider = String(t.model).split('/')[0];
+        out.why = provider === 'openrouter' ? 'no OpenRouter key: set OPENROUTER_KEY in the repo .env, then start a new session' : `opencode does not offer ${t.model} (no key for ${provider}, or a wrong id)`;
+      }
     }
     return out;
   });
   return stack;
 }
 
-module.exports = { view, viewFrom, registry, toolsFor, summarizeRecord, pluginEnv, parseSteer, tuiCommand, switchModel, switchAgent, compact, agents, loadStack, resolveStack, request };
+module.exports = { view, viewFrom, registry, parseModelsVerbose, exportSession, cli, toolsFor, summarizeRecord, pluginEnv, providerEnv, choosesModel, tierSteer, defaultSteer, parseSteer, tuiCommand, switchModel, switchAgent, compact, agents, loadStack, resolveStack, request, PLUGIN_FILE };

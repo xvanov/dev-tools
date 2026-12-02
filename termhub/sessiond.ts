@@ -51,6 +51,20 @@ const ptydClient = require('./lib/ptydClient.ts');
 const resources = require('./lib/resources.ts');
 const coreFour = require('./lib/coreFour.ts');
 const coreFourOpencode = require('./lib/coreFourOpencode.ts');
+const coreFourDump = require('./lib/coreFourDump.ts');
+
+/** What lib/coreFourDump.ts files() needs to render a live session's four. */
+function dumpOptions(session: any, q: any = null) {
+  const steer = session.coreFourSteer || {};
+  const port = session._opencodeApi && session._opencodeApi.ready ? session.opencodePort : null;
+  return {
+    harness: session.kind, capture: session.id, cwd: session.cwd, agentSessionId: session.agentSessionId, port,
+    transcript: session.kind === 'claude' ? session.transcriptFile() : null, tier: steer.tier || null,
+    disabled: steer.tools ? Object.keys(steer.tools).filter((k) => steer.tools[k] === false) : [],
+    full: q ? q.get('full') === '1' : false, reveal: q ? q.get('reveal') !== '0' : true,
+  };
+}
+const DUMP_PARTS: Record<string, string> = { context: 'context.md', model: 'model.md', 'system-prompt': 'system-prompt.md', tools: 'tools.md' };
 
 // A pasted/dropped image, base64-inflated in transit — cap comfortably above a
 // full-screen screenshot (a few MB as PNG) while still bounding memory use.
@@ -306,6 +320,13 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
       const session = sessions.get(steerMatch[1]);
       return sendJson(res, 200, (session && session.coreFourSteer) || {});
     }
+    // The plugin's core_four tool: the session's four as markdown files (lib/coreFourDump.ts).
+    const dumpCf = req.method === 'GET' ? /^\/cf\/([A-Za-z0-9_-]{1,64})\/_dump$/.exec(pathname) : null;
+    if (dumpCf) {
+      const session = sessions.get(dumpCf[1]);
+      if (!session) return sendJson(res, 404, { error: 'no such session' });
+      try { return sendJson(res, 200, { files: await coreFourDump.files(dumpOptions(session)) }); } catch (e: any) { return sendJson(res, 500, { error: e.message }); }
+    }
     if (pathname.startsWith('/cf/') && coreFour.handleProxy(req, res, pathname, url.search, (id: string) => sessions.has(id))) return;
 
     const refused = checkRequest(req, pathname);
@@ -444,6 +465,32 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
         return capture ? sendJson(res, 200, { id, capture, transcript: null, live: false }) : sendJson(res, 404, { error: 'no core-four data for this session' });
       }
 
+      // The four as markdown (ia3-1's /context, /model-stack list, /system-prompt, /tools; lib/coreFourDump.ts):
+      // ?part=context|model|system-prompt|tools gives one file as text/markdown, none gives all four as JSON.
+      // ?full=1 lifts the per-message cap; ?reveal=0 hides real model names in model.md.
+      const dumpMatch = /^\/api\/sessions\/([^/]+)\/core-four\/dump$/.exec(pathname);
+      if (req.method === 'GET' && dumpMatch) {
+        const session = sessions.get(decodeURIComponent(dumpMatch[1]!));
+        if (!session) return sendJson(res, 404, { error: 'no such session' });
+        const part = url.searchParams.get('part');
+        if (part && !DUMP_PARTS[part]) return sendJson(res, 400, { error: 'part: context, model, system-prompt or tools' });
+        const all = await coreFourDump.files(dumpOptions(session, url.searchParams));
+        if (!part) return sendJson(res, 200, { files: all });
+        res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-store' });
+        return res.end(all[DUMP_PARTS[part]!]);
+      }
+      // The same for an opencode session whose terminal has closed (Build archives a finished run this way):
+      // ?opencode=<ses_…>&capture=<termhub session id>&cwd=<dir>; read with `opencode export`.
+      if (req.method === 'GET' && pathname === '/api/core-four/dump') {
+        const ses = String(url.searchParams.get('opencode') || '');
+        const cap = String(url.searchParams.get('capture') || '');
+        if (!/^ses_[A-Za-z0-9]{6,64}$/.test(ses) || !/^[A-Za-z0-9_-]{1,64}$/.test(cap)) return sendJson(res, 400, { error: 'opencode=<ses_…> and capture=<termhub session id>' });
+        try {
+          const all = await coreFourDump.files({ harness: 'opencode', capture: cap, cwd: String(url.searchParams.get('cwd') || ''), agentSessionId: ses, port: null, tier: url.searchParams.get('tier'), full: url.searchParams.get('full') === '1' });
+          return sendJson(res, 200, { files: all });
+        } catch (e: any) { return sendJson(res, 502, { error: e.message }); }
+      }
+
       // Core four, control (lib/coreFour.ts parseRelaunch/relaunchCommand): restart a
       // claude session with a changed model, effort, permission mode, appended prompt
       // or tool set, resuming the same conversation. The old terminal is closed first
@@ -496,7 +543,7 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
         const done: string[] = [];
         const { cycle, compact, force, ...steerBody } = body;
         if (Object.keys(steerBody).length) {
-          const parsed = coreFourOpencode.parseSteer(steerBody, session.coreFourSteer);
+          const parsed = coreFourOpencode.parseSteer(steerBody, session.coreFourSteer, coreFourOpencode.loadStack());
           if (parsed.error) return sendJson(res, 400, { error: parsed.error });
           session.coreFourSteer = parsed.steer;
           done.push(Object.keys(parsed.steer).length ? `steer: ${Object.keys(parsed.steer).join(', ')} (from the next message)` : 'steer cleared');
@@ -511,7 +558,7 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
             return sendJson(res, 502, { error: e.message, done });
           }
         }
-        if (!done.length) return sendJson(res, 400, { error: 'nothing to do: send model, variant, agent, appendPrompt, tools, clear, cycle or compact' });
+        if (!done.length) return sendJson(res, 400, { error: 'nothing to do: send tier, model, variant, agent, systemPrompt, appendPrompt, maxTokens, tools, clear, cycle or compact' });
         return sendJson(res, 200, { ok: true, done, steer: session.coreFourSteer || {}, view: await session.coreFourAsync() });
       }
 

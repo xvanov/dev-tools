@@ -174,6 +174,7 @@ class Session {
   declare _cfTally: any;
   declare _ocCore: any;
   declare coreFourSteer: any;
+  declare coreFourNote: any;
   declare _ocRefreshing: boolean;
   declare coreFourCapture: boolean;
   declare cols: any;
@@ -395,14 +396,19 @@ class Session {
     const cfUrl = this.kind === 'claude' || this.kind === 'opencode' ? coreFour.baseUrlFor(this.id) : null;
     let env = spec.env || {};
     if (this.kind === 'claude' && cfUrl && !env.ANTHROPIC_BASE_URL) env = { ...env, ANTHROPIC_BASE_URL: cfUrl };
-    if (this.kind === 'opencode') env = { ...env, ...coreFourOpencode.pluginEnv(cfUrl, env) };
+    let added: Json = {};
+    if (this.kind === 'opencode') {
+      added = { ...coreFourOpencode.providerEnv(env), ...coreFourOpencode.pluginEnv(cfUrl, env) };
+      env = { ...env, ...added };
+      if (!this.coreFourSteer) this._initialSteer(env);
+    }
     this.coreFourCapture = !!cfUrl && (env.ANTHROPIC_BASE_URL === cfUrl || env.JARVIS_CF_URL === cfUrl);
     this.pty = new RemotePty({
       id: this.id,
       create: {
         cwd: this.cwd, shell: this.shell, cols: this.cols, rows: this.rows, title: this.title,
         noRc: this.noRc, links: this.links,
-        ...(this.envSpec || this.coreFourCapture ? { env, unsetEnv: spec.unset || [] } : {}),
+        ...(this.envSpec || this.coreFourCapture || Object.keys(added).length ? { env, unsetEnv: spec.unset || [] } : {}),
       },
     });
     this.alive = true;
@@ -663,6 +669,29 @@ class Session {
 
   // An opencode session's core four comes from its own API (lib/coreFourOpencode.ts): async, so
   // the route awaits this and the footer reads the last answer (refreshed at most every 5 s).
+  /**
+   * What the plugin applies from the first message of a new opencode session: a caller's JARVIS_STEER (JSON;
+   * Build sends its run's output cap that way), else the model stack's default tier when the command names
+   * no model (ia3-1 starts on WORKHORSE (A) the same way). A default tier whose provider has no key is not
+   * applied; the panel says why.
+   */
+  _initialSteer(env: Json) {
+    this.coreFourNote = null;
+    if (env.JARVIS_STEER) {
+      const r = coreFourOpencode.parseSteer((() => { try { return JSON.parse(String(env.JARVIS_STEER)); } catch { return null; } })(), {});
+      if (r.steer && Object.keys(r.steer).length) this.coreFourSteer = r.steer;
+      else this.coreFourNote = `JARVIS_STEER ignored: ${r.error || 'not a JSON object'}`;
+      return;
+    }
+    const st = coreFourOpencode.defaultSteer(this.command || '');
+    if (!st) return;
+    if (/^openrouter\//.test(st.model) && !env.OPENROUTER_API_KEY && !process.env.OPENROUTER_API_KEY) {
+      this.coreFourNote = `The default tier (${st.tier}) is not available: no OpenRouter key (OPENROUTER_KEY in the repo .env). opencode stays on its own model.`;
+      return;
+    }
+    this.coreFourSteer = st;
+  }
+
   async coreFourAsync(): Promise<Json | null> {
     if (this.kind !== 'opencode') return this.coreFour();
     const port = this._opencodeApi && this._opencodeApi.ready ? this.opencodePort : null;
@@ -673,7 +702,7 @@ class Session {
     }
     const view = {
       id: this.id, kind: this.kind, harness: 'opencode', command: this.command, agentSessionId: this.agentSessionId,
-      capturing: this.coreFourCapture, live: !!port, steer: this.coreFourSteer || {}, transcript, capture: coreFour.captureView(this.id), ...(error ? { error } : {}),
+      capturing: this.coreFourCapture, live: !!port, steer: this.coreFourSteer || {}, note: this.coreFourNote || null, transcript, capture: coreFour.captureView(this.id), ...(error ? { error } : {}),
     };
     this._ocCore = { at: Date.now(), view };
     return view;
@@ -696,13 +725,16 @@ class Session {
     return {
       harness: this.kind,
       agent: t.agent || last?.agent || null,
-      model: t.model || last?.model || null,
-      effort: t.variant || last?.effort || null,
+      // opencode: the model that answered (the session record holds the TUI's own pick, which a steer overrides).
+      model: (this.kind === 'opencode' ? t.last_model || last?.model : null) || t.model || last?.model || null,
+      effort: (this.kind === 'opencode' ? last?.effort : null) || t.variant || last?.effort || null,
       ctxTokens: t.context?.tokens ?? null,
       ctxWindow: t.context?.window ?? null,
       ctxPct: t.context?.pct ?? null,
       costUsd: t.totals?.cost_usd ?? null,
-      tps: c.capture?.tps ?? null,
+      tps: t.tps ?? c.capture?.tps ?? null,
+      tier: (this.coreFourSteer && this.coreFourSteer.tier) || null,
+      steered: !!(this.coreFourSteer && Object.keys(this.coreFourSteer).length),
       compactions: (t.compactions || []).length,
       capturing: c.capturing,
     };

@@ -1,17 +1,22 @@
 {
   "version": 1,
-  "note": "The model stack (after ia3-1's core-four): tiers, strongest first, each a harness and a model. claude tiers run in Claude Code on the subscription; opencode tiers run in opencode (provider/model as `opencode models` lists them). perf is a rough score where known (ia3-1's stack), null when not rated. Price and context come from opencode's model registry when it has the model. Override per machine with <termhub data>/model-stack.json (same shape).",
+  "note": "The model stack (ia3-1's core-four): tiers, strongest first. A tier is a harness and a model: claude tiers run in Claude Code on the subscription; opencode tiers run in opencode (provider/model as `opencode models` lists them; the OpenRouter ones need OPENROUTER_API_KEY, which termhub passes from the repo's .env as OPENROUTER_KEY). perf is a raw score: the highest becomes 100 and the rest scale against it. thinking is the effort applied on switch; maxTokens caps each reply's output so a spend-capped key is never reserved for a model's full output. Price and context come from opencode's registry. `default` is the tier a new opencode session starts on when its command names no model. Override per machine with <termhub data>/model-stack.json (same shape).",
+  "default": "workhorse-bm",
   "tiers": [
-    { "alias": "sota-sp", "label": "SOTA (S+)", "harness": "claude", "model": "claude-fable-5-2", "perf": 100, "note": "deepest reasoning" },
-    { "alias": "sota-sm", "label": "SOTA (S-)", "harness": "claude", "model": "opus", "perf": 95, "note": "careful, hard work" },
-    { "alias": "workhorse-ap", "label": "WORKHORSE (A+)", "harness": "opencode", "model": "opencode-go/gpt-6-luna", "variant": "high", "perf": null, "note": "big context, cheap" },
-    { "alias": "workhorse-a", "label": "WORKHORSE (A)", "harness": "claude", "model": "sonnet", "perf": null, "note": "daily driver on the subscription" },
-    { "alias": "workhorse-am", "label": "WORKHORSE (A-)", "harness": "opencode", "model": "opencode-go/deepseek-v4-pro", "variant": "high", "perf": null, "note": "strong coder, low price" },
-    { "alias": "workhorse-bp", "label": "WORKHORSE (B+)", "harness": "opencode", "model": "opencode-go/kimi-k3.1-pro", "variant": "high", "perf": 80, "note": "long agentic runs" },
-    { "alias": "workhorse-b", "label": "WORKHORSE (B)", "harness": "claude", "model": "haiku", "perf": 75, "note": "fast, on the subscription" },
-    { "alias": "workhorse-bm", "label": "WORKHORSE (B-)", "harness": "opencode", "model": "opencode-go/deepseek-v4.1-flash", "perf": 70, "note": "cheap and steady" },
-    { "alias": "lightweight-cp", "label": "LIGHT (C+)", "harness": "opencode", "model": "opencode-go/minimax-m3.1-flash", "perf": 62, "note": "fast loops" },
-    { "alias": "lightweight-c", "label": "LIGHT (C)", "harness": "opencode", "model": "opencode-go/glm-5.3-flash", "perf": 58, "note": "cheap loops" },
-    { "alias": "free", "label": "FREE", "harness": "opencode", "model": "opencode/deepseek-v4.1-flash-free", "perf": null, "note": "free tier, for trying things" }
+    { "alias": "sota-sp", "label": "SOTA (S+)", "harness": "opencode", "model": "openrouter/anthropic/claude-fable-5.2", "thinking": "high", "perf": 100, "maxTokens": 65536, "note": "deepest reasoning" },
+    { "alias": "sota-s", "label": "SOTA (S)", "harness": "opencode", "model": "openrouter/google/gemini-4-neon", "thinking": "high", "perf": 97, "maxTokens": 65536, "note": "long-horizon" },
+    { "alias": "sota-sm", "label": "SOTA (S-)", "harness": "opencode", "model": "openrouter/anthropic/claude-opus-5.5", "thinking": "high", "perf": 95, "maxTokens": 65536, "note": "careful second opinion" },
+    { "alias": "workhorse-ap", "label": "WORKHORSE (A+)", "harness": "opencode", "model": "openrouter/openai/gpt-6.2-astra", "thinking": "high", "perf": 92, "maxTokens": 65536, "note": "hardest builds" },
+    { "alias": "workhorse-a", "label": "WORKHORSE (A)", "harness": "opencode", "model": "openrouter/openai/gpt-6.2-sol", "thinking": "high", "perf": 88, "maxTokens": 65536, "note": "daily driver" },
+    { "alias": "workhorse-am", "label": "WORKHORSE (A-)", "harness": "opencode", "model": "openrouter/google/gemini-4-hydrogen", "thinking": "high", "perf": 85, "maxTokens": 65536, "note": "fast, sees images" },
+    { "alias": "workhorse-bp", "label": "WORKHORSE (B+)", "harness": "opencode", "model": "openrouter/moonshotai/kimi-k3.1-pro", "thinking": "high", "perf": 80, "maxTokens": 65536, "note": "long agentic runs" },
+    { "alias": "workhorse-b", "label": "WORKHORSE (B)", "harness": "opencode", "model": "openrouter/anthropic/claude-haiku-5.5", "thinking": "high", "perf": 75, "maxTokens": 65536, "note": "big context, fast" },
+    { "alias": "workhorse-bm", "label": "WORKHORSE (B-)", "harness": "opencode", "model": "openrouter/deepseek/deepseek-v4.1-flash-1017", "thinking": "high", "perf": 70, "maxTokens": 65536, "note": "cheap and steady" },
+    { "alias": "lightweight-cp", "label": "LIGHT (C+)", "harness": "opencode", "model": "openrouter/minimax/minimax-m3.1-flash", "thinking": "high", "perf": 62, "maxTokens": 65536, "note": "fast loops" },
+    { "alias": "lightweight-c", "label": "LIGHT (C)", "harness": "opencode", "model": "openrouter/z-ai/glm-5.3-flash", "thinking": "high", "perf": 58, "maxTokens": 65536, "note": "cheap loops" },
+    { "alias": "cc-fable", "label": "SOTA (S+) · subscription", "harness": "claude", "model": "claude-fable-5-2", "thinking": "high", "perf": 100, "note": "Claude Code on the subscription" },
+    { "alias": "cc-opus", "label": "SOTA (S-) · subscription", "harness": "claude", "model": "opus", "thinking": "high", "perf": 95, "note": "Claude Code on the subscription" },
+    { "alias": "cc-sonnet", "label": "WORKHORSE (A) · subscription", "harness": "claude", "model": "sonnet", "thinking": "medium", "perf": null, "note": "Claude Code on the subscription" },
+    { "alias": "cc-haiku", "label": "WORKHORSE (B) · subscription", "harness": "claude", "model": "haiku", "thinking": "low", "perf": 75, "note": "Claude Code on the subscription" }
   ]
 }

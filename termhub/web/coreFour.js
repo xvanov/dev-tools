@@ -66,6 +66,13 @@
     var x = /(fable|mythos|opus|sonnet|haiku)-(\d+)-(\d+)/i.exec(m);
     return x ? x[1][0].toUpperCase() + x[1].slice(1) + ' ' + x[2] + '.' + x[3] : m;
   }
+  // ia3-1 shows a tier, not a brand: the stack tier a model belongs to (by the steer's alias, else by model).
+  function tierOf(model, harness, alias) {
+    var tiers = (ui.stack && ui.stack.tiers) || [];
+    if (alias) { var a = tiers.find(function (t) { return t.alias === alias; }); if (a) return a; }
+    if (!model) return null;
+    return tiers.find(function (t) { return t.harness === harness && (t.model === model || (harness === 'claude' && model.indexOf(t.model) >= 0)); }) || null;
+  }
   function bar(pct) {
     var b = el('span', 'cf-bar');
     var f = el('span', 'cf-bar-fill' + (pct >= 90 ? ' danger' : pct >= 70 ? ' warn' : ''));
@@ -92,7 +99,11 @@
     footer.classList.toggle('hidden', !show);
     if (!show) return;
     footer.textContent = '';
-    footer.appendChild(el('span', 'cf-f-model', shortModel(c.model) + (c.effort ? ' · ' + c.effort : '')));
+    var tier = tierOf(c.model, c.harness, null); // the model that answered, not the one asked for
+    var label = tier ? tier.label : shortModel(c.model) + (ui.stack && c.harness === 'opencode' ? ' (not in stack)' : '');
+    var mEl = el('span', 'cf-f-model', label + (c.effort ? ' · ' + c.effort : ''));
+    mEl.title = c.model || '';
+    footer.appendChild(mEl);
     var ctx = el('span', 'cf-f-ctx');
     ctx.appendChild(bar(c.ctxPct));
     ctx.appendChild(el('span', null, k(c.ctxTokens) + ' / ' + k(c.ctxWindow) + ' (' + (c.ctxPct == null ? '—' : c.ctxPct) + '%)'));
@@ -157,8 +168,43 @@
     if (!d) { body.appendChild(el('p', 'cf-dim', 'Loading…')); return; }
     if (d.error) { body.appendChild(el('p', 'cf-dim', d.error)); return; }
     if (ui.msg) body.appendChild(el('p', 'cf-msg', ui.msg));
+    if (d.note) body.appendChild(el('p', 'cf-note', d.note));
+    body.appendChild(dumpBar());
     ({ context: renderContext, model: renderModel, prompt: renderPrompt, tools: renderTools })[ui.tab](d, s);
     body.scrollTop = scroll;
+  }
+
+  // ia3-1's dumps: this tab as markdown (copy or download), or all four files (GET …/core-four/dump).
+  var DUMP_FILE = { context: 'context.md', model: 'model.md', prompt: 'system-prompt.md', tools: 'tools.md' };
+  function fetchDump(full) {
+    return api('/api/sessions/' + encodeURIComponent(ui.id) + '/core-four/dump' + (full ? '?full=1' : '')).then(function (r) { return r.files || {}; });
+  }
+  function save(name, text) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+  }
+  function dumpBar() {
+    var row = el('div', 'cf-row cf-dump');
+    var name = DUMP_FILE[ui.tab];
+    var full = ui.tab === 'context';
+    var run = function (fn) {
+      return function () {
+        ui.busy = true; render();
+        fetchDump(full).then(fn).catch(function (e) { ui.msg = e.message; }).then(function () { ui.busy = false; render(); });
+      };
+    };
+    row.appendChild(button('Copy ' + name, run(function (f) {
+      return navigator.clipboard ? navigator.clipboard.writeText(f[name] || '').then(function () { ui.msg = 'Copied ' + name + '.'; }) : null;
+    })));
+    row.appendChild(button('Download ' + name, run(function (f) { save(name, f[name] || ''); ui.msg = 'Saved ' + name + '.'; })));
+    row.appendChild(button('Download all four', run(function (f) {
+      Object.keys(f).forEach(function (n) { save(n, f[n]); });
+      ui.msg = 'Saved ' + Object.keys(f).join(', ') + '.';
+    })));
+    return row;
   }
 
   function kv(rows) {
@@ -284,16 +330,17 @@
     body.appendChild(el('p', 'cf-dim', 'Why a restart: Claude Code\'s own /model and /effort also change your default for every new session.'));
   }
   // The stack's tiers for one harness as buttons: label, perf, price, context, note (ia3-1's picker).
-  function tierGrid(harness, onPick) {
+  function tierGrid(harness, onPick, activeAlias) {
     var grid = el('div', 'cf-tiers');
     var tiers = ((ui.stack && ui.stack.tiers) || []).filter(function (t) { return t.harness === harness; });
     if (!tiers.length && harness === 'claude') tiers = MODELS.map(function (m) { return { label: m.label, model: m.alias, note: m.note, name: m.label, price: m.price, ctx: m.ctx }; });
     tiers.forEach(function (t) {
-      var b = el('button', 'cf-tier' + (t.available === false ? ' off' : ''));
+      var b = el('button', 'cf-tier' + (t.available === false ? ' off' : '') + (activeAlias && t.alias === activeAlias ? ' active' : ''));
       b.disabled = t.available === false;
+      if (t.why) b.title = t.why;
       b.appendChild(el('strong', null, t.label + (t.perf != null ? ' · ' + t.perf + ' perf' : '')));
       b.appendChild(el('span', null, t.price || ((t.cost_in != null ? '$' + t.cost_in + ' / $' + t.cost_out + ' per 1M' : 'price unknown') + ' · ' + (t.context ? k(t.context) + ' ctx' : '? ctx'))));
-      b.appendChild(el('span', 'cf-dim', (t.name || t.model) + (t.variant ? ' · ' + t.variant : '') + (t.note ? ' — ' + t.note : '') + (t.available === false ? ' (not available here)' : '')));
+      b.appendChild(el('span', 'cf-dim', (t.name || t.model) + (t.thinking ? ' · thinking ' + t.thinking : '') + (t.maxTokens ? ' · max ' + k(t.maxTokens) + ' out' : '') + (t.default ? ' · default' : '') + (t.note ? ' — ' + t.note : '') + (t.available === false ? ' (' + (t.why || 'not available here') + ')' : '')));
       b.addEventListener('click', function () {
         onPick(t);
         Array.prototype.forEach.call(grid.children, function (x) { x.classList.toggle('active', x === b); });
@@ -316,7 +363,7 @@
     var st = steerOf(d), keys = Object.keys(st);
     var row = el('div', 'cf-row');
     row.appendChild(el('span', keys.length ? 'cf-msg' : 'cf-dim', keys.length
-      ? 'Steering every new message: ' + keys.map(function (k) { return k === 'appendPrompt' ? 'appended prompt' : k === 'tools' ? 'tools ' + Object.keys(st.tools).filter(function (n) { return st.tools[n] === false; }).map(function (n) { return '−' + n; }).join(' ') : k + ' ' + st[k]; }).join(' · ')
+      ? 'Steering every new message: ' + keys.map(function (k) { return k === 'appendPrompt' ? 'appended prompt' : k === 'systemPrompt' ? 'own system prompt (' + st.systemPrompt.length + ' chars)' : k === 'maxTokens' ? 'output cap ' + st.maxTokens : k === 'tools' ? 'tools ' + Object.keys(st.tools).filter(function (n) { return st.tools[n] === false; }).map(function (n) { return '−' + n; }).join(' ') : k + ' ' + st[k]; }).join(' · ')
       : 'Not steered: opencode uses its own model, agent, prompt and tools.'));
     if (keys.length) row.appendChild(button('Clear', function () { live({ clear: true }); }));
     body.appendChild(row);
@@ -326,7 +373,15 @@
     var st = ui.stack || {};
     steerLine(d);
     section('Tiers');
-    body.appendChild(tierGrid('opencode', function (t) { live({ model: t.model, variant: t.variant || null }); }));
+    body.appendChild(tierGrid('opencode', function (t) { live({ tier: t.alias }); }, steerOf(d).tier));
+    var mrow = el('div', 'cf-row');
+    mrow.appendChild(el('span', 'cf-dim', 'Output cap per reply (tokens)'));
+    var mt = el('input', 'cf-input');
+    mt.type = 'number'; mt.min = '256'; mt.placeholder = 'none';
+    mt.value = steerOf(d).maxTokens || '';
+    mrow.appendChild(mt);
+    mrow.appendChild(button('Set', function () { live({ maxTokens: mt.value ? Number(mt.value) : null }); }));
+    body.appendChild(mrow);
     section('Any model');
     var row = el('div', 'cf-row');
     var models = st.models || [];
@@ -438,8 +493,17 @@
     }
     if (isOpencode(d)) {
       if (!opencodeReady(d, s)) return;
-      section('Append to the system prompt (live, from the next message)');
+      section('Replace the whole system prompt (live, from the next model call)');
       steerLine(d);
+      var sta = el('textarea', 'cf-textarea');
+      sta.value = steerOf(d).systemPrompt || '';
+      sta.placeholder = 'Your own system prompt instead of opencode\'s (ia3-1\'s --system-prompt). The main agent only; title and compaction calls keep theirs. Empty = opencode\'s own.';
+      body.appendChild(sta);
+      var srow = el('div', 'cf-row');
+      srow.appendChild(button('Apply', function () { live({ systemPrompt: sta.value || null }); }, 'primary'));
+      if (steerOf(d).systemPrompt) srow.appendChild(button('Back to opencode\'s prompt', function () { live({ systemPrompt: null }); }));
+      body.appendChild(srow);
+      section('Append to the system prompt (live, from the next message)');
       var ota = el('textarea', 'cf-textarea');
       ota.value = steerOf(d).appendPrompt || '';
       ota.placeholder = 'Text added after opencode\'s own prompt on every new message. Empty = none.';

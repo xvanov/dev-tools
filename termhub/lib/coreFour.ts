@@ -307,7 +307,7 @@ function feedSse(s: Sse, chunk: string, now: number): Sse {
   return s;
 }
 
-interface Variant { variant: string; model: string | null; agent?: string | null; system: string[]; tools: Json[]; tool_names: string[]; chars: Json; count: number; first_at: string; last_at: string }
+interface Variant { variant: string; model: string | null; agent?: string | null; prompt_mode?: string | null; system: string[]; tools: Json[]; tool_names: string[]; chars: Json; count: number; first_at: string; last_at: string }
 interface Capture { id: string; variants: Map<string, Variant>; requests: Json[]; dirty: boolean; timer: any }
 const captures = new Map<string, Capture>();
 
@@ -363,10 +363,10 @@ function record(id: string, sum: Json): Json {
   if (!c) { c = { id, variants: new Map(), requests: [], dirty: false, timer: null }; captures.set(id, c); }
   const now = new Date().toISOString();
   const v = c.variants.get(sum.variant);
-  if (v) { v.count++; v.last_at = now; v.model = sum.model; } else {
-    c.variants.set(sum.variant, { variant: sum.variant, model: sum.model, agent: sum.agent || null, system: sum.system, tools: sum.tools, tool_names: sum.tool_names, chars: sum.chars, count: 1, first_at: now, last_at: now });
+  if (v) { v.count++; v.last_at = now; v.model = sum.model; if (sum.prompt_mode) v.prompt_mode = sum.prompt_mode; } else {
+    c.variants.set(sum.variant, { variant: sum.variant, model: sum.model, agent: sum.agent || null, prompt_mode: sum.prompt_mode || null, system: sum.system, tools: sum.tools, tool_names: sum.tool_names, chars: sum.chars, count: 1, first_at: now, last_at: now });
   }
-  const req: Json = { at: now, variant: sum.variant, model: sum.model, effort: sum.effort, thinking: sum.thinking, messages: sum.messages, chars: sum.chars, status: null, ...(sum.agent ? { agent: sum.agent } : {}) };
+  const req: Json = { at: now, variant: sum.variant, model: sum.model, effort: sum.effort, thinking: sum.thinking, messages: sum.messages, chars: sum.chars, status: null, ...(sum.agent ? { agent: sum.agent } : {}), ...(sum.max_tokens ? { max_tokens: sum.max_tokens } : {}) };
   c.requests.push(req);
   if (c.requests.length > REQUESTS_KEPT) c.requests.splice(0, c.requests.length - REQUESTS_KEPT);
   persist(c);
@@ -483,7 +483,7 @@ function variantDetail(id: string, variant: string): Json | null {
   if (!v) return null;
   const system = v.system.join('\n\n');
   return {
-    variant: v.variant, model: v.model, count: v.count,
+    variant: v.variant, model: v.model, agent: v.agent || null, prompt_mode: v.prompt_mode || null, count: v.count,
     system, system_chars: system.length, system_tokens_est: Math.round(system.length / 4),
     tools_ts: toolsToTs(v.tools), tools_tokens_est: Math.round(JSON.stringify(v.tools).length / 4),
     tool_names: v.tool_names,
