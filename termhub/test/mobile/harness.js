@@ -30,6 +30,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
+const { startSparePtyd, ptydMissing } = require('../spareTermhub');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 
@@ -78,8 +79,15 @@ async function startServer(log, extraEnv = {}) {
   // Its own data dir, so a probe run can never touch the real sessions.json /
   // attachments of the deployment on this machine.
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'termhub-mobile-'));
+  // Its own ptyd on a spare port: the default port is the live ptyd, and
+  // adopting it would hand the probe the user's real terminals.
+  const ptyd = await startSparePtyd(dataDir);
+  if (!ptyd) { fs.rmSync(dataDir, { recursive: true, force: true }); throw new Error(ptydMissing() || 'no ptyd binary'); }
   const env = {
     ...process.env,
+    TERMHUB_PTYD: '1',
+    TERMHUB_PTYD_PORT: String(ptyd.port),
+    TERMHUB_PTYD_BIN: ptyd.bin,
     TERMHUB_PORT: String(PORT),
     TERMHUB_SESSIOND_PORT: String(SESSIOND_PORT),
     TERMHUB_BIND: '127.0.0.1',
@@ -88,6 +96,8 @@ async function startServer(log, extraEnv = {}) {
     TERMHUB_MACHINE: 'mobile-probe',
     ...extraEnv,
   };
+  delete env.TERMHUB_PTYD_RESOLVED;
+  delete env.TERMHUB_SESSION_ID;
   const proc = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
     cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -99,6 +109,7 @@ async function startServer(log, extraEnv = {}) {
   const deadline = Date.now() + 20000;
   for (;;) {
     if (proc.exitCode != null) {
+      await ptyd.stop().catch(() => {});
       throw new Error(`termhub exited with code ${proc.exitCode}:\n${out.join('')}`);
     }
     try { await getJson(`${base}/api/health`); break; } catch {}
@@ -111,6 +122,7 @@ async function startServer(log, extraEnv = {}) {
       try { proc.kill('SIGTERM'); } catch {}
       await sleep(300);
       try { proc.kill('SIGKILL'); } catch {}
+      try { await ptyd.stop(); } catch {}
       try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch {}
     },
   };

@@ -28,9 +28,8 @@ TERMHUB_PLAYWRIGHT=/tmp/pw/node_modules/playwright-core node test/mobile/voice.e
 The probe changes nothing and asserts nothing — it's the counterpart to `watchdog/watchdog.sh
 --probe`: a diagnosis you read. It boots a throwaway termhub on ports **7180/7190**
 (`TERMHUB_MOBILE_PORT`, `TERMHUB_MOBILE_SESSIOND_PORT`) with its own data dir, so it never touches
-the real deployment's `sessions.json`. It does not start its own ptyd: on a machine whose ptyd
-answers on 7020 its sessiond connects to that one, which holds the live terminals, so set
-`TERMHUB_PTYD_PORT` to a spare port there. `TERMHUB_MOBILE_BROWSER` picks the browser (default
+the real deployment's `sessions.json`. It starts its own ptyd on a free port (a built `ptyd` binary,
+or `PTYD_BIN`) and stops it afterwards, so it never adopts the live ptyd on 7020 and its terminals. `TERMHUB_MOBILE_BROWSER` picks the browser (default
 `chromium`).
 
 ## What it can see
