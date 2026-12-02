@@ -6,7 +6,9 @@
 // fake PA config and a fake task list (DEVTOOLS_INSTALL_TASKS_FILE), every service port pointed at
 // a closed one. It asserts the decisions: a fresh tree gets npm ci, the new-system .env defaults,
 // a generated store key and the per-tool installers; an installed tree is left as it is; a
-// PA_DB line, a Postgres-installed PA and a keyless store are never switched; and nothing in the
+// PA_DB line, a Postgres-installed PA and a keyless store are never switched; Jarvis's Claude Code
+// skills are installed when missing, kept when current, skipped with -SkipSkills
+// (integrations/claude-code/install-skills.js, whose --check runs everywhere); and nothing in the
 // tree changes.
 
 const assert = require('assert');
@@ -18,6 +20,7 @@ const { deps } = require('../../scripts/install-facts');
 
 const REPO = path.join(__dirname, '..', '..');
 const SCRIPT = path.join(REPO, 'install.ps1');
+const SKILLS_SRC = path.join(__dirname, '..', 'integrations', 'claude-code');
 const WIN = process.platform === 'win32';
 
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
@@ -67,6 +70,29 @@ function installed(dir, name, version) {
     fs.writeFileSync(path.join(dir, 'package-lock.json'), '{ not json');
     assert.strictEqual(deps(dir).state, 'no-lock');
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// --- install-skills.js: what install.ps1 and bootstrap/pi-setup.sh run -------------------------
+
+{
+  const dir = tmp('install-skills-');
+  const S = require(path.join(SKILLS_SRC, 'install-skills.js'));
+  const log = console.log;
+  console.log = () => {};
+  try {
+    assert.strictEqual(S.main(['--check', '--dir', dir]), 1, '--check: nothing installed yet');
+    assert.strictEqual(S.main(['--dry-run', '--dir', dir]), 0);
+    assert.strictEqual(fs.readdirSync(dir).length, 0, '--dry-run writes nothing');
+    assert.strictEqual(S.main(['--dir', dir]), 0);
+    const skill = path.join(dir, 'jarvis-build', 'SKILL.md');
+    assert.ok(fs.existsSync(skill) && !/\{\{pa\}\}/.test(fs.readFileSync(skill, 'utf8')), 'installed with the pa command filled in');
+    assert.strictEqual(S.main(['--check', '--dir', dir]), 0, '--check: up to date');
+    fs.appendFileSync(skill, '\nedited\n');
+    assert.strictEqual(S.main(['--check', '--dir', dir]), 1, '--check: a changed file differs');
+  } finally {
+    console.log = log;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -128,11 +154,16 @@ function tree({ fresh }) {
   json(path.join(data, 'state.json'), { sessiondPort: Number(CLOSED), activeFrontPort: Number(CLOSED), publishPort: Number(CLOSED) });
   const tasksFile = path.join(local, 'tasks.json');
   json(tasksFile, tasks);
-  return { root, local, pa, facts, tasksFile, sqlitePath };
+  // The skill installer and its skills; an installed tree has them in its skills folder already.
+  const skillsJs = path.join(pa, 'integrations', 'claude-code', 'install-skills.js');
+  fs.cpSync(SKILLS_SRC, path.dirname(skillsJs), { recursive: true });
+  const skillsDir = path.join(local, 'claude-skills');
+  if (!fresh) assert.strictEqual(spawnSync(process.execPath, [skillsJs, '--dir', skillsDir], { windowsHide: true }).status, 0, 'skills pre-installed');
+  return { root, local, pa, facts, tasksFile, sqlitePath, skillsDir };
 }
 
 // PowerShell and the CLIs it runs keep their own caches under LOCALAPPDATA: only ours are compared.
-const OURS = new Set(['personal-assistant', 'termhub', 'tasks.json']);
+const OURS = new Set(['personal-assistant', 'termhub', 'tasks.json', 'claude-skills']);
 function snapshot(dir, onlyOurs = false) {
   const out = {};
   const walk = (d) => {
@@ -149,9 +180,10 @@ function snapshot(dir, onlyOurs = false) {
 
 function dryRun(t, args = []) {
   const env = { ...process.env };
-  for (const k of Object.keys(env)) if (/^(PA_|TERMHUB_|DEVTOOLS_)/.test(k)) delete env[k];
+  for (const k of Object.keys(env)) if (/^(PA_|TERMHUB_|DEVTOOLS_)/.test(k) || k === 'SKIP_SKILLS') delete env[k];
   Object.assign(env, {
     DEVTOOLS_INSTALL_ROOT: t.root,
+    DEVTOOLS_INSTALL_SKILLS_DIR: t.skillsDir,
     DEVTOOLS_INSTALL_TASKS_FILE: t.tasksFile,
     DEVTOOLS_INSTALL_NO_LOGIN_CHECK: '1',
     LOCALAPPDATA: t.local,
@@ -206,10 +238,16 @@ const woulds = (out) => out.split(/\r?\n/).filter((l) => /^install: would /.test
       ['pa-worker', 'TermhubWatchdog'].includes(t.TaskName) ? { ...t, Admin: true } : t));
     json(elevated.tasksFile, elevatedTasks);
 
-    const [a, b, c, d, e, f, g, h] = await Promise.all([
+    const [a, b, c, d, e, f, g, h, k] = await Promise.all([
       dryRun(fresh), dryRun(done), dryRun(postgresLine), dryRun(postgresInstalled), dryRun(keyless), dryRun(adopt),
-      dryRun(done, ['-Reinstall']), dryRun(elevated, ['-Reinstall']),
+      dryRun(done, ['-Reinstall']), dryRun(elevated, ['-Reinstall']), dryRun(fresh, ['-SkipSkills']),
     ]);
+
+    // Jarvis's Claude Code skills, as bootstrap/pi-setup.sh installs them: missing, current, skipped.
+    has(a, /would install Jarvis's Claude Code skills into .*claude-skills \(node personal-assistant\\integrations\\claude-code\\install-skills\.js\)/, 'fresh: the skills');
+    has(b, /skills: Jarvis's Claude Code skills are up to date in .*claude-skills/, 'installed: the skills kept');
+    has(k, /skills: -SkipSkills set: not installed/, '-SkipSkills: says so');
+    hasNot(k, /would install Jarvis's Claude Code skills/, '-SkipSkills: no skills');
 
     // A fresh tree: everything to do, each by its own tool.
     has(a, /would npm ci --no-audit --no-fund in personal-assistant \(no node_modules\)/, 'fresh: npm ci in the PA');

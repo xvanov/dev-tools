@@ -2,11 +2,12 @@
 # decision D23): the personal assistant on jarvisd, termhub (jarvisd front, ptyd), their
 # scheduled tasks, started and verified.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File <checkout>\install.ps1 [-DryRun] [-Reinstall] [-Voice]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File <checkout>\install.ps1 [-DryRun] [-Reinstall] [-Voice] [-SkipSkills]
 #
-#   -DryRun     print every step and decision; change nothing
-#   -Reinstall  also re-register the tasks through their installers and restart the services
-#   -Voice      also run personal-assistant\windows\install-voice.ps1 (local TTS; NVIDIA GPU)
+#   -DryRun      print every step and decision; change nothing
+#   -Reinstall   also re-register the tasks through their installers and restart the services
+#   -Voice       also run personal-assistant\windows\install-voice.ps1 (local TTS; NVIDIA GPU)
+#   -SkipSkills  leave ~\.claude\skills alone (Jarvis's Claude Code skills, e.g. jarvis-build; SKIP_SKILLS=1 too)
 #
 # Idempotent: a second run on an installed machine finds every step done and changes nothing.
 # It keeps data: the SQLite store, %LOCALAPPDATA% state, every .env line and vault entry it finds.
@@ -24,9 +25,9 @@
 # Test hooks (personal-assistant/test/install.test.js): DEVTOOLS_INSTALL_ROOT names another
 # checkout to inspect; DEVTOOLS_INSTALL_TASKS_FILE is a JSON array of {TaskName, State, Arguments,
 # Admin} read instead of Task Scheduler (the run then counts as not elevated); DEVTOOLS_INSTALL_NO_LOGIN_CHECK skips the claude and gh login
-# checks (gh's goes over the network).
+# checks (gh's goes over the network); DEVTOOLS_INSTALL_SKILLS_DIR is the skills folder in place of ~\.claude\skills.
 [CmdletBinding()]
-param([switch]$DryRun, [switch]$Reinstall, [switch]$Voice)
+param([switch]$DryRun, [switch]$Reinstall, [switch]$Voice, [switch]$SkipSkills)
 
 $ErrorActionPreference = 'Stop'
 $Here = $PSScriptRoot
@@ -501,6 +502,27 @@ if ($th -ne 'ok' -and (Test-Blocked 'Termhub')) {
     Say "$verb termhub\watchdog\install-watchdog.ps1 -Ensure (the watchdog task is $wd)"
     if (-not $DryRun -and (Invoke-Script (Join-Path $ThDir 'watchdog\install-watchdog.ps1') @('-Ensure')) -ne 0) { Fail-Step 'watchdog' 'install-watchdog.ps1 -Ensure failed (above)' }
   }
+}
+
+# ---------------------------------------------------------------- skills
+
+# The Claude Code skills Jarvis ships (jarvis-build: hand a task to Build from any session) into
+# %USERPROFILE%\.claude\skills, where Claude Code and opencode both find them, as bootstrap/pi-setup.sh
+# does on Linux. -SkipSkills (or SKIP_SKILLS=1, as there) skips it. install-skills.js --check first, so
+# an installed machine has nothing to do. A failure is a warning: the stack runs without the skill.
+Section 'skills'
+$skillsJs = Join-Path $PaDir 'integrations\claude-code\install-skills.js'
+$skillsArgs = @()
+if ($env:DEVTOOLS_INSTALL_SKILLS_DIR) { $skillsArgs = @('--dir', $env:DEVTOOLS_INSTALL_SKILLS_DIR) }
+$skillsWhere = if ($env:DEVTOOLS_INSTALL_SKILLS_DIR) { $env:DEVTOOLS_INSTALL_SKILLS_DIR } else { '~\.claude\skills' }
+if ($SkipSkills -or $env:SKIP_SKILLS) { Say "skills: $(if ($SkipSkills) { '-SkipSkills' } else { 'SKIP_SKILLS' }) set: not installed" }
+elseif (-not (Test-Path $skillsJs)) { Say "skills: no $(Rel $skillsJs) in this checkout: skipped" }
+elseif (-not $script:NodeExe) { Warn "skills: no node: not installed" }
+elseif ((Invoke-Run -Exe $script:NodeExe -Arguments (@($skillsJs, '--check') + $skillsArgs)) -eq 0) { Say "skills: Jarvis's Claude Code skills are up to date in $skillsWhere" }
+elseif ($DryRun) { Would "install Jarvis's Claude Code skills into $skillsWhere (node $(Rel $skillsJs))" }
+else {
+  Say "skills: node $(Rel $skillsJs)"
+  if ((Invoke-Run -Exe $script:NodeExe -Arguments (@($skillsJs) + $skillsArgs)) -ne 0) { Warn "skill install failed - rerun: node personal-assistant\integrations\claude-code\install-skills.js" }
 }
 
 # ---------------------------------------------------------------- start

@@ -43,7 +43,8 @@ registered from an elevated one, which only an elevated shell may change, and na
 `%LOCALAPPDATA%`, every `.env` line (it only appends the new-system defaults `PA_RUNTIME=jarvisd`,
 `PA_DB=sqlite`, `TERMHUB_FRONT=jarvisd`, `TERMHUB_PTYD=1` where nothing sets them) and every vault
 entry (on a fresh machine it generates the store and backup keys into Windows Credential Manager,
-never printing them). The tasks come from each tool's own installer. The Linux twin comes later
+never printing them). The tasks come from each tool's own installer. It also installs Jarvis's Claude Code
+skills (`jarvis-build`) into `~\.claude\skills` as the Linux bootstrap does; `-SkipSkills` (or `SKIP_SKILLS=1`) skips that. The Linux twin comes later
 (D23); Linux boxes use [bootstrap](./bootstrap/) today.
 
 ## Quick start

@@ -799,7 +799,7 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   quick-fix|feature|report|research`, report the run id, and read the result later (`pa run status`, `pa run wait <id>`;
   outside a run `wait` follows the named runs' Loops). `node integrations/claude-code/install-skills.js` copies it into
   `~/.claude/skills/` with this checkout's `pa` path filled in (opencode reads that folder too); `bootstrap/pi-setup.sh`
-  runs it.
+  runs it (`SKIP_SKILLS=1` skips), and so does the root `install.ps1` on Windows (`-SkipSkills` skips; `--check` first).
 - **Heartbeat** (`src/build/heartbeat.ts`, worker pass `build-heartbeat`, every 10 s): stat calls on the
   transcript and subagent transcripts, one sessiond list call (is the session alive, is the PTY busy), the
   newest `build_msg`; no transcript parsing. Silent past the run's own `idle_after_s` (default 240,

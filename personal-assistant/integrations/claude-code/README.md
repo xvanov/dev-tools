@@ -60,4 +60,5 @@ quick-fix|feature|report|research`, get its run id, and later its result (`pa ru
 node personal-assistant/integrations/claude-code/install-skills.js            # --dry-run to see where
 ```
 
-`bootstrap/pi-setup.sh` runs this on a new Linux machine. Re-run it after a `git pull` that changes a skill.
+`bootstrap/pi-setup.sh` runs this on a new Linux machine (`SKIP_SKILLS=1` skips it), the root `install.ps1` on
+Windows (`-SkipSkills` skips it; it runs `--check` first and installs only what is missing or changed). Re-run it after a `git pull` that changes a skill.
