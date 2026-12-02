@@ -6,7 +6,9 @@
 // session the system prompt verbatim and the tool list, one "variant" per distinct pair (the main agent, each
 // subagent type, helper calls), plus per request: model, effort, message count, usage, time to first token and
 // output tokens per second. Never the messages: the transcript has
-// them, and storing every request would grow with the square of the conversation.
+// them, and storing every request would grow with the square of the conversation. One exception: the skills
+// the agent loaded through opencode's `skill` tool (its name, by call id; the plugin's tool.execute.before),
+// because opencode's message window forgets an early call and the Memory & skills view names them.
 // Kept in memory and in <termhub data>/core-four/<session id>.json (30 days), so a finished Build run can
 // still be read.
 //
@@ -27,6 +29,7 @@ let sessiondPort: number | null = null;
 /** A termhub session id: what /cf/<id>/ and the capture file names accept. */
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const REQUESTS_KEPT = 200;
+const SKILL_CALLS_KEPT = 500;
 /**
  * Helper calls (they write titles, summaries and compactions; they are not the agent you talk to), by the
  * agent name a harness reports. Never counted as the main agent.
@@ -91,7 +94,8 @@ function mcpUrlFor(id: string): string | null {
 
 interface Variant { variant: string; model: string | null; agent?: string | null; prompt_mode?: string | null; system: string[]; tools: Json[]; tool_names: string[]; chars: Json; count: number; first_at: string; last_at: string }
 /** `reported`: the running total of the cost a provider reported itself (OpenRouter), over every call, not just the requests kept. */
-interface Capture { id: string; variants: Map<string, Variant>; requests: Json[]; reported: { cost_usd: number; calls: number }; dirty: boolean; timer: any }
+/** `skills`: skill tool calls, one per call id ({call, name, at}), oldest first. */
+interface Capture { id: string; variants: Map<string, Variant>; requests: Json[]; reported: { cost_usd: number; calls: number }; skills: Json[]; dirty: boolean; timer: any }
 const captures = new Map<string, Capture>();
 
 function captureDir(): string {
@@ -107,7 +111,7 @@ function load(id: string): Capture | null {
   try {
     const raw = JSON.parse(fs.readFileSync(fileFor(id), 'utf8'));
     const r = raw.reported || {};
-    const c: Capture = { id, variants: new Map(), requests: Array.isArray(raw.requests) ? raw.requests : [], reported: { cost_usd: Number(r.cost_usd) || 0, calls: Number(r.calls) || 0 }, dirty: false, timer: null };
+    const c: Capture = { id, variants: new Map(), requests: Array.isArray(raw.requests) ? raw.requests : [], reported: { cost_usd: Number(r.cost_usd) || 0, calls: Number(r.calls) || 0 }, skills: Array.isArray(raw.skills) ? raw.skills : [], dirty: false, timer: null };
     for (const v of raw.variants || []) c.variants.set(v.variant, v);
     captures.set(id, c);
     return c;
@@ -125,7 +129,7 @@ function persist(c: Capture) {
     try {
       fs.mkdirSync(captureDir(), { recursive: true });
       const tmp = `${fileFor(c.id)}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ id: c.id, variants: [...c.variants.values()], requests: c.requests, reported: c.reported }));
+      fs.writeFileSync(tmp, JSON.stringify({ id: c.id, variants: [...c.variants.values()], requests: c.requests, reported: c.reported, ...(c.skills.length ? { skills: c.skills } : {}) }));
       fs.renameSync(tmp, fileFor(c.id));
     } catch { /* a capture is a convenience; never fail the session over it */ }
   }, 1500);
@@ -149,10 +153,44 @@ function pruneOld() {
   } catch { /* no dir yet */ }
 }
 
+function fresh(id: string): Capture {
+  const c: Capture = { id, variants: new Map(), requests: [], reported: { cost_usd: 0, calls: 0 }, skills: [], dirty: false, timer: null };
+  captures.set(id, c);
+  return c;
+}
+
+/**
+ * Record one skill the agent loaded (opencode's `skill` tool, {call: its call id, name}). A call id already
+ * kept is not counted twice. False when the input is not a skill call.
+ */
+function recordSkill(id: string, s: Json): boolean {
+  const name = String((s && s.name) || '').trim().slice(0, 200);
+  const call = String((s && s.call) || '').slice(0, 200);
+  if (!ID.test(id) || !name) return false;
+  const c = load(id) || fresh(id);
+  if (call && c.skills.some((x) => x.call === call)) return true;
+  c.skills.push({ call: call || null, name, at: new Date().toISOString() });
+  if (c.skills.length > SKILL_CALLS_KEPT) c.skills.splice(0, c.skills.length - SKILL_CALLS_KEPT);
+  persist(c);
+  return true;
+}
+
+/** Pure: skill calls as the Memory & skills view lists them, {name, via, at (first), count}, in first-use order. */
+function skillsUsed(calls: Json[] | null | undefined): Json[] {
+  const by = new Map<string, Json>();
+  for (const x of calls || []) {
+    const n = String((x && x.name) || '');
+    if (!n) continue;
+    const had = by.get(n);
+    if (had) had.count++; else by.set(n, { name: n, via: 'skill tool', at: x.at || null, count: 1 });
+  }
+  return [...by.values()];
+}
+
 /** Record one model call's summary (a wire format's or the plugin's); returns the request entry to fill in later. */
 function record(id: string, sum: Json): Json {
   let c = load(id);
-  if (!c) { c = { id, variants: new Map(), requests: [], reported: { cost_usd: 0, calls: 0 }, dirty: false, timer: null }; captures.set(id, c); }
+  if (!c) c = fresh(id);
   const now = new Date().toISOString();
   const v = c.variants.get(sum.variant);
   if (v) { v.count++; v.last_at = now; v.model = sum.model; if (sum.prompt_mode) v.prompt_mode = sum.prompt_mode; } else {
@@ -185,6 +223,7 @@ function captureView(id: string): Json | null {
     tps: tpsVals.length ? round(tpsVals.reduce((a, b) => a + b, 0) / tpsVals.length, 1) : null,
     last: reqs[reqs.length - 1] || null,
     reported: c.reported.calls ? { cost_usd: round(c.reported.cost_usd, 6), calls: c.reported.calls } : null,
+    skills_used: skillsUsed(c.skills),
   };
 }
 
@@ -202,4 +241,4 @@ function variantDetail(id: string, variant: string): Json | null {
   };
 }
 
-module.exports = { ID, HELPER, helperOf, annotate, enabled, setPort, baseUrlFor, proxyUrlFor, mcpUrlFor, captureDir, load, record, touch, captureView, variantDetail, round, ctxOf, usageJson };
+module.exports = { ID, HELPER, helperOf, annotate, enabled, setPort, baseUrlFor, proxyUrlFor, mcpUrlFor, captureDir, load, record, recordSkill, skillsUsed, touch, captureView, variantDetail, round, ctxOf, usageJson };

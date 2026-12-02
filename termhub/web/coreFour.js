@@ -624,14 +624,15 @@
   var HOW = { loaded: 'loaded at start', nested: 'loaded when it touched that folder', read: 'read by the agent', 'system prompt': 'in the system prompt' };
   function renderMemory(d) {
     var m = d.memory;
-    body.appendChild(el('p', 'cf-dim', 'Between calls: the instruction and memory files the harness put in the context (CLAUDE.md, AGENTS.md, the auto-memory MEMORY.md), the ones the agent read or wrote, and the skills it was offered and used. Detected from ' + (d.harness === 'opencode' ? 'the captured system prompt and tools.' : 'the transcript.')));
+    body.appendChild(el('p', 'cf-dim', 'Between calls: the instruction and memory files the harness put in the context (CLAUDE.md, AGENTS.md, the auto-memory MEMORY.md), the ones the agent read or wrote, and the skills it was offered and used. Detected from ' + (d.harness === 'opencode' ? 'the captured system prompt, tools and skill calls.' : 'the transcript.')));
     if (!m) { body.appendChild(el('p', 'cf-dim', d.harness === 'opencode' ? 'Nothing captured yet: the system prompt arrives with the first model call.' : 'No transcript yet.')); return; }
     section('Memory · ' + m.files.length + ' file' + (m.files.length === 1 ? '' : 's') + (m.loaded_tokens_est ? ' · ≈' + k(m.loaded_tokens_est) + ' tokens in the context' : ''));
     if (!m.files.length) body.appendChild(el('p', 'cf-dim', 'None detected.'));
     else body.appendChild(kv(m.files.map(function (f) {
       var v = el('span');
       v.appendChild(el('span', 'cf-mono', f.path));
-      v.appendChild(el('span', 'cf-dim', ' · ' + f.kind + ' · ' + (HOW[f.how] || f.how) + (f.chars != null ? ' · ' + f.chars.toLocaleString() + ' chars ≈' + k(f.tokens_est) + ' tokens' : '') + (f.count > 1 ? ' · ×' + f.count : '')));
+      // The kind is the row's label already; the detail says how it got there and its size.
+      v.appendChild(el('span', 'cf-dim', ' · ' + (HOW[f.how] || f.how) + (f.chars != null ? ' · ' + f.chars.toLocaleString() + ' chars ≈' + k(f.tokens_est) + ' tokens' : '') + (f.count > 1 ? ' · ×' + f.count : '')));
       return [f.kind, v];
     })));
     if (m.written && m.written.length) {
@@ -645,11 +646,13 @@
       sk.invoked.forEach(function (x) { used.appendChild(el('span', 'cf-chip used', x.name + (x.count > 1 ? ' ×' + x.count : ''))); });
       body.appendChild(used);
     }
-    if (sk.available.length) {
+    // Offered and not used (a used skill is the highlighted chip above, not listed twice).
+    var unused = sk.available.filter(function (n) { return !sk.invoked.some(function (x) { return x.name === n; }); });
+    if (unused.length) {
       var avail = el('div', 'cf-chips');
-      sk.available.forEach(function (n) { avail.appendChild(el('span', 'cf-chip', n)); });
+      unused.forEach(function (n) { avail.appendChild(el('span', 'cf-chip', n)); });
       body.appendChild(avail);
-    } else body.appendChild(el('p', 'cf-dim', 'No skill listing seen (a Build run starts with slash commands and user skills off).'));
+    } else if (!sk.available.length) body.appendChild(el('p', 'cf-dim', 'No skill listing seen (a Build run starts with slash commands and user skills off).'));
   }
 
   document.addEventListener('keydown', function (e) { if (ui.open && e.key === 'Escape') closePanel(); });

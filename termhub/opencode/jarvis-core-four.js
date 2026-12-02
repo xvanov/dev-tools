@@ -24,6 +24,9 @@
 //                  spend-capped key is never reserved for a model's full output; and the main agent's calls
 //                  get the effort variant's provider options (setting the message's variant alone is not
 //                  enough: verified against a fake OpenRouter, the request carried no reasoning setting).
+// Skills: `tool.execute.before` sends each `skill` tool call's skill name and call id to …/_record as
+// {skill: {call, name}}, whatever the provider (no proxy keeps a call's input), so the Memory & skills view
+// names the skills the agent loaded, not just how many.
 // The TUI's own header still shows the model it thinks it is using; the core-four footer shows the one
 // that answered.
 //
@@ -86,6 +89,11 @@ export const JarvisCoreFour = async () => {
         } else if (s && s.appendPrompt) mode = 'append';
       }
       pending.set(input.sessionID || '', { system: sys.slice(), mode, at: Date.now() });
+    },
+    'tool.execute.before': async (input, output) => {
+      if (!input || input.tool !== 'skill') return;
+      const name = output && output.args && output.args.name;
+      if (typeof name === 'string' && name.trim()) send({ harness: 'opencode', sessionID: input.sessionID || null, skill: { call: input.callID || null, name: name.trim() } });
     },
     'chat.params': async (input, output) => {
       const key = input.sessionID || '';

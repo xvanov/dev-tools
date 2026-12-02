@@ -55,7 +55,8 @@ other machines to maintain.
   running total and is the session's real cost when it is larger than opencode's own estimate (which
   undercounted 4 to 7 times in live checks); the view keeps opencode's figure as `cost_harness_usd`. termhub also loads the Jarvis plugin
   (`opencode/jarvis-core-four.js`) into each opencode session it starts: it sends the system prompt of calls
-  to providers the proxy does not see (opencode's own models), and applies the session's changes from the
+  to providers the proxy does not see (opencode's own models), the name of each skill its agent loads with the
+  `skill` tool (for Memory & skills), and applies the session's changes from the
   panel (its *steer*) — live, no restart. (opencode's own `/api/session/:id/model` is not enough: its screen
   sends its own model with every message.) The steer is kept in the session's archive entry, so it survives a
   sessiond restart and a restore. Compaction is opencode's own command.
@@ -644,7 +645,7 @@ On Linux set these with `systemctl --user edit termhub`; on Windows via `setx` +
 | `lib/sessionLinks.js` | `POST /api/sessions {links?}` / `PATCH {links?}`: the card, PA run, factory job, step, story and PR a session belongs to (ids only; anything else dropped, never a refusal), kept for its restore, returned in `GET /api/sessions` and shown as links in the sidebar; `/api/info` `features` has `session-links` |
 | `lib/coreFour/memory.ts` | Memory & skills of an agent session (D40): memory files loaded, nested, read or written and skills offered and used, from a Claude transcript (fed with the core-four tally) or an opencode captured system prompt; `memory` in the core-four view |
 | `lib/coreFour/index.ts` | The core four (context, model, prompt, tools) of any agent session, one core for both harnesses (D37): `harnessFor(kind)`, the panel's view and the footer line, the control route (a Change applied live or by restart-and-resume), the dumps and the model stack |
-| `lib/coreFour/capture.ts` | The capture store: each model call's system prompt and tools (one variant per distinct pair), model, effort, usage and speed, kept in `<data dir>/core-four/<id>.json` (30 days) |
+| `lib/coreFour/capture.ts` | The capture store: each model call's system prompt and tools (one variant per distinct pair), model, effort, usage and speed, and the skills an opencode agent loaded (by call id), kept in `<data dir>/core-four/<id>.json` (30 days) |
 | `lib/coreFour/proxy.ts` | The `/cf/<id>/<upstream>/` pass-through proxy; an upstream table (name → base URL and wire format): `anthropic` (Claude Code), `openrouter` (opencode) |
 | `lib/coreFour/wire/anthropic.ts` | The Anthropic Messages wire: request summary, streamed usage, Claude list prices and windows |
 | `lib/coreFour/wire/openai.ts` | The OpenAI Chat Completions wire as OpenRouter speaks it: request summary, streamed usage (cached and reasoning tokens, OpenRouter's reported cost) |
@@ -658,7 +659,7 @@ On Linux set these with `systemctl --user edit termhub`; on Windows via `setx` +
 | `lib/coreFour/harness/claude.ts` | Claude Code: the transcript read incrementally, its entries, the proxy env, the `--mcp-config` for `core_four`, the Change as flags and env (restart + `--resume`) |
 | `lib/coreFour/harness/opencode.ts` | opencode: its API view (real cost), the model registry, `opencode export`, its config (plugin, OpenRouter through the proxy, the `jarvis` MCP server), provider keys, the live steer, the default tier |
 | `web/coreFour.js` | The core-four footer and panel: one renderer, driven by the session's `controls` |
-| `opencode/jarvis-core-four.js` | The opencode plugin termhub loads (`OPENCODE_CONFIG_CONTENT`): sends the system prompt of each call the proxy does not capture (`JARVIS_PROXIED`) to `/cf/<id>/_record`, applies `/cf/<id>/_steer` (model, effort, agent, own or appended prompt, output cap, tools) |
+| `opencode/jarvis-core-four.js` | The opencode plugin termhub loads (`OPENCODE_CONFIG_CONTENT`): sends the system prompt of each call the proxy does not capture (`JARVIS_PROXIED`) and each `skill` tool call's name to `/cf/<id>/_record`, applies `/cf/<id>/_steer` (model, effort, agent, own or appended prompt, output cap, tools) |
 | `model-stack.json` | The model stack: tiers (harness claude or opencode, model, perf, thinking, maxTokens, note), the default tier and the Claude → opencode `equivalents` |
 | `lib/resources.js` | `GET /api/resources`: this machine's RAM (total minus available), swap, the disk under the home directory and NVIDIA GPU memory (`nvidia-smi`, cached 15 s), with the `warn`/`danger` levels the sidebar's resource strip turns amber/red at; a part that can't be read is `null` and left out |
 | `lib/shell.js` | The session shell: `defaultShell()`, and `shellArgs(shell, {noRc})` — `POST /api/sessions {noRc: true}` starts it without rc/profile files (bash `--norc --noprofile`, zsh `-f`, fish `--no-config`, pwsh/powershell `-NoProfile`, sh/dash with `ENV` removed, cmd `/D`) so they can't re-export what `unsetEnv` removed; answered with `rcSkipped: true\|false` (false for a shell it doesn't know, which then starts normally) and kept for the session's restore |

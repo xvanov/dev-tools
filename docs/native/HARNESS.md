@@ -64,8 +64,11 @@ Nothing is configured here: the harness's own records are read.
   in the first user message as "Contents of <path> (…):", which is read too. Parsed incrementally with the core-four
   tally (`termhub/lib/coreFour/memory.ts`).
 - **opencode**: its captured system prompt carries "Instructions from: <path>" blocks (AGENTS.md, CLAUDE.md, the
-  config's `instructions`), and its `skill` tool's description lists the skills; a `skill` tool call counts as used
-  (its name is not in termhub's view).
+  config's `instructions`), and the skills offered are listed in its `skill` tool's description or (opencode 1.18) the
+  system prompt. A `skill` tool call counts as used, by name: the Jarvis plugin's `tool.execute.before` sends the
+  call's `name` and call id to the capture (`<data dir>/core-four/<id>.json` `skills`, once per call id), and the
+  opencode transcript names the ones still in its message window. A session whose plugin predates this shows a
+  call with no name as "(skill tool)".
 - **Jarvis's own memory**: Build injects the Plan card's summary and detail (the PA's distilled memory of the ask)
   and, on a retry or continuation, the Loop's handover. It does **not** inject the PA's memory pages or claims into
   Build agents; the PA chat (Ask) uses those, not Build.

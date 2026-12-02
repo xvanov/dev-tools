@@ -291,12 +291,13 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
     // through unchanged. Before the guard: the caller is the CLI or the opencode plugin, not a
     // browser, and nothing here is under /api/.
     // The opencode plugin (opencode/jarvis-core-four.js) sends the system prompt of each model call the
-    // proxy does not see (a provider not routed through it; recorded with the tools opencode offers) ...
+    // proxy does not see (a provider not routed through it; recorded with the tools opencode offers), and
+    // each skill its agent loads ({skill: {call, name}}) ...
     const recMatch = req.method === 'POST' ? /^\/cf\/([A-Za-z0-9_-]{1,64})\/_record$/.exec(pathname) : null;
     if (recMatch) {
       const session = sessions.get(recMatch[1]);
       const rec = await readBody(req).catch(() => null);
-      if (!session || !rec || !Array.isArray(rec.system)) return sendJson(res, session ? 400 : 404, { error: 'not recorded' });
+      if (!session || !rec || (!Array.isArray(rec.system) && !rec.skill)) return sendJson(res, session ? 400 : 404, { error: 'not recorded' });
       return sendJson(res, (await coreFour.record(session, rec)) ? 204 : 400, {});
     }
     // ... and asks for the session's Change (its steer) before each new message.

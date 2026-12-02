@@ -136,6 +136,8 @@ function viewFrom(session: Json, messages: Json[], window: number | null): Json 
   const tok = session?.tokens || {};
   const turns: Json[] = [];
   const tools: Record<string, number> = {};
+  // Skills loaded through the `skill` tool ({name} is its input), by name: the window's share of them.
+  const skills: Record<string, number> = {};
   let errors = 0;
   const compactions: Json[] = [];
   let lastCtx = 0;
@@ -164,6 +166,8 @@ function viewFrom(session: Json, messages: Json[], window: number | null): Json 
         if (num(ts.end) > num(ts.start)) toolMs += num(ts.end) - num(ts.start);
         names.push(String(p.tool));
         tools[p.tool] = (tools[p.tool] || 0) + 1;
+        const skill = p.tool === 'skill' ? String(p.state?.input?.name || '').trim() : '';
+        if (skill) skills[skill] = (skills[skill] || 0) + 1;
         if (p.state?.status === 'error') errors++;
       } else if (p.type === 'text' && !text) text = String(p.text || '').replace(/\s+/g, ' ').trim().slice(0, 240);
     }
@@ -195,6 +199,7 @@ function viewFrom(session: Json, messages: Json[], window: number | null): Json 
     tools,
     tool_calls: Object.values(tools).reduce((a, b) => a + b, 0),
     tool_errors: errors,
+    skills,
     turns: turns.slice(-TURNS),
     window_note: 'tool and compaction counts cover the newest messages only',
   };

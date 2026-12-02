@@ -15,7 +15,9 @@
 //                  .claude/rules/*.md): read on purpose; a Write or Edit of one: memory written for later
 //                - older transcripts: "Contents of <path> (<what>):" blocks in a user message
 //   opencode     its captured system prompt (the capture proxy / plugin): "Instructions from: <path>" blocks
-//                (AGENTS.md, CLAUDE.md, the config's `instructions`); skills from its `skill` tool's description.
+//                (AGENTS.md, CLAUDE.md, the config's `instructions`); skills offered from its `skill` tool's
+//                description or (1.18) the system prompt's skill list; skills used from the capture's record of
+//                each `skill` tool call (the plugin sends its input's name; index.ts skillsInvoked).
 //
 // Sizes are characters, tokens estimated as chars / 4 (like the core four's prompt estimate).
 //
@@ -181,6 +183,19 @@ function skillsFromTools(tools: Json[] | null | undefined): string[] | null {
   return [...new Set(names)];
 }
 
+/**
+ * Pure: skill names an opencode system prompt lists (1.18 puts them there, not in the skill tool): an
+ * <available_skills> block's <name>s, or a "## Available Skills" list of "- **name**: description". Null when none.
+ */
+function skillsFromSystem(system: string | null | undefined): string[] | null {
+  const s = String(system || '');
+  const block = /<available_skills>([\s\S]*?)<\/available_skills>/.exec(s);
+  if (block) return [...new Set([...String(block[1]).matchAll(/<name>\s*([^<\s][^<]*?)\s*<\/name>/g)].map((x) => x[1] as string))];
+  const md = /^## Available Skills\n((?:- \*\*[^*\n]+\*\*.*(?:\n|$))+)/m.exec(s);
+  if (md) return [...new Set([...String(md[1]).matchAll(/^- \*\*([^*\n]+)\*\*/gm)].map((x) => (x[1] as string).trim()))];
+  return null;
+}
+
 const est = (chars: number | null): number | null => (chars == null ? null : Math.round(chars / 4));
 const KIND_ORDER = ['managed', 'user', 'project', 'local', 'rules', 'auto-memory'];
 
@@ -194,7 +209,8 @@ function memoryView(m: Memory | null, extra: { system?: string | null; tools?: J
   const mem: Memory = { ...src, files: new Map([...src.files].map(([k, v]) => [k, { ...v }])) };
   for (const f of fromSystemPrompt(extra.system || '')) addFile(mem, f.path, kindOfPath(f.path), 'system prompt', f.chars, null);
   const fromTool = skillsFromTools(extra.tools);
-  const available = mem.available.size ? [...mem.available] : fromTool || [];
+  const fromSystem = fromTool && fromTool.length ? null : skillsFromSystem(extra.system);
+  const available = mem.available.size ? [...mem.available] : fromTool && fromTool.length ? fromTool : fromSystem || fromTool || [];
   const how = (h: string) => ({ loaded: 0, 'system prompt': 0, nested: 1, read: 2 } as Record<string, number>)[h] ?? 3;
   const files = [...mem.files.values()]
     .sort((a, b) => how(a.how) - how(b.how) || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.path.localeCompare(b.path))
@@ -208,10 +224,10 @@ function memoryView(m: Memory | null, extra: { system?: string | null; tools?: J
     written: [...mem.written.values()],
     skills: {
       available,
-      available_source: mem.available.size ? 'transcript' : fromTool ? 'skill tool' : null,
+      available_source: mem.available.size ? 'transcript' : fromTool && fromTool.length ? 'skill tool' : fromSystem ? 'system prompt' : fromTool ? 'skill tool' : null,
       invoked: [...mem.invoked.values()],
     },
   };
 }
 
-module.exports = { newMemory, feedLine, memoryView, fromSystemPrompt, skillsFromTools, isMemoryPath, kindOfPath, contentsBlocks };
+module.exports = { newMemory, feedLine, memoryView, fromSystemPrompt, skillsFromTools, skillsFromSystem, isMemoryPath, kindOfPath, contentsBlocks };

@@ -81,8 +81,22 @@ function memoryOf(transcript: Json | null, cap: Json | null, id: string, harness
   const raw = cap?.main ? capture.load(id)?.variants.get(cap.main) : null;
   if (!raw) return null;
   const v = memoryLib.memoryView(null, { system: (raw.system || []).join('\n\n'), tools: raw.tools || [], harness });
-  if (transcript?.tools?.skill) v.skills.invoked = [{ name: '(skill tool)', via: 'skill tool', at: null, count: Number(transcript.tools.skill) }];
+  v.skills.invoked = skillsInvoked(cap?.skills_used, transcript);
   return v;
+}
+
+/**
+ * Pure: the skills an opencode agent loaded, by name. The capture's record (every call, from the plugin) wins;
+ * the transcript's names (opencode's newest messages only) fill in for a session whose plugin predates it; a
+ * skill call with no name anywhere is still counted, as "(skill tool)".
+ */
+function skillsInvoked(captured: Json[] | null | undefined, transcript: Json | null): Json[] {
+  if (Array.isArray(captured) && captured.length) return captured;
+  const named: Record<string, number> = transcript?.skills || {};
+  const out: Json[] = Object.entries(named).map(([name, count]) => ({ name, via: 'skill tool', at: null, count: Number(count) }));
+  const unnamed = Number(transcript?.tools?.skill || 0) - out.reduce((t, x) => t + x.count, 0);
+  if (unnamed > 0) out.push({ name: '(skill tool)', via: 'skill tool', at: null, count: unnamed });
+  return out;
 }
 
 /**
@@ -257,10 +271,12 @@ function handleMcp(req: any, res: any, pathname: string, find: Find): boolean {
   return true;
 }
 
-/** POST /cf/<id>/_record: a plugin's record of one model call. False when the session's harness takes none. */
+/** POST /cf/<id>/_record: a plugin's record of one model call, or of one skill it loaded ({skill: {call, name}}). False when the session's harness takes none. */
 async function record(session: Json, rec: Json): Promise<boolean> {
   const h = harnessFor(String(session.kind));
   if (!h || !h.record) return false;
+  // A skill the agent loaded (the plugin's tool.execute.before), not a model call.
+  if (rec && rec.skill) return capture.recordSkill(String(session.id), rec.skill);
   await h.record(session, rec);
   return true;
 }
@@ -291,7 +307,7 @@ async function modelStack(sessions: Map<string, Json>, sid: string | null): Prom
 }
 
 module.exports = {
-  harnessFor, spawn, view, summary, control, restartSession, record, steer, dumpSession, dumpClosed, modelStack, stackFor, callContext, handleProxy, handleMcp,
+  harnessFor, spawn, view, summary, skillsInvoked, control, restartSession, record, steer, dumpSession, dumpClosed, modelStack, stackFor, callContext, handleProxy, handleMcp,
   // capture, for sessiond
   withReportedCost, setPort: capture.setPort, enabled: capture.enabled, captureView: capture.captureView, variantDetail: capture.variantDetail,
 };
