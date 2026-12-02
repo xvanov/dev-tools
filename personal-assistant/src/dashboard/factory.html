@@ -176,7 +176,21 @@
   table.evaltable .num { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
   table.evaltable tr.total td { font-weight: 600; border-bottom: 0; }
   table.evaltable tr.bad td.bk { color: var(--bad); font-weight: 600; }
-  table.evaltable tr.warn td:nth-child(3) { color: var(--amber); }
+  table.evaltable tr.warn td.first { color: var(--amber); }
+  /* Phone width: no sideways scroll. Each recipe is a stacked block, its name on top and each figure as
+     "label … value" in two columns (the label is the cell's data-label). */
+  @media (max-width: 640px) {
+    .tablewrap { overflow-x: visible; }
+    table.evaltable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    table.evaltable, table.evaltable tbody { display: block; }
+    table.evaltable tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 16px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+    table.evaltable tr.total { border-bottom: 0; }
+    table.evaltable th, table.evaltable td { border-bottom: 0; padding: 0; }
+    table.evaltable td { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; min-width: 0; }
+    table.evaltable td::before { content: attr(data-label); color: var(--ink-2); font-family: var(--font-sans, inherit); font-weight: 400; white-space: nowrap; }
+    table.evaltable td.recipe { grid-column: 1 / -1; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+    table.evaltable td.recipe::before { content: none; }
+  }
   .harness dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 8px; margin: 0; font-size: var(--text-sm); }
   .harness dt { font-weight: 600; } .harness dd { margin: 0; color: var(--ink-2); }
   .calls > summary { cursor: pointer; font-size: var(--text-sm); color: var(--ink-2); }

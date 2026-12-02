@@ -215,7 +215,8 @@
     if (!s) { d.append(c.el('div', { class: 'meta', text: 'Loading…' })); return c.el('section', { class: 'evalsec', id: 'evals' }, d); }
     if (!rows.length) { d.append(c.el('div', { class: 'meta', text: 'No Loops started in this window.' })); return c.el('section', { class: 'evalsec', id: 'evals' }, d); }
     var th = function (x, cls, title) { return c.el('th', { class: cls || '', text: x, title: title || null }); };
-    var td = function (x, cls) { return c.el('td', { class: cls || '', text: x }); };
+    // data-label: the column's name, which a phone-width screen shows beside each value (factory.html stacks the rows).
+    var td = function (x, cls, label) { return c.el('td', { class: cls || '', text: x, 'data-label': label || null }); };
     var table = c.el('table', { class: 'evaltable' }, c.el('thead', {}, c.el('tr', {},
       th('recipe'), th('loops', 'num'), th('first try', 'num', 'Loops whose first attempt passed the code gate, of the Loops that got a code verdict'),
       th('after retry', 'num', 'Loops a fresh agent rescued after failed checks'), th('retries', 'num', 'Fresh agents started after failed checks'),
@@ -223,7 +224,8 @@
       th('replays', 'num', 'pa eval build: replays of this profile that passed'), th('cost', 'num'))));
     var tb = c.el('tbody');
     rows.forEach(function (r) {
-      tb.append(c.el('tr', { class: (r.total ? 'total ' : '') + r.hot }, td(r.recipe), td(r.loops, 'num'), td(r.first, 'num'), td(r.after, 'num'), td(r.retries, 'num'), td(r.back, 'num bk'), td(r.unchecked, 'num'), td(r.replay, 'num'), td(r.cost, 'num')));
+      tb.append(c.el('tr', { class: (r.total ? 'total ' : '') + r.hot }, td(r.recipe, 'recipe'), td(r.loops, 'num', 'loops'), td(r.first, 'num first', 'first try'), td(r.after, 'num', 'after retry'),
+        td(r.retries, 'num', 'retries'), td(r.back, 'num bk', 'handed back'), td(r.unchecked, 'num', 'unchecked'), td(r.replay, 'num', 'replays'), td(r.cost, 'num', 'cost')));
     });
     table.append(tb);
     d.append(c.el('div', { class: 'tablewrap' }, table));
