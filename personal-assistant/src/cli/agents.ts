@@ -22,6 +22,7 @@ const HELP = `
         --subagents-file <file.json>   the whole subagent list (--no-subagents: none)   --subagent-model haiku|sonnet|opus|fable|inherit
         --cost-cap <usd>  --wall-cap <min>  --idle-after <s>  --repo <path>
         --gate code|off  --retries 0-2   the Loop recipe: what closes a run (code: tests + CI; off: the report's claims) and fresh retries
+        --secret-guard on|off   the secrets guard (default on): its agents cannot read .env files, keys or credential files
         --no-<field> sets one back to the default (--no-model, --no-effort, --no-permission-mode, --no-cost-cap, --no-repo …)
     pa profile delete <name>               delete a profile you made (a built-in one cannot be: the planner uses it)
     pa profile reset <name>                a built-in profile (chore, feature, research, quick, and the Loop recipes quick-fix and report) back to what ships, or restore a deleted one
@@ -35,7 +36,7 @@ const HELP = `
 const FIELDS: Array<[flag: string, key: string, kind: 'text' | 'num']> = [
   ['description', 'description', 'text'], ['model', 'model', 'text'], ['effort', 'effort', 'text'], ['permission-mode', 'permissionMode', 'text'],
   ['subagent-model', 'subagentModel', 'text'], ['cost-cap', 'costCapUsd', 'num'], ['wall-cap', 'wallCapMin', 'num'], ['idle-after', 'idleAfterS', 'num'],
-  ['repo', 'repoPath', 'text'], ['gate', 'gate', 'text'],
+  ['repo', 'repoPath', 'text'], ['gate', 'gate', 'text'], ['secret-guard', 'secretGuard', 'text'],
 ];
 
 /**

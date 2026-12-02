@@ -47,3 +47,17 @@ overdue, what is due today, and anything waiting on my review. Do not paste the 
 Recall answers "what do I know about this". It deliberately cannot answer "and now go do it" —
 the dispatcher creates worktrees and starts agents, which is not something a model should be
 able to trigger by reading an email that asks it to. `pa do` is a command you type.
+
+## 3. The `jarvis-build` skill — hand a task to Build from any session
+
+`skills/jarvis-build/SKILL.md` teaches any Claude Code (or opencode) session — a Run terminal agent, the Ask
+chat, a session you opened yourself — to start a Build run with `pa do --task … --repo … --profile
+quick-fix|feature|report|research`, get its run id, and later its result (`pa run status <id>`, `pa run wait
+<id>`). Inside a Build run the same command starts a child run (PLAN.md D42). Install it (it is copied into
+`~/.claude/skills/jarvis-build/` with this checkout's `pa` path filled in; opencode reads that folder too):
+
+```bash
+node personal-assistant/integrations/claude-code/install-skills.js            # --dry-run to see where
+```
+
+`bootstrap/pi-setup.sh` runs this on a new Linux machine. Re-run it after a `git pull` that changes a skill.

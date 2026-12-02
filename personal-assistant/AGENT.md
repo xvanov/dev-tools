@@ -645,7 +645,7 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
 - Rows: `build_run`, `build_msg` (`src/repo/buildRuns.ts`; the SQLite twin re-exports it, the SQL is portable).
 - **Profiles** (`src/build/profiles.ts`, table `build_profile`, `src/repo/buildProfiles.ts`; BUILD-ENRICHMENT.md A): a
   saved, named agent: model, effort, permission mode, prompt (appended to `agent-prompt.md`), tools (MCP set,
-  allow/deny rules), subagent definitions, subagent model, caps, default repo, and the Loop recipe (`gate`, `retries`). Seeds `chore`, `feature`,
+  allow/deny rules), subagent definitions, subagent model, caps, default repo, the Loop recipe (`gate`, `retries`) and the secrets guard (`secretGuard`, D41). Seeds `chore`, `feature`,
   `research` (read-only, `dontAsk` permission mode), `quick`, `quick-fix`, `report` are written once and never over an edit
   (an untouched `research` row from before the Loop gets the structured-report prompt). A null field falls
   through; per field the order is **this call > the card's `build.card.<id>` > the profile > the defaults**, so a
@@ -674,7 +674,7 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   for either harness (`GET /api/core-four/dump?harness=claude|opencode&agent_session=<Claude uuid | ses_…>&capture=<session_id>&cwd=`;
   Build keeps no renderer), and `capture.json`; a termhub that cannot render them leaves only `capture.json` and a warning. Build is
   view-only here: the profile decides what a run launches with; termhub refuses to restart a Build terminal with new settings.
-- **Harness parts: timeline, Memory & skills, Evals** (D40, docs/native/HARNESS.md): the Build card names the three parts
+- **Harness parts: timeline, Memory & skills, Evals** (D41, docs/native/HARNESS.md): the Build card names the three parts
   Core four (per call) · Memory & skills (between calls) · Evals (after calls); `build.harness.client.js` (served as
   `/build-harness.js`, loaded before `build-board.js`) draws them. **Timeline** (`src/build/timeline.ts`, `timeline` on each run
   in `GET /api/build`): a Loop lane (each attempt in sequence: working, verifying, blocked; marks for attempt starts and why,
@@ -719,6 +719,7 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   **normal**: it spends the interrupt budget and respects quiet hours; the board and nav pill show it regardless). **Waiting is
   free:** `build_run.waiting_ms`/`waiting_since` (sql/048, sql-sqlite/020) accumulate the time in `waiting`, and `overCap`
   in `track.ts` takes it off the wall-clock cap; a `waiting` run is never idle.
+- Tree verbs (D42, below): `pa run spawn`, `pa run children`, `pa run wait` (agent), `pa run budget <id> <usd>` (owner).
 - Jarvis verbs: `pa run list|status|stop <id>`, `pa run reply <id> "<text>"` (answers the open ask),
   `pa run send <id> "<text>"` (typed into the session), `pa run sessions`, `pa run match` (Run sessions, below). Chat tools: `build_runs`, `build_run`, `build_reply`,
   `build_send`, `build_stop`, `build_start` (`profile`, `model`, `effort`, `second_opinion`), `build_set_idle`, `build_session_match`. An open ask is a "needs you" notice and a lane on Build (`/factory`).
@@ -751,6 +752,53 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   2); seeds `quick-fix` (code, 1), `report` (read-only, off, 1), `feature` (default: code, 2). Shown: the board card's loop
   chip and loop section (each attempt's checks, the CI link, the test tail), `pa run status`, the chat's `build_runs` /
   `build_run` `loop`.
+- **The secrets guard** (`src/build/secretGuard.ts`, `src/build/opencode-secret-guard.mjs`; PLAN.md D41, refines D22): on every
+  Build run unless its profile says `secretGuard: off` (`pa profile set <name> --secret-guard off`, `profile_set
+  secret_guard`, the Agents page; a child of a guarded run is always guarded). The agent cannot read `.env`, `.env.<x>`
+  (but `.example`/`.sample`/`.template`/`.dist`/`.defaults`/`.schema`), `*.env`, `.envrc`, private keys (`id_rsa`…, `*.pem`,
+  `*.key`, `*.p12`/`.pfx`/`.kdbx`/`.jks`/`.ppk`), credential files (`credentials.json`, `.git-credentials`, `.netrc`, `.npmrc`,
+  `.pypirc`, `.pgpass`, opencode's `auth.json`), `~/.ssh` (not `*.pub`, `known_hosts`, `config`), `~/.aws`, `~/.gnupg`,
+  `~/.config/gh`, the PA's `env.before-*` backups or `/proc/<pid>/environ` with its read/grep tools or with shell commands that
+  print them: readers (cat, head, tail, less, grep, sed, awk, strings, base64, xxd, jq, vim…), copies and links (cp, mv, ln,
+  rsync, scp), archives and uploads (tar, zip, `curl -d @.env`), `< .env`, globs that match one (`cat .e*`), `bash -c`/`eval`,
+  `find -exec cat`/`xargs cat` on a line naming one, inline code naming one (`node -e`, `python -c`), a script given one as an
+  argument, `git show :.env`, `docker compose config`, `dotenvx get`, `ps e`, `$(…)` on a line naming one, and loading one
+  while printing the environment (`source .env && env`, `echo $X`). A recursive `grep -r`/`rg --hidden` is refused only when
+  its tree holds a secret file (`node_modules`/`.git` skipped; `--exclude='.env*'` lets it through). Allowed: `grep -q|-c|-l`
+  on one, `cut -d= -f1 .env` (names), `test -f`, `ls`, `wc`, writing to one, and every program that loads one itself
+  (`npm test`, `npm run`, `node --env-file=.env`, `docker compose --env-file`, `dotenv -e .env -- cmd`, `source .env && npm
+  test`, dotenv in app code). Claude Code: `Read(//**/.env)`-style deny rules plus a PreToolUse hook (`node secretGuard.ts
+  --claude-hook`, matcher `Bash|Read|Grep|NotebookRead|PowerShell`; exit 2 refuses, a guard error lets the call through) in
+  the run's `--settings` file; both hold under bypass and for subagents (verified with claude 2.1.334 and haiku: Read of
+  `.env` refused by the rule, `cat .env` and `source .env && env | grep` by the hook, `npm test` loaded the variable,
+  `.env.example` readable). opencode: `permission.read` patterns (last match wins: the templates are allowed after the
+  denies) and the `opencode-secret-guard.mjs` plugin (`tool.execute.before`, the same `checkTool`; acts only with
+  `JARVIS_SECRET_GUARD=1`, which Build sets). The prompt's `{{secrets}}` tells the agent, and a refusal says what to do
+  instead (`pa run ask`). **Not a sandbox:** a program the agent writes can print what it loaded, and a command can name a
+  file in a way no pattern sees (`cat $(printf '\x2eenv')`); it stops reading by habit or accident, not a determined agent.
+- **Run trees** (`src/build/tree.ts`; PLAN.md D42): a Build agent may start child Build runs for INDEPENDENT pieces of its
+  task, `pa run spawn --task "…" [--repo] [--profile] [--model] [--cost-cap]` or `pa do` with `$JARVIS_RUN_ID` set (the
+  child's repo defaults to the parent's). Each child is an ordinary run (own agent, worktree, branch, Loop) with
+  `parent_run_id`, `root_run_id`, `depth` (sql/055, sql-sqlite/027). Limits: depth `PA_BUILD_MAX_DEPTH` (default 2: root 0,
+  child 1, grandchild 2), `PA_BUILD_MAX_CHILDREN` (4) open children per run; a read-only parent's children must be read-only.
+  **Shared budget:** the root's cost cap covers the whole tree (`pa run budget <run> <usd>` gives it its own, `--clear`
+  back; an agent cannot); a child's cap is the smaller of its own (asked, or its profile's) and what is left = the tree cap
+  − everything spent − what working children may still spend (their caps reserve it); under `PA_BUILD_MIN_CHILD_USD` (0.25)
+  left a spawn is refused; the 15 s `build-runs` pass (`tree.enforce`) stops the open children of a tree that spent its cap
+  and tells the root. **Reporting back:** when a child's Loop ends (done, handed back, stopped; not an attempt the Loop
+  retries) its parent gets a `build_msg` of kind `child` and, if its agent is running or idle, the same line typed into its
+  session (a retried parent: its newest open attempt); `pa run children` lists them with the tree's money, `pa run wait
+  [<id>…] [--timeout-min n]` waits (state `waiting`, off the wall clock) until they end, at most 8 min by default. Stopping
+  a run stops its children. The prompt's `{{tree}}` tells the agent it may split, how, and not into roles (no planner/reviewer
+  chains, D30/D32); at the depth limit it says to use subagents. Shown: the Build board nests a child's card under its
+  parent's (chips "child of #N · depth", "N child runs", "tree $spent / $cap"), `pa run status`, the chat's `build_run`
+  `tree` and `build_runs` `parent`/`depth`.
+- **Hand-off skill** (`integrations/claude-code/skills/jarvis-build/SKILL.md`): teaches any Claude Code or opencode session
+  (a Run terminal agent, the Ask chat, your own) to start a Build run with `pa do --task … --repo … --profile
+  quick-fix|feature|report|research`, report the run id, and read the result later (`pa run status`, `pa run wait <id>`;
+  outside a run `wait` follows the named runs' Loops). `node integrations/claude-code/install-skills.js` copies it into
+  `~/.claude/skills/` with this checkout's `pa` path filled in (opencode reads that folder too); `bootstrap/pi-setup.sh`
+  runs it.
 - **Heartbeat** (`src/build/heartbeat.ts`, worker pass `build-heartbeat`, every 10 s): stat calls on the
   transcript and subagent transcripts, one sessiond list call (is the session alive, is the PTY busy), the
   newest `build_msg`; no transcript parsing. Silent past the run's own `idle_after_s` (default 240,

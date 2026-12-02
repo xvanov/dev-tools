@@ -16,6 +16,9 @@
 // write, off for a read-only one; 2 retries. The recipes that ship: quick-fix, feature, report (and the older
 // chore, research, quick).
 //
+// The secrets guard (PLAN.md D41, src/build/secretGuard.ts) is on for every run unless the profile says
+// `secretGuard: off`: the agent cannot read .env files, keys and credential files; programs it runs still load them.
+//
 // How a profile reaches Claude Code (flags checked against `claude --help`, 2.1.x):
 //   model            --model <alias | full id>; fable is `claude-fable-5-2` (src/build/index.ts MODEL_IDS)
 //   effort           --effort low|medium|high|xhigh|max
@@ -62,9 +65,12 @@ interface Profile {
   gate: string | null;
   /** Fresh attempts after a failed check, 0-2; null = the default (2). */
   retries: number | null;
+  /** The secrets guard (D41, src/build/secretGuard.ts): on | off; null = on. */
+  secretGuard: string | null;
 }
 
 const GATES = ['code', 'off'];
+const SECRET_GUARD = ['on', 'off'];
 const MAX_RETRIES = 2;
 
 const json = (v: unknown): unknown => {
@@ -155,6 +161,13 @@ function normalize(name: string, v: Json): Profile {
       if (!Number.isInteger(n) || n < 0 || n > MAX_RETRIES) throw bad(`retries must be a whole number from 0 to ${MAX_RETRIES}`);
       return n;
     })(),
+    secretGuard: (() => {
+      const raw = camel('secretGuard', 'secret_guard');
+      if (raw == null || raw === '') return null;
+      const g = raw === true ? 'on' : raw === false ? 'off' : String(raw).trim().toLowerCase();
+      if (!SECRET_GUARD.includes(g)) throw bad('secret guard must be on or off (on: the agent cannot read .env files, keys and credential files; programs it runs still load them)');
+      return g;
+    })(),
   };
 }
 
@@ -164,7 +177,7 @@ function toRow(p: Profile): Row {
     description: p.description, model: p.model, effort: p.effort, permission_mode: p.permissionMode, prompt: p.prompt,
     tools: JSON.stringify(p.tools), subagents: JSON.stringify(p.subagents), subagent_model: p.subagentModel,
     cost_cap_usd: p.costCapUsd, wall_cap_min: p.wallCapMin, idle_after_s: p.idleAfterS, repo_path: p.repoPath,
-    loop_gate: p.gate, loop_retries: p.retries,
+    loop_gate: p.gate, loop_retries: p.retries, secret_guard: p.secretGuard,
   };
 }
 
@@ -268,7 +281,7 @@ async function remove(name: string): Promise<boolean> {
 
 const ALIASES: Record<string, string> = {
   permission_mode: 'permissionMode', subagent_model: 'subagentModel', cost_cap_usd: 'costCapUsd',
-  wall_cap_min: 'wallCapMin', idle_after_s: 'idleAfterS', repo_path: 'repoPath', repo: 'repoPath',
+  wall_cap_min: 'wallCapMin', idle_after_s: 'idleAfterS', repo_path: 'repoPath', repo: 'repoPath', secret_guard: 'secretGuard',
 };
 /** Pure: a patch with snake_case (and `repo`) keys renamed to the profile's camelCase ones. */
 function canonical(patch: Json): Json {
@@ -344,6 +357,8 @@ interface Resolved {
   /** The Loop recipe (D38): code | off, and the fresh retries after a failed check. */
   gate: string;
   retries: number;
+  /** The secrets guard (D41): true unless the profile turns it off. */
+  secretGuard: boolean;
 }
 
 /**
@@ -368,6 +383,7 @@ function resolve({ explicit = {}, card = {}, profile = null, defaults }: { expli
     // A read-only run cannot push a commit, so its default check is the report's claims only.
     gate: first<string>(explicit.gate, card.gate, profile?.gate) || (readOnly({ permissionMode: first<string>(explicit.permissionMode, card.permissionMode, profile?.permissionMode) }) ? 'off' : 'code'),
     retries: Math.min(MAX_RETRIES, Math.max(0, Number(first(explicit.retries, card.retries, profile?.retries, MAX_RETRIES)))),
+    secretGuard: profile?.secretGuard !== 'off',
   };
 }
 
@@ -388,7 +404,7 @@ function withPermissionMode(line: string, mode: string | null): string {
  * the --mcp-config file the caller wrote when tools.mcp is not empty; `pa` is the run's pa command's
  * script name, for the read-only allow rule; `equivalents` the model stack's {Claude alias: provider/model}.
  */
-function launchFlags(r: Resolved, { mcpFile = null, pa = null, equivalents = null }: { mcpFile?: string | null; pa?: string | null; equivalents?: Json | null } = {}): { flags: string; env: Record<string, string>; files: Array<{ path: string; text: string }>; permissions: { allow: string[]; deny: string[] }; notes: string[] } {
+function launchFlags(r: Resolved, { mcpFile = null, pa = null, equivalents = null }: { mcpFile?: string | null; pa?: string | null; equivalents?: Json | null } = {}): { flags: string; env: Record<string, string>; files: Array<{ path: string; text: string }>; permissions: { allow: string[]; deny: string[] }; hooks: Json | null; notes: string[] } {
   let flags = '';
   const env: Record<string, string> = {};
   if (r.effort) flags += ` --effort ${r.effort}`;
@@ -409,7 +425,12 @@ function launchFlags(r: Resolved, { mcpFile = null, pa = null, equivalents = nul
   const files = r.subagents.map((s) => ({ path: `.claude/agents/${s.name}.md`, text: agentFile(s, equivalents) }));
   // Rules go to the run's --settings file, not --allowedTools: they hold quotes and spaces, and the command is
   // typed into pwsh, where a quote inside a quoted argument does not survive.
-  return { flags, env, files, permissions: { allow, deny: [...r.tools.deny] }, notes };
+  // The secrets guard (D41): Read() deny rules for the files a rule can name, and a PreToolUse hook (secretGuard.ts)
+  // for the rest and for shell commands. Both live in the run's settings file and hold under bypass, for subagents too.
+  const SG = require('./secretGuard.ts');
+  const deny = [...r.tools.deny, ...(r.secretGuard !== false ? SG.claudeDenyRules() : [])];
+  const hooks = r.secretGuard !== false ? SG.claudeHooks() : null;
+  return { flags, env, files, permissions: { allow, deny }, hooks, notes };
 }
 
 /** Pure: the Claude alias the stack's equivalents ({alias: provider/model}) map to a provider/model; null when none does. */
@@ -441,7 +462,7 @@ function readOnly(p: { permissionMode?: string | null } | null | undefined): boo
 
 module.exports = {
   readOnly,
-  MODELS, EFFORTS, PERMISSION_MODES, SEEDS, GATES, MAX_RETRIES,
+  MODELS, EFFORTS, PERMISSION_MODES, SEEDS, GATES, MAX_RETRIES, SECRET_GUARD,
   normalize, toRow, list, get, need, save, remove, resetSeeds, profileForKind, resolve, launchFlags, withPermissionMode, agentFile, claudeAliasOf,
   canonical, seedOf, update, reset, describe, view,
 };

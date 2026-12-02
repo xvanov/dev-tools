@@ -180,12 +180,15 @@ function leanFlags(line: string): string {
 
 /** User settings are not loaded (see leanFlags), so the one-time bypass-permissions confirmation the owner
  *  accepted there would block the session on a prompt: carry just that flag in a small settings file. */
-function settingsFlag(runId?: number | string, perms: { allow: string[]; deny: string[] } = { allow: [], deny: [] }): string {
-  // A profile's tool rules ride in a per-run file (quotes and spaces do not survive the pwsh command line as flags).
-  const own = perms.allow.length > 0 || perms.deny.length > 0;
+function settingsFlag(runId?: number | string, perms: { allow: string[]; deny: string[] } = { allow: [], deny: [] }, hooks: Json | null = null): string {
+  // A profile's tool rules ride in a per-run file (quotes and spaces do not survive the pwsh command line as flags),
+  // and so does the secrets guard's PreToolUse hook (D41; --settings holds under --setting-sources project,local and
+  // bypass mode: verified with claude 2.1.334).
+  const own = perms.allow.length > 0 || perms.deny.length > 0 || Boolean(hooks);
   const file = path.join(config.worktreesRoot, own ? `build-${runId}.settings.json` : 'build-settings.json');
   const settings: Json = { skipDangerousModePermissionPrompt: true };
-  if (own) settings.permissions = { ...(perms.allow.length ? { allow: perms.allow } : {}), ...(perms.deny.length ? { deny: perms.deny } : {}) };
+  if (perms.allow.length || perms.deny.length) settings.permissions = { ...(perms.allow.length ? { allow: perms.allow } : {}), ...(perms.deny.length ? { deny: perms.deny } : {}) };
+  if (hooks) settings.hooks = hooks;
   fs.writeFileSync(file, JSON.stringify(settings), 'utf8');
   return ` --settings "${file}"`;
 }
@@ -223,8 +226,18 @@ async function writeSubagents(cwd: string, files: Array<{ path: string; text: st
   if (!lines.includes('/.claude/agents/')) fs.appendFileSync(file, `${have && !have.endsWith('\n') ? '\n' : ''}/.claude/agents/\n`);
 }
 
+/** The agent prompt's {{secrets}} when the secrets guard is on (D41). */
+const SECRETS_NOTE = 'Secret files (`.env`, keys, credential files) are protected: you cannot read them with your tools or print them with shell commands, but programs you run (tests, `npm run`, `node --env-file=.env`, dotenv in app code) still load them. Need a value? Ask with `{{pa}} run ask`; never try to work around the guard.';
+
+/** Pure: what the agent prompt says about the run's place in a tree (D42), the {{tree}} placeholder; {{pa}} is filled after. */
+function treeNote(t: { parentRunId: number | null; depth: number }, max: number = require('./tree.ts').MAX_DEPTH()): string {
+  const parent = t.parentRunId ? `You are a child run of Build run #${t.parentRunId} (depth ${t.depth} of at most ${max}); when you finish, your \`pa run done\` report goes back to it. ` : '';
+  if (t.depth >= max) return `${parent}You cannot start child Build runs (the depth limit): use subagents for parallel work.`;
+  return `${parent}For a large task you may split off INDEPENDENT pieces (their own branch, no files shared with yours) as child Build runs: \`{{pa}} run spawn --task "<the whole piece, and what done means>" [--repo <path>] [--profile quick-fix|feature|report|research] [--cost-cap <usd>]\`. Each is a fresh agent with its own worktree, branch and Loop, and it shares your cost cap. Follow them with \`{{pa}} run children\`; wait with \`{{pa}} run wait\` (it returns within 8 minutes: call it again while they work); you are also told in this session when each one ends. Build on or merge their branches yourself. Never split one change into roles (planner, coder, reviewer): one agent per piece. Small or tightly coupled parts: use subagents instead.`;
+}
+
 /** Starts a run. What it made is undone when the session does not open. */
-async function start(o: { commitmentId?: number | string | null; task?: string | null; model?: string | null; profile?: string | null; effort?: string | null; repoPath?: string | null; costCapUsd?: number | null; wallCapMin?: number | null; idleAfterS?: number | null; origin?: string | null; secondOpinion?: string | null; sibling?: boolean; gate?: string | null; retries?: number | null; continueFrom?: { run: Row; handover: string } | null }): Promise<Row> {
+async function start(o: { commitmentId?: number | string | null; task?: string | null; model?: string | null; profile?: string | null; effort?: string | null; repoPath?: string | null; costCapUsd?: number | null; wallCapMin?: number | null; idleAfterS?: number | null; origin?: string | null; secondOpinion?: string | null; sibling?: boolean; gate?: string | null; retries?: number | null; continueFrom?: { run: Row; handover: string } | null; parentRunId?: number | string | null }): Promise<Row> {
   const dispatch = require('../dispatch');
   const commitmentId = o.commitmentId || null;
   // The Loop's next attempt (D38, src/build/loopRun.ts): the same worktree and branch, the handover in its prompt.
@@ -233,8 +246,11 @@ async function start(o: { commitmentId?: number | string | null; task?: string |
   const sibling = o.sibling === true;
   const card = sibling ? {} : await stored(commitmentId);
   const d = DEFAULTS();
-  // Per field: this call > the card's stored settings > the profile (this call's, else the card's) > the defaults.
-  let profile = o.profile ? await P().need(String(o.profile)) : null;
+  // A child of another Build run (D42, src/build/tree.ts): a continuation keeps its attempt's place in the tree.
+  const parentRow: Row | null = prev ? null : o.parentRunId ? await repo().byId(o.parentRunId) : null;
+  if (o.parentRunId && !prev && !parentRow) throw Object.assign(new Error(`no run #${o.parentRunId} to start a child of`), { status: 404 });
+  // Per field: this call > the card's stored settings > the profile (this call's, else the card's; a child's, else its parent's) > the defaults.
+  let profile = o.profile ? await P().need(String(o.profile)) : parentRow?.profile ? await P().get(String(parentRow.profile)) : null;
   if (!profile && card.profile) {
     profile = await P().get(String(card.profile));
     if (!profile) log.warn('the card names a profile that no longer exists; using the defaults', { card: commitmentId, profile: card.profile });
@@ -245,7 +261,20 @@ async function start(o: { commitmentId?: number | string | null; task?: string |
   const H = require('./harness.ts');
   const resolved = await H.resolveModel(checkModel(r.model));
   const model: string = resolved.model;
-  const costCapUsd = num(r.costCapUsd, d.costCapUsd);
+  let costCapUsd = num(r.costCapUsd, d.costCapUsd);
+  // The tree (D42): depth and open-children limits, and the child's cap out of what the tree has left.
+  let tree: { parentRunId: number | null; rootRunId: number | null; depth: number } = prev
+    ? { parentRunId: prev.parent_run_id ? Number(prev.parent_run_id) : null, rootRunId: prev.root_run_id ? Number(prev.root_run_id) : null, depth: Number(prev.depth || 0) }
+    : { parentRunId: null, rootRunId: null, depth: 0 };
+  if (parentRow) {
+    // A read-only run's children are read-only too, and a guarded run's children are guarded: a child is no way around its parent's limits.
+    if (P().readOnly({ permissionMode: parentRow.permission_mode }) && !P().readOnly(r)) throw Object.assign(new Error(`run #${parentRow.id} is read-only (${parentRow.permission_mode}): its children must be read-only too (a read-only profile such as research or report)`), { status: 400 });
+    const t = await require('./tree.ts').prepareChild(parentRow.id, costCapUsd);
+    tree = { parentRunId: t.parentRunId, rootRunId: t.rootRunId, depth: t.depth };
+    costCapUsd = t.costCapUsd;
+  }
+  const guardFrom: Row | null = prev || parentRow;
+  if (guardFrom && String(guardFrom.secret_guard || 'on') !== 'off') r.secretGuard = true;
   const wallCapMin = num(r.wallCapMin, d.wallCapMin);
   const idleAfterS = Math.min(21600, Math.max(30, num(r.idleAfterS, d.idleAfterS)));
   // A second opinion (BUILD-ENRICHMENT G): this call's `secondOpinion` (a profile name; null or 'off' = none), else the card's
@@ -264,7 +293,7 @@ async function start(o: { commitmentId?: number | string | null; task?: string |
     const live = await repo().liveForCommitment(commitmentId);
     if (live) throw new Error(`#${commitmentId} already has run #${live.id} (${live.state}) — open it, or stop it first`);
   }
-  let target = await dispatch.resolveTarget({ commitmentId, repoPath: prev ? prev.repo_path || null : o.repoPath || null });
+  let target = await dispatch.resolveTarget({ commitmentId, repoPath: prev ? prev.repo_path || null : o.repoPath || (parentRow && !commitmentId ? parentRow.repo_path || null : null) });
   if (!prev && !target.repoPath && r.repoPath) target = await dispatch.resolveTarget({ commitmentId, repoPath: r.repoPath });
   const task: string | null = o.task || target.commitment?.summary || null;
   if (!task) throw new Error('nothing to do — give a card or a task');
@@ -279,7 +308,9 @@ async function start(o: { commitmentId?: number | string | null; task?: string |
   const run = await repo().insert({
     commitmentId, task, model, repoPath: isRepo ? wanted : null, machine: os.hostname(), costCapUsd, wallCapMin, idleAfterS, profile: r.profile, effort: r.effort, permissionMode: r.permissionMode, origin: o.origin || null,
     loopGate: r.gate, loopRetries: r.retries, loopId: prev ? prev.loop_id || prev.id : null, attempt: prev ? Number(prev.attempt || 1) + 1 : 1, prevRunId: prev ? prev.id : null,
+    parentRunId: tree.parentRunId, rootRunId: tree.rootRunId, depth: tree.depth,
   });
+  await repo().update(run.id, { secret_guard: r.secretGuard ? 'on' : 'off' });
   const cwd = prev ? String(prev.worktree_path || prev.cwd) : path.join(config.worktreesRoot, `build-${run.id}`);
   let branch: string | null = prev && prev.branch ? String(prev.branch) : null;
   let baseSha: string | null = prev && prev.base_sha ? String(prev.base_sha) : null;
@@ -309,6 +340,8 @@ async function start(o: { commitmentId?: number | string | null; task?: string |
       run_id: String(run.id), task, context: briefContext(target), where, pa: paCommand(), reports_dir: reportsDir,
       handover: o.continueFrom?.handover ? `${o.continueFrom.handover.trim()}\n` : '',
       closes_on: require('./loop.ts').closesOn({ loop_gate: r.gate, loop_retries: r.retries, origin: o.origin || null }),
+      tree: renderPrompt(treeNote(tree), { pa: paCommand() }),
+      secrets: r.secretGuard ? renderPrompt(SECRETS_NOTE, { pa: paCommand() }) : '',
     });
     const vars = { run_id: String(run.id), task, pa: paCommand(), reports_dir: reportsDir };
     const promptPath = path.join(config.worktreesRoot, `build-${run.id}.PROMPT.md`);
@@ -343,13 +376,13 @@ ${renderPrompt(r.prompt, vars)}
       for (const note of oc.notes) log.warn('build run on opencode', { run: run.id, note });
       const l = H.launch(resolved, { promptPath, config: oc.config, effort: r.effort, variants: resolved.variants });
       command = l.command;
-      env = { ...env, ...l.env };
+      env = { ...env, ...l.env, ...(r.secretGuard ? { JARVIS_SECRET_GUARD: '1' } : {}) };
     } else {
       claudeSession = crypto.randomUUID();
       const launch = require('../dispatch/agent.ts').dispatchCommand({ agent: 'claude', model: MODEL_IDS[model] || model, prompt: null });
       const line = P().withPermissionMode(launch.command, r.permissionMode);
       // The opening prompt is the command's argument: no waiting for the input box, no typing, no 6 s settle.
-      command = `${line}${leanFlags(line)}${extra.flags}${settingsFlag(run.id, extra.permissions)} --session-id ${claudeSession} "Read ${promptPath} for your full instructions, then do the task it describes."`;
+      command = `${line}${leanFlags(line)}${extra.flags}${settingsFlag(run.id, extra.permissions, extra.hooks)} --session-id ${claudeSession} "Read ${promptPath} for your full instructions, then do the task it describes."`;
       env = { ...env, ...extra.env };
     }
     const session = await termhub.createSession({
@@ -409,7 +442,10 @@ async function finish(id: number | string, state: 'done' | 'failed' | 'stopped',
   const waited: Row = r.waiting_since ? { waiting_since: null, ...(Number.isFinite(since) ? { waiting_ms: Number(r.waiting_ms || 0) + Math.max(0, Date.now() - since) } : {}) } : {};
   await repo().update(id, { state, result: result ?? r.result, error, ended_at: new Date().toISOString(), ...waited });
   await settleNotices(id);
-  return repo().byId(id);
+  const ended: Row | null = await repo().byId(id);
+  // A child's work ended (D42): its parent is told. A Loop attempt that is continued is not an end (tree.finalEnd).
+  if (ended?.parent_run_id) void require('./tree.ts').childEnded(ended);
+  return ended;
 }
 
 /**
@@ -454,6 +490,8 @@ async function stop(id: number | string, reason = 'stopped by you'): Promise<Row
   if (!r) throw Object.assign(new Error(`no run #${id}`), { status: 404 });
   if (r.session_id) await termhub.killSession(String(r.session_id)).catch((err: Error) => log.warn('kill failed', { run: id, message: err.message }));
   await finish(id, 'stopped', { error: reason });
+  // The runs it started stop with it (D42): nobody would read their reports.
+  await require('./tree.ts').stopChildren(r, reason).catch((err: Error) => log.warn('could not stop the children', { run: id, message: err.message }));
   return withUrl(await repo().byId(id));
 }
 
@@ -580,4 +618,4 @@ async function list(o: { live?: boolean; limit?: number; offset?: number } = {})
   return repo().list({ ...rest, open: Boolean(live) });
 }
 
-module.exports = { profiles: P, start, writeSubagents, mcpServers, stop, removeWorktree, sweepWorktrees, markIdle, unidle, setIdle, get, list, finish, done, settleNotices, reconcile, forCard, setForCard, stored, checkModel, MODEL_IDS, renderPrompt, projectDirName, transcriptPathFor, paCommand, MODELS, DEFAULT_MODEL, LIVE, OPEN, DEFAULTS };
+module.exports = { treeNote, profiles: P, start, writeSubagents, mcpServers, stop, removeWorktree, sweepWorktrees, markIdle, unidle, setIdle, get, list, finish, done, settleNotices, reconcile, forCard, setForCard, stored, checkModel, MODEL_IDS, renderPrompt, projectDirName, transcriptPathFor, paCommand, MODELS, DEFAULT_MODEL, LIVE, OPEN, DEFAULTS };

@@ -204,7 +204,7 @@ const bad = async (p, re) => assert.rejects(p, (e) => re.test(e.message) && (e.s
     for (const n of ['profile_set', 'profile_delete', 'profile_reset', 'agent_settings_set']) assert.ok(chatTools.CHAT_ACTION_TOOL_NAMES.includes(n) && names(chatTools.ACTION_TOOLS).includes(n), n);
     const list = await chatTools.handle('profile_list', {});
     assert.deepStrictEqual(list.profiles.map((p) => p.name), ['chore', 'feature', 'quick', 'quick-fix', 'report', 'research']);
-    assert.deepStrictEqual(Object.keys(list.profiles[0]).sort(), ['cost_cap_usd', 'description', 'effort', 'gate', 'idle_after_s', 'mcp', 'model', 'modified', 'name', 'permission_mode', 'repo', 'retries', 'seed', 'subagents', 'wall_cap_min']);
+    assert.deepStrictEqual(Object.keys(list.profiles[0]).sort(), ['cost_cap_usd', 'description', 'effort', 'gate', 'idle_after_s', 'mcp', 'model', 'modified', 'name', 'permission_mode', 'repo', 'retries', 'secret_guard', 'seed', 'subagents', 'wall_cap_min']);
     // The Loop recipe (D38) is a profile field like the others; retries 0 is a real value.
     const recipe = await chatTools.handle('profile_set', { name: 'quick-fix', gate: 'off', retries: 0 });
     assert.deepStrictEqual([recipe.gate, recipe.retries], ['off', 0]);

@@ -235,6 +235,7 @@ const PROFILE_PROPS = {
   repo: { type: ['string', 'null'], maxLength: 300, description: 'Default repo (a known checkout path).' },
   gate: { type: ['string', 'null'], enum: ['code', 'off', null], description: 'The Loop (what closes a run of this profile): code = the repo\'s tests and CI on the pushed commit must pass (for a code task); off = only the done report\'s claims are checked. null: code, or off for a read-only profile.' },
   retries: { type: ['integer', 'null'], minimum: 0, maximum: 2, description: 'Fresh agents that may retry after a failed check, 0-2 (null: 2). After the last the work comes back to the user.' },
+  secret_guard: { type: ['string', 'null'], enum: ['on', 'off', null], description: "The secrets guard (D41): on (the default, null) = the profile's agents cannot read .env files, keys and credential files with their tools or print them with shell commands; programs they run still load them. off: only when the user asks for it for this profile." },
 };
 
 const ACTION_TOOLS = [
@@ -671,6 +672,8 @@ function runView(r: Row): Json {
   return {
     id: r.id, state: r.state, task: String(r.task).slice(0, 160), model: r.model, harness: require('../build/harness.ts').harnessOf(r), cost_usd: Number(r.cost_usd || 0), cost_is: require('../build/harness.ts').costKind(r), branch: r.branch || null,
     result: r.result || null, error: r.error || null, idle_after_s: Number(r.idle_after_s || 0), activity: parseJson(r.activity), last_activity_at: r.last_activity_at || null, started_at: r.started_at, ended_at: r.ended_at || null, card: r.commitment_id || null,
+    // A run tree (D42): the Build run that started this one, and how deep it is.
+    ...(r.parent_run_id ? { parent: Number(r.parent_run_id), depth: Number(r.depth || 0) } : {}),
   };
 }
 
@@ -702,7 +705,7 @@ async function buildRunTool({ run }: { run?: number }) {
   const pair: Json | null = await require('../build/secondOpinion.ts').infoFor(r).catch(() => null);
   if (pair?.fused?.text && pair.fused.text.length > 8000) pair.fused = { ...pair.fused, text: `${pair.fused.text.slice(0, 8000)}\n[… cut; the whole report is ${pair.fused.path || 'on the Build board'}]` };
   return {
-    ...runView(r), url: r.url || null, loop: await loopOf(r, true).catch(() => null), ...(pair ? { second_opinion: pair } : {}), context: track?.context || null, summaries: summaries.map((s: Json) => ({ at: s.at, text: s.text })), tokens: { in: Number(r.tokens_in), out: Number(r.tokens_out), cache_read: Number(r.tokens_cache_read), cache_write: Number(r.tokens_cache_write) },
+    ...runView(r), url: r.url || null, loop: await loopOf(r, true).catch(() => null), tree: await require('../build/tree.ts').view(r).catch(() => null), ...(pair ? { second_opinion: pair } : {}), context: track?.context || null, summaries: summaries.map((s: Json) => ({ at: s.at, text: s.text })), tokens: { in: Number(r.tokens_in), out: Number(r.tokens_out), cache_read: Number(r.tokens_cache_read), cache_write: Number(r.tokens_cache_write) },
     caps: { cost_usd: Number(r.cost_cap_usd), wall_min: Number(r.wall_cap_min) },
     agents: track?.agents || [],
     messages: msgs.map((m) => ({ id: m.id, from: m.dir, kind: m.kind, text: m.body, answer: m.answer || null, at: m.created_at })),

@@ -127,7 +127,7 @@ async function summary(): Promise<Json> {
 function profileLine(p: Json): Json {
   return {
     name: p.name, description: p.description, model: p.model, effort: p.effort, permission_mode: p.permissionMode,
-    cost_cap_usd: p.costCapUsd, wall_cap_min: p.wallCapMin, idle_after_s: p.idleAfterS, gate: p.gate, retries: p.retries,
+    cost_cap_usd: p.costCapUsd, wall_cap_min: p.wallCapMin, idle_after_s: p.idleAfterS, gate: p.gate, retries: p.retries, secret_guard: p.secretGuard,
     mcp: p.tools.mcp, subagents: p.subagents.map((s: Json) => s.name), repo: p.repoPath, seed: p.seed, modified: p.modified,
   };
 }

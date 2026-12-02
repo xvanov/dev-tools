@@ -147,6 +147,24 @@ module.exports = {
     assert.deepStrictEqual(await repos.buildRuns.forEvals('2999-01-01T00:00:00Z'), []);
   },
 
+  'children: the direct children of a run (D42; insert keeps the tree fields), oldest first; tree: the whole tree': async ({ repos, assert }) => {
+    const root = await repos.buildRuns.insert(mk('tree root'));
+    assert.deepStrictEqual([Number(root.depth), root.parent_run_id, root.root_run_id], [0, null, null]);
+    const kid = await repos.buildRuns.insert({ ...mk('tree kid'), parentRunId: root.id, rootRunId: root.id, depth: 1 });
+    const grand = await repos.buildRuns.insert({ ...mk('tree grand'), parentRunId: kid.id, rootRunId: root.id, depth: 2 });
+    await repos.buildRuns.update(root.id, { tree_cap_usd: 12.5, secret_guard: 'on' });
+    assert.deepStrictEqual((await repos.buildRuns.children(root.id)).map((x) => [x.id, Number(x.depth)]), [[kid.id, 1]]);
+    assert.deepStrictEqual((await repos.buildRuns.tree(root.id)).map((x) => x.id), [root.id, kid.id, grand.id]);
+    const r = await repos.buildRuns.byId(root.id);
+    assert.deepStrictEqual([Number(r.tree_cap_usd), r.secret_guard], [12.5, 'on']);
+    assert.deepStrictEqual(await repos.buildRuns.children(999999), []);
+  },
+
+  'tree: a root with nothing under it is itself': async ({ repos, assert }) => {
+    const solo = await repos.buildRuns.insert(mk('tree solo'));
+    assert.deepStrictEqual((await repos.buildRuns.tree(solo.id)).map((x) => x.id), [solo.id]);
+  },
+
   'openAsks: unanswered asks only': async ({ repos, assert }) => {
     const r = await repos.buildRuns.insert(mk('m4'));
     const ask = await repos.buildRuns.addMsg({ runId: r.id, dir: 'agent', kind: 'ask', body: 'q' });

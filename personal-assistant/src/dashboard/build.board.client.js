@@ -194,7 +194,39 @@
       g.runs.push(r);
     });
     items.forEach(function (it) { if (it.runs) it.runs.sort(function (a, b) { return String(a.second_opinion.side).localeCompare(String(b.second_opinion.side)); }); });
-    return items;
+    return nest(items);
+  }
+
+  /**
+   * Run trees (D42): a run whose parent is on this page goes under the parent's card (item.children, oldest first),
+   * at any depth; a run whose parent is on another page stays where it is (its card says whose child it is).
+   */
+  function nest(items) {
+    var byId = {};
+    items.forEach(function (it) { if (it.run) { it.children = []; byId[it.run.id] = it; } });
+    var parentOf = function (it) { return it.run && it.run.tree && it.run.tree.parent != null ? byId[it.run.tree.parent] : null; };
+    var out = [];
+    items.forEach(function (it) {
+      var p = parentOf(it);
+      // never under itself or its own descendant (a loop in bad data)
+      for (var q = p; q; q = parentOf(q)) if (q === it) { p = null; break; }
+      if (p) p.children.push(it); else out.push(it);
+    });
+    Object.keys(byId).forEach(function (k) { byId[k].children.sort(function (a, b) { return a.run.id - b.run.id; }); });
+    return out;
+  }
+
+  /** A run's tree chips: [text, title] pairs (whose child it is; its children and the tree's budget). */
+  function treeChips(t) {
+    if (!t) return [];
+    var out = [];
+    if (t.parent != null) out.push(['child of #' + t.parent + ' · depth ' + t.depth + '/' + t.max_depth, 'Started by Build run #' + t.parent + '; its done report goes back to it']);
+    if (t.children && t.children.length) {
+      var open = t.children.filter(function (c) { return OPEN.indexOf(c.state) >= 0; }).length;
+      out.push([t.children.length + ' child run' + (t.children.length > 1 ? 's' : '') + (open ? ' (' + open + ' working)' : ''), t.children.map(function (c) { return '#' + c.id + ' ' + c.state; }).join(', ')]);
+    }
+    if (t.parent == null && t.budget) out.push(['tree ' + money(t.budget.spent_usd) + ' / ' + money(t.budget.cap_usd), 'The whole tree shares this budget (' + (t.budget.own_cap ? 'the root run\'s own cost cap' : 'set with pa run budget') + '); ' + money(t.budget.reserved_usd) + ' held by working children, ' + money(t.budget.left_usd) + ' left']);
+    return out;
   }
 
   /** An ISO reset time as "resets in 2h 10m" (minutes under an hour, days over 48 h), "" when unknown or past. */
@@ -274,7 +306,7 @@
     return v.card ? String(v.card.id) : 'none';
   }
 
-  var pure = { sessionVerdict: sessionVerdict, sessionOrder: sessionOrder, matchValue: matchValue, extraView: extraView, usageSummary: usageSummary, resetsIn: resetsIn, meterView: meterView, dur: dur, money: money, elapsed: elapsed, decisionAnswers: decisionAnswers, resultLink: resultLink, pageCount: pageCount, evalRows: evalRows, lanes: lanes, order: order, grouped: grouped, isLive: isLive, isOpen: isOpen, loopChip: loopChip, attemptLines: attemptLines, PAGE: PAGE };
+  var pure = { sessionVerdict: sessionVerdict, sessionOrder: sessionOrder, matchValue: matchValue, extraView: extraView, usageSummary: usageSummary, resetsIn: resetsIn, meterView: meterView, dur: dur, money: money, elapsed: elapsed, decisionAnswers: decisionAnswers, resultLink: resultLink, pageCount: pageCount, evalRows: evalRows, lanes: lanes, order: order, grouped: grouped, isLive: isLive, isOpen: isOpen, loopChip: loopChip, attemptLines: attemptLines, nest: nest, treeChips: treeChips, PAGE: PAGE };
   if (typeof document === 'undefined') return pure;
 
   // ---- the browser half ------------------------------------------------------------
@@ -298,7 +330,9 @@
     for (var i = 2; i < arguments.length; i++) {
       var kid = arguments[i];
       if (kid == null || kid === false) continue;
-      n.append(kid);
+      // a list of nodes (asks, tree chips) is its items
+      if (Array.isArray(kid)) kid.forEach(function (k) { if (k != null && k !== false) n.append(k); });
+      else n.append(kid);
     }
     return n;
   }
@@ -691,6 +725,7 @@
         chip(open.length ? 'needs you' : run.state, open.length ? 's-needs_human' : 's-' + run.state),
         run.origin ? chip(run.origin, '', 'Started by a routine on its schedule; the result waits for your review') : null,
         (function () { var c = loopChip(run.loop); return c ? chip(c[0], c[1], c[2]) : null; })(),
+        treeChips(run.tree).map(function (c) { return chip(c[0], 'mono', c[1]); }),
         chip(run.model, 'mono'),
         run.harness === 'opencode' ? chip('opencode', 'mono', 'Runs in opencode, not Claude Code (an opencode model or model-stack tier)') : null,
         run.harness === 'opencode'
@@ -717,6 +752,13 @@
       H ? H.evals(run, hctx()) : null,
       run.messages.length ? el.apply(null, ['ul', { class: 'msgs' }].concat(run.messages.map(msgRow))) : null,
       live ? el('div', { class: 'row' }, sendIn, sendBtn) : null);
+  }
+
+  // A run and, indented under it, the runs it started (D42), at any depth.
+  function treeCard(it, now) {
+    var c = card(it.run, now);
+    if (it.children && it.children.length) c.append(el.apply(null, ['div', { class: 'treekids', 'aria-label': 'Runs started by #' + it.run.id }].concat(it.children.map(function (k) { return treeCard(k, now); }))));
+    return c;
   }
 
   // A second opinion: both runs under the fused report (agreements, disagreements, what only each saw). Text only.
@@ -773,7 +815,7 @@
       sessionsSection(),
       H ? H.summarySection(hctx()) : null,
       el.apply(null, ['section', { class: 'runsec' }, el('h2', {}, 'Agents', el('span', { class: 'n', text: String(d.total) }))].concat(
-        runs.length ? runs.map(function (it) { return it.group ? groupCard(it, d.now) : card(it.run, d.now); }) : [el('div', { class: 'empty', text: 'No agent runs yet. Do on a Plan card starts one.' })])),
+        runs.length ? runs.map(function (it) { return it.group ? groupCard(it, d.now) : treeCard(it, d.now); }) : [el('div', { class: 'empty', text: 'No agent runs yet. Do on a Plan card starts one.' })])),
       pager(d.total)].filter(function (n) { return n != null; }));
     var spend = document.getElementById('spend');
     if (spend) spend.replaceChildren.apply(spend, [

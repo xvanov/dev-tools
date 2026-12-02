@@ -66,6 +66,7 @@ every step skips work already done.
 | GitHub | installs `gh`, runs `gh auth login` (device-code flow), wires gh as git's credential helper, rewrites `git@github.com:`→HTTPS, sets `user.name`/`user.email` from your GitHub account, clones `REPOS` into `REPO_ROOT` |
 | Claude Code | installs the CLI via the native installer (`curl -fsSL https://claude.ai/install.sh \| bash`) if not already present — needed for termhub's watchdog escalation (`watchdog/watchdog.sh`) |
 | Tools | runs each tool's own `linux/install.sh` (default: `termhub`, `claude-ctx-statusline`) |
+| Skills | copies Jarvis's Claude Code skills (`personal-assistant/integrations/claude-code/skills/`, e.g. `jarvis-build`) into `~/.claude/skills` (Claude Code and opencode read it); `SKIP_SKILLS=1` skips it. On Windows run `node personal-assistant\integrations\claude-code\install-skills.js` by hand |
 | Linger | `loginctl enable-linger` so systemd `--user` services (termhub) survive logout |
 | Reachability check | confirms termhub answers on `http://<tailscale-ip>:7000`; if it only came up on loopback (e.g. it started before Tailscale finished joining), restarts it and re-checks |
 

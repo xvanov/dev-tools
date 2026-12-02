@@ -458,6 +458,8 @@ const memoryPass = (file: string, opts?: unknown) => () => (MEMORY_PASSES[file] 
   every(15, 'build-runs', async () => {
     await require('./build/index.ts').reconcile();
     await require('./build/track.ts').tick();
+    // Run trees (D42): a tree that spent its shared budget stops its open children and tells the root.
+    await require('./build/tree.ts').enforce();
     // The Loop (D38): a run that reported done is checked (claims, tests, CI); a failed check starts a fresh
     // attempt on the same branch, the last one goes back to the owner.
     await require('./build/loopRun.ts').sweep();

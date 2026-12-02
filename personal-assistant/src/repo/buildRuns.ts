@@ -17,6 +17,7 @@ const COLUMNS = [
   'tokens_in', 'tokens_out', 'tokens_cache_read', 'tokens_cache_write', 'track', 'ended_at', 'last_activity_at', 'activity', 'idle_after_s', 'profile', 'effort', 'permission_mode',
   'waiting_ms', 'waiting_since', 'base_sha',
   'loop_id', 'attempt', 'prev_run_id', 'loop_gate', 'loop_retries', 'done_report', 'gate_result',
+  'parent_run_id', 'root_run_id', 'depth', 'tree_cap_usd', 'secret_guard',
 ];
 /** States where the agent is still working or waiting on Jarvis. */
 const LIVE = ['starting', 'running', 'waiting', 'idle'];
@@ -31,10 +32,10 @@ function create(db: Db) {
     /** A new run, state `starting`: the row. */
     async insert(v: Row): Promise<Row> {
       const r = await db.query(
-        `insert into build_run (commitment_id, task, model, repo_path, machine, cost_cap_usd, wall_cap_min, idle_after_s, profile, effort, permission_mode, origin, loop_gate, loop_retries, loop_id, attempt, prev_run_id, started_at, updated_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$8,$8) returning *`,
+        `insert into build_run (commitment_id, task, model, repo_path, machine, cost_cap_usd, wall_cap_min, idle_after_s, profile, effort, permission_mode, origin, loop_gate, loop_retries, loop_id, attempt, prev_run_id, parent_run_id, root_run_id, depth, started_at, updated_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$8,$8) returning *`,
         [v.commitmentId ?? null, v.task, v.model, v.repoPath ?? null, v.machine ?? null, v.costCapUsd, v.wallCapMin, iso(), v.idleAfterS ?? 240, v.profile ?? null, v.effort ?? null, v.permissionMode ?? null, v.origin ?? null,
-          v.loopGate ?? null, v.loopRetries ?? null, v.loopId ?? null, v.attempt ?? 1, v.prevRunId ?? null]
+          v.loopGate ?? null, v.loopRetries ?? null, v.loopId ?? null, v.attempt ?? 1, v.prevRunId ?? null, v.parentRunId ?? null, v.rootRunId ?? null, v.depth ?? 0]
       );
       return r.rows[0] as Row;
     },
@@ -70,6 +71,16 @@ function create(db: Db) {
     /** Every attempt of a Loop (the first run's id), oldest first. */
     async loopChain(loopId: number | string): Promise<Row[]> {
       return db.rows('select * from build_run where id = $1 or loop_id = $1 order by id', [loopId]);
+    },
+
+    /** Every run a Build run started (all attempts of each child's Loop), oldest first. PLAN.md D42. */
+    async children(parentId: number | string): Promise<Row[]> {
+      return db.rows('select * from build_run where parent_run_id = $1 order by id', [parentId]);
+    },
+
+    /** Every run of a tree: the root and everything under it, oldest first. */
+    async tree(rootId: number | string): Promise<Row[]> {
+      return db.rows('select * from build_run where id = $1 or root_run_id = $1 order by id', [rootId]);
     },
 
     /** The newest live run whose origin matches the `like` pattern (a routine's runs, src/build/origin.ts), or null. */

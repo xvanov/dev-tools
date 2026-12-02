@@ -37,6 +37,8 @@ type StartOptions = {
   effort?: string | null;
   /** research/report tasks: also run on this other read-only profile and fuse the reports (BUILD-ENRICHMENT G); undefined = the card's setting */
   secondOpinion?: string | null;
+  /** the Build run starting this one (`pa do` inside a run): a child in its tree (D42, src/build/tree.ts) */
+  parentRunId?: number | string | null;
   delivery?: string | null;
   deliverySource?: string | null;
   deliveryPhrase?: string | null;
@@ -224,10 +226,11 @@ async function start(o: StartOptions): Promise<Json> {
     profile: o.profile || (o.mode === 'plan' ? 'research' : null), effort: o.effort || null,
     // The planner's eager research is speculative: it never doubles into a second opinion the card's setting asks for on Do.
     ...(o.mode === 'plan' ? { secondOpinion: null } : o.secondOpinion !== undefined ? { secondOpinion: o.secondOpinion } : {}),
+    ...(o.parentRunId ? { parentRunId: o.parentRunId, secondOpinion: null } : {}),
   });
   const opencode = require('../build/harness.ts').harnessOf(run) === 'opencode';
   return {
-    sibling: run.sibling || null, siblingProfile: run.sibling_profile || null,
+    sibling: run.sibling || null, siblingProfile: run.sibling_profile || null, parent: run.parent_run_id ? Number(run.parent_run_id) : null, depth: Number(run.depth || 0),
     id: run.id, route: 'build', routeReason: opencode ? 'one opencode agent (D30, D36)' : 'one Claude Code agent (D30)', mode: null, machine: run.machine || null, url: run.url,
     repoPath: run.repo_path || null, branch: run.branch || null, model: run.model, profile: run.profile || null, jobId: null, delivery: null, jobKind: null, runtime: opencode ? 'opencode_session' : 'claude_session', warnings: [],
   };

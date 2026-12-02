@@ -33,6 +33,15 @@ const HELP = `
                                         Jarvis then checks it (the Loop): a code task's tests and CI must pass; a failed
                                         check starts a fresh agent on the branch; after the last retry it comes back to you
     pa run done --result "<one line>"   (legacy, no --kind: done at once, shown as unverified)
+    pa run spawn --task "<piece>" [--repo p] [--profile name] [--model m] [--cost-cap usd]
+                                        start a CHILD Build run for an independent piece (D42): its own agent, worktree and
+                                        Loop; depth limit PA_BUILD_MAX_DEPTH (2), PA_BUILD_MAX_CHILDREN (4) open at once, and
+                                        the tree shares the root's cost cap. You are told in your session when it ends.
+    pa run children [<id>]              this run's children: state, result, branch, and the tree's budget
+    pa run wait [<id>...] [--timeout-min n]   wait (off your time cap) until the children end, or the named runs; at most
+                                        n minutes (default 8): call again while they work. Outside a run, waits on the named runs
+  The owner:
+    pa run budget <id> <usd>|--clear    the cost cap of a run's whole tree (default: the root run's own cost cap)
 `;
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -80,6 +89,15 @@ function doneReport(flags: Row, lists: Row): Row | null {
     files: many('file', 'files'), tested: str(flags.tested), report: str(flags.report), citations: many('cite', 'citations'),
     no_gate_reason: str(flags.why) || str(flags.reason),
   };
+}
+
+/** A run's tree as lines (D42): parent, children, budget; none for a run outside a tree. */
+async function treeLines(r: Row): Promise<string[]> {
+  const t = await require('../build/tree.ts').view(r);
+  if (!t) return [];
+  const out = [`  tree: root #${t.root}, depth ${t.depth} of ${t.max_depth}${t.parent ? `, parent #${t.parent}` : ''} · budget $${t.budget.spent_usd.toFixed(2)} spent of $${t.budget.cap_usd.toFixed(2)} ($${t.budget.reserved_usd.toFixed(2)} held by working children, $${t.budget.left_usd.toFixed(2)} left)`];
+  for (const c of t.children) out.push(`    child #${c.id} ${c.state}${c.attempt > 1 ? ` (attempt ${c.attempt})` : ''} $${c.cost_usd.toFixed(2)}  ${String(c.task).slice(0, 60)}${c.result ? `  → ${String(c.result).slice(0, 120)}` : c.error ? `  ✗ ${String(c.error).slice(0, 120)}` : ''}${c.branch ? `  [${c.branch}]` : ''}`);
+  return out;
 }
 
 /** The Loop of a run as lines for `pa run status`. */
@@ -141,6 +159,46 @@ function make(out: (s: string) => void, fail: (s: string) => void) {
         if (r.branch) out(`  branch: ${r.branch}`);
         if (r.error) out(`  note: ${r.error}`);
         for (const l of await loopLines(r)) out(l);
+        for (const l of await treeLines(r)) out(l);
+        return;
+      }
+      // Run trees (D42, src/build/tree.ts).
+      if (sub === 'spawn') {
+        const parent = Number(process.env.JARVIS_RUN_ID) || Number(flags.parent) || null;
+        if (!parent) return fail('pa run spawn starts a child of the Build run you are in ($JARVIS_RUN_ID); outside a run use pa do');
+        const task = str(flags.task) || words(args, false) || null;
+        if (!task) return fail('usage: pa run spawn --task "<the independent piece, and what done means>" [--repo p] [--profile name] [--model m] [--cost-cap usd]');
+        const cap = flags['cost-cap'] != null && flags['cost-cap'] !== true ? Number(flags['cost-cap']) : null;
+        if (cap != null && !(cap > 0)) return fail('--cost-cap must be a positive number of dollars');
+        const r = await B().start({ task, parentRunId: parent, repoPath: str(flags.repo), profile: str(flags.profile), model: str(flags.model), effort: str(flags.effort), costCapUsd: cap });
+        out(`child run #${r.id} started (depth ${r.depth}, cost cap $${Number(r.cost_cap_usd).toFixed(2)}${r.branch ? `, branch ${r.branch}` : ''}). You are told here when it ends; meanwhile: pa run children, pa run wait`);
+        return;
+      }
+      if (sub === 'children') {
+        const r = await B().get(runId(args, flags).id);
+        if (!r) return fail('no such run');
+        const lines = await treeLines(r);
+        out(lines.length ? lines.join('\n') : `run #${r.id} has no children`);
+        return;
+      }
+      if (sub === 'wait') {
+        const T = require('../build/tree.ts');
+        const ids = args.slice(1).filter((a) => /^\d+$/.test(String(a))).map(Number);
+        const mins = flags['timeout-min'] != null ? Number(flags['timeout-min']) : 8;
+        if (!(mins > 0 && mins <= 60)) return fail('--timeout-min is 1 to 60');
+        const me = Number(process.env.JARVIS_RUN_ID) || null;
+        const v = me ? await T.wait(me, ids, { timeoutMs: mins * 60_000 }) : await T.waitFor(ids, { timeoutMs: mins * 60_000 });
+        for (const c of v.ended) out(T.endLine(c));
+        for (const c of v.open) out(`[run #${c.id}] still ${c.state}: ${String(c.task).slice(0, 80)}`);
+        out(v.open.length ? `${v.open.length} still working: call pa run wait again` : 'all ended');
+        return;
+      }
+      if (sub === 'budget') {
+        if (process.env.JARVIS_RUN_ID) return fail('a Build agent cannot change its own budget: ask the owner (pa run ask)');
+        const id = Number(args[1]);
+        if (!id) return fail('usage: pa run budget <run> <usd> | --clear');
+        const r = await require('../build/tree.ts').setBudget(id, flags.clear ? null : args[2]);
+        out(`tree of run #${r.id}: budget ${r.tree_cap_usd ? `$${Number(r.tree_cap_usd).toFixed(2)}` : `its own cost cap ($${Number(r.cost_cap_usd).toFixed(2)})`}`);
         return;
       }
       // Run sessions (src/build/runSessions.ts): observed only; the match is the one thing set here.

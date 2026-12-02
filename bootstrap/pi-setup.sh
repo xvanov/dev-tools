@@ -266,6 +266,13 @@ else
   done
 fi
 
+# The Claude Code skills Jarvis ships (jarvis-build: hand a task to Build from any session) into
+# ~/.claude/skills, where Claude Code and opencode both find them. SKIP_SKILLS=1 skips it.
+if [[ -n "$DEVTOOLS_DIR" && -z "${SKIP_SKILLS:-}" && -f "$DEVTOOLS_DIR/personal-assistant/integrations/claude-code/install-skills.js" ]]; then
+  step "Installing Jarvis's Claude Code skills"
+  node "$DEVTOOLS_DIR/personal-assistant/integrations/claude-code/install-skills.js" || warn "skill install failed — rerun: node personal-assistant/integrations/claude-code/install-skills.js"
+fi
+
 # ---------------------------------------------------------------------------
 # 9. Keep user services alive after logout (termhub is a --user service)
 # ---------------------------------------------------------------------------

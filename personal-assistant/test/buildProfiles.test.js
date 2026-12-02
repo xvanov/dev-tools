@@ -77,7 +77,20 @@ assert.deepStrictEqual(['investigate', 'review', 'coding', 'admin', 'reply', nul
 
 {
   const none = P.launchFlags(P.resolve({ defaults: DEFAULTS }));
-  assert.deepStrictEqual([none.flags, none.env, none.files], ['', {}, []], 'no profile adds nothing');
+  assert.deepStrictEqual([none.flags, none.env, none.files], ['', {}, []], 'no profile adds nothing but the secrets guard');
+  // The secrets guard (D41) is on by default: Read() deny rules and the PreToolUse hook for the run's settings file.
+  const SG = require('../src/build/secretGuard.ts');
+  assert.deepStrictEqual(none.permissions.deny, SG.claudeDenyRules());
+  assert.ok(none.permissions.deny.includes('Read(//**/.env)') && none.permissions.deny.includes('Read(//**/*.pem)'));
+  assert.match(none.hooks.PreToolUse[0].matcher, /Bash/);
+  assert.match(none.hooks.PreToolUse[0].hooks[0].command, /secretGuard\.ts" --claude-hook$/);
+  const off = P.launchFlags(P.resolve({ profile: P.normalize('loose', { secretGuard: 'off' }), defaults: DEFAULTS }));
+  assert.deepStrictEqual([off.permissions.deny, off.hooks], [[], null], 'a profile can opt out');
+  assert.strictEqual(P.normalize('x', { secret_guard: 'OFF' }).secretGuard, 'off');
+  assert.strictEqual(P.normalize('x', {}).secretGuard, null);
+  assert.throws(() => P.normalize('x', { secretGuard: 'maybe' }), /secret guard must be on or off/);
+  assert.strictEqual(P.resolve({ defaults: DEFAULTS }).secretGuard, true);
+  assert.strictEqual(P.toRow(P.normalize('x', { secretGuard: 'off' })).secret_guard, 'off');
 
   const research = P.resolve({ profile: P.normalize('research', P.SEEDS.find((s) => s.name === 'research')), defaults: DEFAULTS });
   const PA = 'node "C:\\repos\\x\\bin\\pa.js"';
@@ -90,7 +103,7 @@ assert.deepStrictEqual(['investigate', 'review', 'coding', 'admin', 'reply', nul
   const rich = P.resolve({ profile: P.normalize('x', { subagentModel: 'haiku', tools: { mcp: ['m'], allow: ['Read', 'Grep'], deny: ['WebFetch'] }, effort: 'xhigh' }), defaults: DEFAULTS });
   const f = P.launchFlags(rich, { mcpFile: 'C:\\wt\\m.json' });
   assert.strictEqual(f.flags, ' --effort xhigh --mcp-config "C:\\wt\\m.json"');
-  assert.deepStrictEqual(f.permissions, { allow: ['Read', 'Grep'], deny: ['WebFetch'] });
+  assert.deepStrictEqual(f.permissions, { allow: ['Read', 'Grep'], deny: ['WebFetch', ...require('../src/build/secretGuard.ts').claudeDenyRules()] });
   assert.deepStrictEqual(f.env, { CLAUDE_CODE_SUBAGENT_MODEL: 'haiku' });
   assert.deepStrictEqual(P.launchFlags(P.resolve({ profile: P.normalize('x', { subagentModel: 'inherit' }), defaults: DEFAULTS })).env, {}, 'inherit sets nothing');
   // A provider/model subagent model (for opencode runs): on Claude Code it is the alias the stack's equivalents map back to.

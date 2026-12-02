@@ -976,6 +976,25 @@ its prompt) and **Evals** (after calls: the Loop's gate, second opinion, `pa eva
 Loop lane with the attempts in sequence and a lane per agent; hover or tap a mark to read it. Above the runs, **Evals &
 Loop** sums up each recipe over 7, 30 or 90 days: how often the first agent passes, retries, hand-backs.
 
+**Secret files are guarded** (decision D41): a Build agent cannot read `.env` files, private keys or credential files
+into its conversation, neither with its read and search tools nor with shell commands that would print them (`cat .env`,
+`grep KEY .env`, `source .env && env`, copying one somewhere …), while the programs it runs still load them as usual
+(`npm test`, `npm run …`, `node --env-file=.env`, dotenv in app code). `.env.example` and the like stay readable. It is
+on for every run, Claude Code and opencode alike; a profile can turn it off (`pa profile set <name> --secret-guard off`).
+It is a guard against reading secrets by habit or accident, **not a sandbox**: a program the agent writes could still
+print a variable it loaded.
+
+**Build runs can start Build runs** (decision D42): for a big goal, an agent can split off independent pieces as child
+runs (`pa run spawn --task "…"`, or `pa do` inside a run), each its own agent, branch and Loop. Children are at most two
+levels deep (`PA_BUILD_MAX_DEPTH`), at most 4 working at once per run (`PA_BUILD_MAX_CHILDREN`), and the whole tree shares
+the first run's cost cap (raise it with `pa run budget <run> <usd>`); when a child ends, its parent is told in its session
+and can read the result (`pa run children`, `pa run wait`). Stopping a run stops its children. The Build board shows
+children under their parent.
+
+**Hand work to Build from any session**: the `jarvis-build` skill (`integrations/claude-code/skills/`, installed into
+`~/.claude/skills` by `node integrations/claude-code/install-skills.js`) lets any Claude Code or opencode session, a Run
+terminal or the Ask chat, start a run with a task, repo and recipe and get its id and later its result.
+
 `pa do <id> [--repo p] [--model m] [--profile chore|feature|research|quick|quick-fix|report] [--effort e]` and `pa do --task "…"` start one. A
 **profile** is a saved agent setup (model, effort, prompt, tools, subagents, caps): `research` runs read-only in Claude
 Code's dontAsk permission mode and returns its report as the run result; a card's ☰ menu picks one, the planner picks one by task
@@ -1796,6 +1815,8 @@ history and then dedupe the stream against it.
 
 - [`integrations/claude-code/`](./integrations/claude-code/) — register the read-only MCP recall
   server so every Claude Code session on this machine reads the same brain.
+- [`integrations/claude-code/skills/jarvis-build/`](./integrations/claude-code/skills/jarvis-build/SKILL.md) — the skill
+  that lets any Claude Code or opencode session hand a task to Build (`install-skills.js` installs it).
 - [`integrations/openclaw/SKILL.md`](./integrations/openclaw/SKILL.md) — the skill that lets
   OpenClaw drive these same commands from a chat surface.
 

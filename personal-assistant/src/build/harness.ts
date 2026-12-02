@@ -8,6 +8,7 @@
 //
 //   resolveModel(name)          → {harness, model, variant?, maxTokens?, tier?}; a 400 for an unknown name
 //   opencodeConfig(r, ctx)      pure: what the run's opencode reads from OPENCODE_CONFIG_CONTENT — the
+//                               secrets guard (D41: read patterns and the opencode-secret-guard.mjs plugin), the
 //                               profile's permission rules (read-only modes deny edits and every command
 //                               but `pa run …` and read-only ones, READ_ONLY_BASH), MCP servers and
 //                               subagents (a Claude model mapped through the stack's `equivalents`)
@@ -227,8 +228,13 @@ function opencodeConfig(r: Json, { mcp = {}, pa = null, readOnly = false, equiva
     // opencode matches the last pattern that fits: the catch-all first, the rest in the order written.
     permission.bash = Object.fromEntries(Object.entries(bash).sort(([a], [b]) => Number(b === '*') - Number(a === '*')));
   }
+  // The secrets guard (D41, src/build/secretGuard.ts): opencode's own read patterns, then a plugin that checks bash,
+  // grep and read calls with the same rules as Claude Code's hook (it acts only with JARVIS_SECRET_GUARD=1, set by Build).
+  const SG = require('./secretGuard.ts');
+  if (r.secretGuard !== false && permission.read !== 'deny') permission.read = SG.opencodeReadRules();
   const config: Json = { $schema: 'https://opencode.ai/config.json' };
   if (Object.keys(permission).length) config.permission = permission;
+  if (r.secretGuard !== false) config.plugin = [SG.opencodePlugin()];
   // termhub's `jarvis` MCP server (core_four) writes files, so a read-only run goes without it, as Claude Code's
   // dontAsk and plan modes deny it (no allow rule for mcp__jarvis__core_four in profiles.ts launchFlags).
   if (readOnly) config.tools = { 'jarvis_*': false };

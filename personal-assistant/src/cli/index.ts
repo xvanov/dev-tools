@@ -577,10 +577,14 @@ const commands: Json = {
     // A second opinion for this start (research/report tasks): --second-opinion <profile>; `off` or --no-second-opinion beats the card's.
     if (flags['second-opinion'] === false || String(flags['second-opinion']).toLowerCase() === 'off') o.secondOpinion = null;
     else if (typeof flags['second-opinion'] === 'string') o.secondOpinion = flags['second-opinion'];
+    // Inside a Build run, `pa do` starts a child of it (D42): the same limits and shared budget as `pa run spawn`.
+    if (process.env.JARVIS_RUN_ID && /^\d+$/.test(process.env.JARVIS_RUN_ID)) o.parentRunId = Number(process.env.JARVIS_RUN_ID);
     const result = await dispatch.start(o);
     out(`run #${result.id} · Build agent · ${result.model}${result.profile ? ` · profile ${result.profile}` : ''}${result.machine ? ` · on ${result.machine}` : ''} · ${result.repoPath || '(no repo)'}`);
     if (result.sibling) out(`  second opinion: run #${result.sibling} on ${result.siblingProfile || 'another profile'}; one fused report when both end`);
     if (result.branch) out(`  branch   ${result.branch}`);
+    if (result.parent) out(`  child of run #${result.parent} (depth ${result.depth}); follow it: pa run status ${result.id}`);
+    else out(`  follow   pa run status ${result.id} · pa run wait ${result.id}`);
     out(`  session  ${result.url}`);
   },
 

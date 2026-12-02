@@ -9,7 +9,8 @@
 //                                       a second opinion's run, `second_opinion` ({group, side, runs, fused}), and `loop`
 //                                       (src/build/loop.ts loopView: the Loop's state, attempts, each attempt's checks)
 //                                       `timeline` (src/build/timeline.ts: the Loop lane and one lane per agent, marks
-//                                       bucketed), `evals` (src/build/evals.ts forRun: the gate, second opinion, replays)
+//                                       bucketed), `evals` (src/build/evals.ts forRun: the gate, second opinion, replays),
+//                                       `tree` (src/build/tree.ts view: parent, depth, children, the tree's budget; null outside a tree)
 //   GET  /api/build/eval                {eval_id, evals, trials, profiles, recent}: the profile eval's per-profile table
 //   GET  /api/build/evals?days=30       src/build/evals.ts recent: per recipe (profile), first-try pass rate, retries,
 //                                       handed back: the Loop's feedback signal over time
@@ -50,7 +51,7 @@ const CALLS_SHOWN = 40;
  * Pure: a run row, its messages and its parsed track as the card's view. `lines` is how many tool summaries to
  * show (the Agents page's setting); they come out of the messages, which keep only the agent/Jarvis conversation.
  */
-function view(r: Row, msgs: Row[], url: string | null, lines = 3, pair: Json | null = null, loop: Json | null = null, extra: { chain?: Row[]; chainMsgs?: Row[]; trials?: Row[]; profileEval?: Json | null; now?: number } = {}): Json {
+function view(r: Row, msgs: Row[], url: string | null, lines = 3, pair: Json | null = null, loop: Json | null = null, extra: { chain?: Row[]; chainMsgs?: Row[]; trials?: Row[]; profileEval?: Json | null; now?: number; tree?: Json | null } = {}): Json {
   let track: Json | null = null;
   try { track = r.track ? JSON.parse(String(r.track)) : null; } catch { track = null; }
   // The timeline and the evals (docs/native/HARNESS.md): before the calls are cut to CALLS_SHOWN.
@@ -68,6 +69,8 @@ function view(r: Row, msgs: Row[], url: string | null, lines = 3, pair: Json | n
     // The Loop (D38): what closes the run, each attempt and its checks (claims, tests, CI with a link), the total cost.
     loop,
     timeline, evals, profile: r.profile || null,
+    // A run tree (D42): the run that started this one, its depth, the runs it started, the tree's shared budget.
+    tree: extra.tree || null,
     second_opinion: pair ? { group: pair.group, side: require('../build/origin.ts').parseSecondOpinion(r.origin)?.side || null, runs: pair.runs, fused: pair.fused } : null,
     // Claude Code or opencode (src/build/harness.ts): an opencode run's cost is what the provider charged, a Claude run's notional.
     harness: require('../build/harness.ts').harnessOf(r),
@@ -124,13 +127,16 @@ async function data(url: URL): Promise<Json> {
   const replayed = new Map<string, Row[]>();
   for (const t of trials) if (onPage.has(String(t.run_id))) replayed.set(String(t.run_id), [...(replayed.get(String(t.run_id)) || []), t]);
   const profileEval = new Map<string, Json>(require('../eval/buildEval.ts').summarize(trials).map((p: Json) => [String(p.profile), p]));
+  const T = require('../build/tree.ts');
+  const trees = new Map<string, Json | null>();
+  for (const r of rows) trees.set(String(r.id), await T.view(r).catch(() => null));
   const now = Date.now();
   const runs = rows.map((r) => {
     const k = String(r.loop_id || r.id);
     const chain = chainRows.get(k) || [r];
     const ids = new Set(chain.map((x) => String(x.id)));
     return view(r, by.get(String(r.id)) || [], r.session_id && hub ? `${hub}#session=${encodeURIComponent(String(r.session_id))}` : null, lines, pairs.get(O.parseSecondOpinion(r.origin)?.group || '') || null, chains.get(k) || null,
-      { chain, chainMsgs: chainMsgs.filter((m) => ids.has(String(m.run_id))), trials: replayed.get(String(r.id)) || [], profileEval: r.profile ? profileEval.get(String(r.profile)) || null : null, now });
+      { chain, chainMsgs: chainMsgs.filter((m) => ids.has(String(m.run_id))), trials: replayed.get(String(r.id)) || [], profileEval: r.profile ? profileEval.get(String(r.profile)) || null : null, now, tree: trees.get(String(r.id)) || null });
   });
   const since = Date.now() - 24 * 3600_000;
   const recent: Row[] = await repo.list({ limit: 100 });
