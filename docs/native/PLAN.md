@@ -1909,9 +1909,9 @@ not in the Map is not done, and a new one gets added there first.
     file; the agent prompt now says to do exactly what was asked and wait out hooks.
   - [x] **8.7.6 The Loop (D38)** (d67e891): structured `pa run done`, code checks (claims, local tests, CI), fresh-agent
     retries with a handover (max 2), hand-back to the owner, `pa run blocked`, recipes `quick-fix`/`report`.
-  - [ ] **8.7.7 The secrets guard on Build runs (D41)**: deny rules + PreToolUse hook (Claude Code), read patterns +
+  - [x] **8.7.7 The secrets guard on Build runs (D41)** (8250850): deny rules + PreToolUse hook (Claude Code), read patterns +
     plugin (opencode), profile opt-out, a guarded parent's children guarded.
-  - [ ] **8.7.8 Run trees and the hand-off skill (D42)**: `pa run spawn|children|wait|budget`, depth limit, shared
+  - [x] **8.7.8 Run trees and the hand-off skill (D42)** (8250850): `pa run spawn|children|wait|budget`, depth limit, shared
     budget, report-back to the parent, the board's nesting; the `jarvis-build` skill and its installer.
 - [ ] **8.6 Every PA dispatch through the factory (D28).**
   - [x] **8.6.1 A read-only `plan` job kind** (6ffea2f): `factory job submit --kind plan`; on
