@@ -93,6 +93,16 @@ assert.deepStrictEqual(['investigate', 'review', 'coding', 'admin', 'reply', nul
   assert.deepStrictEqual(f.permissions, { allow: ['Read', 'Grep'], deny: ['WebFetch'] });
   assert.deepStrictEqual(f.env, { CLAUDE_CODE_SUBAGENT_MODEL: 'haiku' });
   assert.deepStrictEqual(P.launchFlags(P.resolve({ profile: P.normalize('x', { subagentModel: 'inherit' }), defaults: DEFAULTS })).env, {}, 'inherit sets nothing');
+  // A provider/model subagent model (for opencode runs): on Claude Code it is the alias the stack's equivalents map back to.
+  const EQ = { haiku: 'openrouter/anthropic/claude-haiku-5.5', opus: 'openrouter/anthropic/claude-opus-5.5' };
+  const ocSub = P.resolve({ profile: P.normalize('x', { subagent_model: 'OpenRouter/anthropic/claude-haiku-5.5' }), defaults: DEFAULTS });
+  assert.strictEqual(ocSub.subagentModel, 'openrouter/anthropic/claude-haiku-5.5', 'a provider/model is accepted, lowercased');
+  assert.deepStrictEqual(P.launchFlags(ocSub, { equivalents: EQ }).env, { CLAUDE_CODE_SUBAGENT_MODEL: 'haiku' });
+  const unmapped = P.launchFlags(P.resolve({ profile: P.normalize('x', { subagentModel: 'openrouter/z/y' }), defaults: DEFAULTS }), { equivalents: EQ });
+  assert.deepStrictEqual(unmapped.env, {}, 'no Claude twin: no default');
+  assert.ok(unmapped.notes.some((n) => /openrouter\/z\/y has no Claude equivalent/.test(n)));
+  assert.throws(() => P.normalize('x', { subagentModel: 'gpt-9' }), /subagent model must be/);
+  assert.throws(() => P.normalize('x', { subagentModel: 'workhorse-bm' }), /subagent model must be/, 'a tier names a whole setup, not a subagent model');
 
   const agent = P.agentFile({ name: 'explorer', description: 'Read "only" searcher', model: 'haiku', prompt: 'Search.', tools: ['Read', 'Grep'] });
   assert.strictEqual(agent, '---\nname: explorer\ndescription: "Read \\"only\\" searcher"\nmodel: haiku\ntools: Read, Grep\n---\n\nSearch.\n');

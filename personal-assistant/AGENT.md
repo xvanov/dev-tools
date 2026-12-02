@@ -611,12 +611,18 @@ prompt is one file, `src/build/agent-prompt.md`; edit it there.
 or an opencode tier of termhub's model stack (`workhorse-bm`; `termhub/model-stack.json`) runs the same task in
 **opencode** instead (`src/build/harness.ts`): `opencode --auto -m <model> --prompt "Read <PROMPT.md>…"` in termhub,
 with the profile carried in `OPENCODE_CONFIG_CONTENT` — allow/deny rules as opencode permissions (`Bash(x:*)` → a
-bash pattern; a read-only mode denies edits and every command but read-only ones and `pa run …`), MCP servers,
-subagents (a Claude model in a subagent falls back to the run's model) — and effort (mapped onto the model's
-variants) and the tier's output cap as `JARVIS_STEER`, which termhub's core-four plugin applies. The run's
+bash pattern; a read-only mode denies edits and every command but `harness.ts` `READ_ONLY_BASH` — listing, reading,
+searching, git inspection, version checks — with `READ_ONLY_DENY` after it for the flags that write or run code
+(`find -exec`, `fd --exec`, `rg --pre`, `sed -i`, `git --output`, any `>`; opencode lets the last matching pattern
+decide) and `pa run …` last), MCP servers, subagents (a Claude model maps through the model stack's `equivalents`
+to its OpenRouter twin, else the run's model with a note; the profile's subagent model is the default for
+subagents without one, opencode's built-in `general` and `explore` too) — and effort (mapped onto the model's
+variants) and the tier's output cap as `JARVIS_STEER`, which termhub's core-four plugin applies. The other way, a
+Claude run's subagent with a `provider/model` gets the Claude alias the equivalents map back to, else none. The run's
 opencode session is found by its folder; `track.ts` reads it and its subagent sessions from opencode's store
-(`opencode db`, `opencode export`) with the **real** provider cost, so the cost cap is real money; the kept run
-folder gets the raw exports and termhub renders its `core-four/` files. A claude tier (`cc-sonnet`) is that Claude
+(`opencode db`, `opencode export`) with the **real** provider cost, so the cost cap is real money (the board says
+so; the context window comes from the stack, else opencode's cached model registry, else unknown); the kept run
+folder gets the raw exports. A claude tier (`cc-sonnet`) is that Claude
 model. Not for opencode runs: the subscription limit meters and the folder-trust answer (opencode has neither). The software factory that used to sit beside it was removed in D32 (git history, `4eee22f`).
 
 - Rows: `build_run`, `build_msg` (`src/repo/buildRuns.ts`; the SQLite twin re-exports it, the SQL is portable).
@@ -637,7 +643,8 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   `--strict-mcp-config` always plus `--mcp-config <file>` for the profile's `tools.mcp` (servers named in the
   `build.mcp` setting); allow/deny rules go in the run's `--settings` file (`<worktrees>/build-<run>.settings.json`,
   `permissions.allow/deny`), not as flags: rules hold quotes and spaces that do not survive the pwsh command line. The subagent model has no flag: env
-  `CLAUDE_CODE_SUBAGENT_MODEL`. Subagents are `.claude/agents/<name>.md` in the run's folder, listed in the
+  `CLAUDE_CODE_SUBAGENT_MODEL` (a profile's subagent model may be a `provider/model` for opencode runs; a Claude run uses
+  the Claude alias the model stack's `equivalents` map to it, or none, with a warning). Subagents are `.claude/agents/<name>.md` in the run's folder, listed in the
   worktree's `info/exclude` so the agent never commits them; the repo's own agent of the same name wins. The profile
   is on `build_run` and in `summary.json`.
 - **Core four, observed** (`src/build/coreFour.ts`; D34, docs/native/CORE-FOUR.md): each run card on the Build board has a
@@ -645,7 +652,9 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   model, effort and thinking as sent, request count and tokens/s, context fill and compactions (`track.ts` now reads
   `compact_boundary` lines), what fills the window, the offered tools with the used ones marked, the system prompt verbatim and
   the tools as TypeScript. termhub's sessiond proxies the run's API calls to get these. When a run ends, `archive` writes
-  `<data>/build-runs/run-<id>/core-four/` (`context.md`, `model.md`, `system-prompt.md`, `tools.md`, `capture.json`). Build is
+  `<data>/build-runs/run-<id>/core-four/`: `context.md`, `model.md`, `system-prompt.md`, `tools.md` as termhub renders them
+  for either harness (`GET /api/core-four/dump?harness=claude|opencode&agent_session=<Claude uuid | ses_…>&capture=<session_id>&cwd=`;
+  Build keeps no renderer), and `capture.json`; a termhub that cannot render them leaves only `capture.json` and a warning. Build is
   view-only here: the profile decides what a run launches with; termhub refuses to restart a Build terminal with new settings.
 - **Agent settings and parity** (`src/agentSettings.ts`; BUILD-ENRICHMENT.md B): the dashboard's **Agents** page (`/agents`, linked from
   Build) edits every Build profile (model, effort, permission mode, subagent model, caps, repo, the prompt appended to the read-only
@@ -707,7 +716,8 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   assistant message; the window from `WINDOWS` in `track.ts`: `[1m]` ids and the Claude 5 family 1M, else 200k, raised when the transcript has
   already passed it, so a wrong row cannot show over 100%). `GET /api/build/status` (cached 5 s) feeds the pill beside the »
   toggle on every page (`nav.js`: the shell polls, frames get it by postMessage): running, need you, Build spend today;
-  zero parts hidden. Spend there is notional (runs started today); Jarvis's own model spend today is in its tooltip.
+  zero parts hidden. Spend there is two numbers, never summed (runs started today): real (opencode runs, money) and notional
+  (Claude runs at API prices, `spend_real_usd` / `spend_notional_usd`); Jarvis's own model spend today is in its tooltip.
 - **Kept runs** (`src/build/track.ts archive`, when a run ends, stops or fails): Claude Code prunes
   `~/.claude/projects` (`cleanupPeriodDays`), so `<dataDir>/build-runs/run-<id>/` holds a copy:
   `<session>.jsonl`, `<session>/subagents/`, `messages.json` (the build_msg rows) and `summary.json`

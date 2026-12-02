@@ -5,16 +5,17 @@
 // launches with is set by its profile (src/build/profiles.ts).
 //
 // The source is termhub: GET /api/sessions/<session_id>/core-four on the run's machine
-// (termhub/lib/coreFour.ts). Its sessiond proxies the run's API calls, so it has the system prompt
+// (termhub/lib/coreFour/). Its sessiond proxies the run's API calls, so it has the system prompt
 // and tool list exactly as sent, per request model/effort/usage/speed, and the transcript tally.
 // It answers from its saved capture after the session closed, for 30 days.
 //
 //   view(run, variant?)      the termhub view (or one variant in full), null when termhub has none
 //   snapshot(run, track, dir) at the end of a run (track.ts archive): <dir>/core-four/ gets
-//                            context.md, model.md, system-prompt.md, tools.md (after ia3-1's
-//                            auto-dump) and capture.json, so the four outlive termhub's 30 days and
-//                            feed the profile eval.
-//   render*                  pure: the markdown files.
+//                            context.md, model.md, system-prompt.md, tools.md (ia3-1's formats,
+//                            rendered by termhub's GET /api/core-four/dump for either harness, D37)
+//                            and capture.json, so the four outlive termhub's 30 days and feed the
+//                            profile eval.
+//   dumpQuery(run)           pure: that route's query for a run (null when the run has no session).
 //
 // Strict TypeScript (plan 4.1): erasable syntax, CommonJS (docs/native/JARVISD.md).
 
@@ -41,103 +42,40 @@ async function view(run: Row, variant: string | null = null): Promise<Json | nul
   }
 }
 
-const k = (v: unknown) => {
-  const x = Number(v) || 0;
-  return x >= 1e6 ? `${(x / 1e6).toFixed(1)}M` : x >= 1e3 ? `${Math.round(x / 1e3)}k` : String(x);
-};
-const usd = (v: unknown) => `$${(Number(v) || 0).toFixed(4)}`;
-
-/** Pure: context.md — an accounting header, then each reply with its own usage line (ia3-1's /context shape). */
-function renderContext(run: Row, track: Json | null, v: Json | null): string {
-  const t = v?.transcript || null;
-  const ctx = t?.context || track?.context || {};
-  const tot = t?.totals || track?.totals || {};
-  const comp: Json[] = t?.compactions || track?.context?.compactions || [];
-  const lines = [
-    `# Run ${run.id} · context`,
-    '',
-    `- task    | ${String(run.task || '').replace(/\s+/g, ' ').slice(0, 200)}`,
-    `- model   | ${ctx.model || t?.model || run.model || 'unknown'} | profile ${run.profile || '—'} | effort ${run.effort || '—'}`,
-    `- context | ${k(ctx.tokens)} / ${k(ctx.window)} tokens (${ctx.pct ?? '—'}%)`,
-    `- tokens  | in ${k(tot.in)} | out ${k(tot.out)} | cache r ${k(tot.cache_read)} w ${k(tot.cache_write)}`,
-    `- cost    | ${usd(tot.cost_usd ?? track?.totals?.cost_usd)} (API list prices; notional on the subscription)`,
-    `- compactions | ${comp.length ? comp.map((c) => `${c.at} ${c.trigger} ${k(c.pre)}→${k(c.post)}`).join('; ') : 'none'}`,
-  ];
-  const turns: Json[] = t?.turns || [];
-  if (turns.length) {
-    lines.push('', `## Replies (last ${turns.length})`, '');
-    let running = 0;
-    for (const x of turns) {
-      running += Number(x.cost_usd) || 0;
-      lines.push(`### ${x.at || ''} · ${x.model || ''}`, `\`in ${k(x.in)} | out ${k(x.out)} | cache r ${k(x.cache_read)} w ${k(x.cache_write)} | ctx ${k(x.context)} | ${usd(x.cost_usd)} | running ${usd(running)}\``, '');
-      if (x.text) lines.push(String(x.text), '');
-      if (x.tools?.length) lines.push(`→ ${x.tools.join(', ')}`, '');
-    }
-  }
-  return `${lines.join('\n')}\n`;
+/** Pure: the dump route's query for a run, either harness (agent_session: the Claude session uuid or opencode's `ses_…`). */
+function dumpQuery(run: Row): string | null {
+  const harness = require('./harness.ts').harnessOf(run);
+  const ses = String(run.claude_session || '');
+  if (!run.session_id || !ses || (harness === 'opencode' && !ses.startsWith('ses_'))) return null;
+  const q = new URLSearchParams({ harness, agent_session: ses, capture: String(run.session_id), cwd: String(run.cwd || '') });
+  // termhub before D37 knew only opencode runs, as ?opencode=<ses_…>; harmless to a newer one.
+  if (harness === 'opencode') q.set('opencode', ses);
+  return q.toString();
 }
 
-/** Pure: model.md — what ran, per agent variant, with request-level speed. */
-function renderModel(run: Row, track: Json | null, v: Json | null): string {
-  const c = v?.capture || null;
-  const last = c?.last || {};
-  const lines = [
-    `# Run ${run.id} · model`,
-    '',
-    `- asked   | ${run.model || '—'} (profile ${run.profile || '—'}, effort ${run.effort || '—'}, permission mode ${run.permission_mode || 'bypass'})`,
-    `- ran     | ${last.model || v?.transcript?.model || track?.context?.model || 'unknown'} · effort ${last.effort || 'not captured'} · thinking ${last.thinking || '—'}`,
-    `- speed   | ${c?.tps ? `${c.tps} output tokens/s average` : '—'} over ${c?.count ?? 0} captured requests`,
-  ];
-  if (c?.variants?.length) {
-    lines.push('', '## Agents', '', '| tools | model | requests | prompt starts |', '|---|---|---|---|');
-    for (const x of c.variants) lines.push(`| ${x.tools} | ${x.model || '—'} | ${x.count} | ${String(x.preview || '').replace(/\|/g, '/').slice(0, 80)} |`);
-  }
-  const agents: Json[] = track?.agents || [];
-  if (agents.length > 1) {
-    lines.push('', '## Subagents (from the transcripts)', '');
-    for (const a of agents) lines.push(`- ${a.kind} ${a.type || ''}: ${a.model || '—'} · ${usd(a.cost_usd)} · ${a.call_count} tool calls`);
-  }
-  return `${lines.join('\n')}\n`;
-}
+const FILES = ['context.md', 'model.md', 'system-prompt.md', 'tools.md'];
 
-/** Pure: system-prompt.md — the main agent's prompt verbatim, fenced. */
-function renderPrompt(run: Row, d: Json | null): string {
-  if (!d) return `# Run ${run.id} · system prompt\n\nNot captured (the run's termhub did not proxy it).\n`;
-  return `# Run ${run.id} · system prompt\n\n- size | ${Number(d.system_chars).toLocaleString('en-US')} chars | ≈${k(d.system_tokens_est)} tokens\n- model | ${d.model || '—'}\n\n\`\`\`\`markdown\n${d.system}\n\`\`\`\`\n`;
-}
-
-/** Pure: tools.md — the main agent's offered tools as TypeScript declarations, with what was used. */
-function renderTools(run: Row, d: Json | null, track: Json | null): string {
-  const used: Json = {};
-  for (const a of track?.agents || []) for (const [name, n] of Object.entries(a.by_name || {})) used[name] = (used[name] || 0) + Number(n);
-  const usedLine = Object.keys(used).length ? Object.entries(used).map(([n, c]) => `${n} ×${c}`).join(', ') : 'none';
-  if (!d) return `# Run ${run.id} · tools\n\n- used | ${usedLine}\n\nOffered tools not captured.\n`;
-  return `# Run ${run.id} · tools\n\n- offered | ${d.tool_names.length} (≈${k(d.tools_tokens_est)} tokens of definitions)\n- used    | ${usedLine}\n\n\`\`\`ts\n${d.tools_ts}\n\`\`\`\n`;
-}
-
-/** At the end of a run: write the four into the run folder. Never throws; a missing capture still writes what the transcript knows. */
-async function snapshot(run: Row, track: Json | null, dir: string): Promise<string | null> {
+/**
+ * At the end of a run: write the four into the run folder, as termhub renders them for any closed session
+ * (GET /api/core-four/dump, both harnesses; one renderer, termhub's). Never throws. When termhub does not
+ * answer (down, or too old), the capture is still kept when the view has one, with a warning.
+ */
+async function snapshot(run: Row, _track: Json | null, dir: string): Promise<string | null> {
   try {
+    const out = path.join(dir, 'core-four');
+    const q = dumpQuery(run);
+    const hub = require('../dispatch/termhub.ts').forMachine(run.machine);
+    const got = q ? await hub.api(`/api/core-four/dump?${q}`, { timeoutMs: 90_000 }).catch((err: Error) => { log.warn('core four: termhub could not render the run', { run: run.id, message: err.message }); return null; }) : null;
     const v = await view(run);
     const main = v?.capture?.main ? await view(run, v.capture.main) : null;
-    const out = path.join(dir, 'core-four');
-    fs.mkdirSync(out, { recursive: true });
-    // An opencode run: termhub renders the four from opencode's store and the plugin's capture (lib/coreFourDump.ts).
-    const ses = String(run.claude_session || '');
-    if (require('./harness.ts').harnessOf(run) === 'opencode' && ses.startsWith('ses_') && run.session_id) {
-      const hub = require('../dispatch/termhub.ts').forMachine(run.machine);
-      const q = `opencode=${encodeURIComponent(ses)}&capture=${encodeURIComponent(String(run.session_id))}&cwd=${encodeURIComponent(String(run.cwd || ''))}`;
-      const got = await hub.api(`/api/core-four/dump?${q}`, { timeoutMs: 90_000 }).catch((err: Error) => { log.warn('core four: termhub could not render the opencode run', { run: run.id, message: err.message }); return null; });
-      if (got?.files) {
-        for (const name of ['context.md', 'model.md', 'system-prompt.md', 'tools.md']) if (typeof got.files[name] === 'string') fs.writeFileSync(path.join(out, name), got.files[name]);
-        if (v?.capture) fs.writeFileSync(path.join(out, 'capture.json'), JSON.stringify({ capture: v.capture, main }, null, 2));
-        return out;
-      }
+    const files = got?.files && typeof got.files === 'object' ? FILES.filter((name) => typeof got.files[name] === 'string') : [];
+    if (!files.length && !v?.capture) {
+      log.warn('core four: nothing to keep for the run (termhub had no dump and no capture)', { run: run.id });
+      return null;
     }
-    fs.writeFileSync(path.join(out, 'context.md'), renderContext(run, track, v));
-    fs.writeFileSync(path.join(out, 'model.md'), renderModel(run, track, v));
-    fs.writeFileSync(path.join(out, 'system-prompt.md'), renderPrompt(run, main));
-    fs.writeFileSync(path.join(out, 'tools.md'), renderTools(run, main, track));
+    fs.mkdirSync(out, { recursive: true });
+    for (const name of files) fs.writeFileSync(path.join(out, name), got.files[name]);
+    if (!files.length) log.warn('core four: termhub did not render the four; keeping the capture only', { run: run.id });
     if (v?.capture) fs.writeFileSync(path.join(out, 'capture.json'), JSON.stringify({ capture: v.capture, main }, null, 2));
     return out;
   } catch (err) {
@@ -146,4 +84,4 @@ async function snapshot(run: Row, track: Json | null, dir: string): Promise<stri
   }
 }
 
-module.exports = { view, snapshot, renderContext, renderModel, renderPrompt, renderTools };
+module.exports = { view, snapshot, dumpQuery };

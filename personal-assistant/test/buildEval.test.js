@@ -269,6 +269,10 @@ async function main() {
     assert.strictEqual(explicit.dry, true, '--dry-run wins over --yes');
     assert.strictEqual(claudeCalls.length, 0);
     await assert.rejects(E.launch({ runs: [1], profiles: 'nonesuch' }, deps()), /no profile "nonesuch"/);
+    // The eval replays on Claude Code only: a profile on an opencode model is refused by name, before anything starts.
+    await P.save('oc-cheap', { model: 'openrouter/deepseek/x' });
+    await assert.rejects(E.launch({ runs: [1], profiles: 'oc-cheap' }, deps()), /"oc-cheap" runs in opencode \(model openrouter\/deepseek\/x\); pa eval build replays on Claude Code only/);
+    assert.strictEqual(claudeCalls.length, 0);
     const text = CLI.formatPlan(dry).join('\n');
     assert.match(text, /run #1 \[pr\]/);
     assert.match(text, /4 trial\(s\)/);

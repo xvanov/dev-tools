@@ -83,7 +83,9 @@ async function main() {
 
     const first = json(await call('GET', url));
     assert.deepStrictEqual([first.card, first.settings, first.overrides], [id, { profile: null, model: 'sonnet', effort: null, costCapUsd: 5, wallCapMin: 120, idleAfterS: 240, secondOpinion: null }, {}]);
-    assert.deepStrictEqual(first.options.models, ['haiku', 'sonnet', 'opus', 'fable']);
+    assert.deepStrictEqual(first.options.models.slice(0, 4), ['haiku', 'sonnet', 'opus', 'fable'], 'the Claude models first');
+    assert.ok(first.options.models.includes('workhorse-bm'), 'then the model stack\'s opencode tiers (the repo file while termhub is away)');
+    assert.ok(!first.options.models.some((m) => m.startsWith('cc-')), 'a claude tier is a Claude model already listed');
 
     const set = json(await call('POST', url, { headers: X, body: M.patchFor(first, 'model', 'haiku') }));
     assert.deepStrictEqual([set.settings.model, set.overrides], ['haiku', { model: 'haiku' }]);

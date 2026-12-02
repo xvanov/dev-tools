@@ -385,7 +385,7 @@ async function plan(sel: { runs?: number[] | null | undefined; since?: string | 
   return { items, skipped };
 }
 
-interface Resolved { spec: Spec; r: Json; profilePrompt: string; capUsd: number; wallMin: number; extra: { flags: string; env: Record<string, string>; files: Array<{ path: string; text: string }>; permissions: { allow: string[]; deny: string[] } } }
+interface Resolved { spec: Spec; r: Json; profilePrompt: string; capUsd: number; wallMin: number; extra: { flags: string; env: Record<string, string>; files: Array<{ path: string; text: string }>; permissions: { allow: string[]; deny: string[] }; notes: string[] } }
 
 /** Resolves every spec to what it would launch with (a stored profile, or an ad-hoc model:effort on the defaults). An unknown profile is a 400. */
 async function resolveSpecs(specs: Spec[]): Promise<Resolved[]> {
@@ -393,6 +393,14 @@ async function resolveSpecs(specs: Spec[]): Promise<Resolved[]> {
   for (const spec of specs) {
     const profile = spec.name ? await P().need(spec.name) : null;
     const r = P().resolve({ explicit: { model: spec.model, effort: spec.effort }, profile, defaults: B().DEFAULTS() });
+    // The eval replays on Claude Code only (`claude -p`): a profile on an opencode model or tier is refused by name; a
+    // claude tier of the model stack (cc-sonnet) is its Claude model.
+    if (!P().MODELS.includes(String(r.model))) {
+      const H = require('../build/harness.ts');
+      const m = await H.resolveModel(r.model).catch((e: Error) => { throw bad(`"${spec.label}": ${e.message}`); });
+      if (m.harness !== 'claude') throw bad(`"${spec.label}" runs in opencode (model ${r.model}); pa eval build replays on Claude Code only, so pick a profile on haiku, sonnet, opus or fable`);
+      r.model = m.model;
+    }
     const extra = P().launchFlags(r, { mcpFile: null, pa: null });
     out.push({ spec, r, profilePrompt: r.prompt || '', capUsd: Number(r.costCapUsd), wallMin: Math.min(Number(r.wallCapMin), MAX_WALL_MIN), extra });
   }

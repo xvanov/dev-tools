@@ -1,7 +1,8 @@
 'use strict';
 
 // A Build run's core four as observed (src/build/coreFour.ts, D34): compactions in the transcript
-// parse (track.ts), the four markdown files, and the end-of-run snapshot read from a fake termhub.
+// parse (track.ts), and the end-of-run snapshot read from a fake termhub: the four files come from
+// termhub's one dump route for either harness (D37), the capture from the session's view.
 
 const assert = require('assert');
 const fs = require('fs');
@@ -29,9 +30,16 @@ const J = (o) => JSON.stringify(o);
     turns: [{ at: '2026-12-01T10:01:00Z', model: 'claude-opus-5-5', in: 5, out: 10, cache_read: 2000, cache_write: 400, context: 2405, cost_usd: 0.02, text: 'Looking.', tools: ['Bash'] }],
   };
   const seen = [];
+  let dumpUp = true;
   const hub = http.createServer((req, res) => {
     seen.push(req.url);
     res.setHeader('content-type', 'application/json');
+    const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/api/core-four/dump') {
+      if (!dumpUp) { res.statusCode = 404; return res.end(J({ error: 'not found' })); }
+      const h = u.searchParams.get('harness');
+      return res.end(J({ files: { 'context.md': `# context ${h} ${u.searchParams.get('agent_session')}\n`, 'model.md': '# model\n', 'system-prompt.md': `# prompt\n${SYS}\n`, 'tools.md': '# tools\ndeclare function Bash(params: {}): Promise<ToolResult>;\n' } }));
+    }
     if (req.url === '/api/sessions/s1/core-four') return res.end(J({ id: 's1', kind: 'claude', capture, transcript }));
     if (req.url === '/api/sessions/s1/core-four?variant=v1') return res.end(J({ variant: 'v1', model: 'claude-opus-5-5', system: SYS, system_chars: SYS.length, system_tokens_est: 8, tools_ts: 'declare function Bash(params: {}): Promise<ToolResult>;', tools_tokens_est: 75, tool_names: ['Bash', 'Read'] }));
     res.statusCode = 404;
@@ -53,8 +61,8 @@ const J = (o) => JSON.stringify(o);
   const sum = T.summarize([{ id: 'main', kind: 'main', parsed: p }], { runLive: false });
   assert.strictEqual(sum.context.compactions.length, 1, 'the run context carries the compactions');
 
-  const run = { id: 7, task: 'Fix the build', model: 'opus', profile: 'feature', effort: 'high', permission_mode: null, session_id: 's1', machine: null };
-  const track = { context: { tokens: 5000, window: 1000000, pct: 1, model: 'claude-opus-5-5', compactions: [] }, totals: { cost_usd: 0.05 }, agents: [{ kind: 'main', type: 'main', model: 'claude-opus-5-5', cost_usd: 0.05, call_count: 2, by_name: { Bash: 2 } }] };
+  const run = { id: 7, task: 'Fix the build', model: 'opus', profile: 'feature', effort: 'high', permission_mode: null, session_id: 's1', claude_session: '11111111-2222-3333-4444-555555555555', cwd: '/w/build-7', machine: null };
+  const track = { context: { tokens: 5000, window: 1000000, pct: 1, model: 'claude-opus-5-5', compactions: [] }, totals: { cost_usd: 0.05 }, agents: [] };
 
   // The view, and a 404 is null (an old termhub, or no session).
   const v = await CF.view(run);
@@ -62,28 +70,37 @@ const J = (o) => JSON.stringify(o);
   assert.strictEqual(await CF.view({ ...run, session_id: 'nope' }), null);
   assert.strictEqual(await CF.view({ ...run, session_id: null }), null, 'no session, no call');
 
-  // The pure renders.
-  const ctx = CF.renderContext(run, track, v);
-  assert.match(ctx, /- context \| 5k \/ 1\.0M tokens \(0\.5%\)/);
-  assert.match(ctx, /auto 9k→1k/);
-  assert.match(ctx, /Looking\./);
-  assert.match(ctx, /→ Bash/);
-  assert.match(CF.renderModel(run, track, v), /ran {5}\| claude-opus-5-5 · effort high · thinking adaptive/);
-  assert.match(CF.renderPrompt(run, null), /Not captured/);
-  assert.match(CF.renderTools(run, null, track), /used \| Bash ×2/);
+  // The dump route's query, for both harnesses.
+  const qc = new URLSearchParams(CF.dumpQuery(run));
+  assert.deepStrictEqual([qc.get('harness'), qc.get('agent_session'), qc.get('capture'), qc.get('cwd'), qc.get('opencode')], ['claude', run.claude_session, 's1', '/w/build-7', null]);
+  const oc = { ...run, id: 9, model: 'openrouter/deepseek/x', claude_session: 'ses_abc123def' };
+  const qo = new URLSearchParams(CF.dumpQuery(oc));
+  assert.deepStrictEqual([qo.get('harness'), qo.get('agent_session'), qo.get('opencode')], ['opencode', 'ses_abc123def', 'ses_abc123def'], 'an older termhub reads ?opencode=');
+  assert.strictEqual(CF.dumpQuery({ ...oc, claude_session: null }), null, 'an opencode run whose session was never found has nothing to dump');
+  assert.strictEqual(CF.dumpQuery({ ...run, session_id: null }), null);
+  assert.ok(!('renderContext' in CF), 'Build keeps no renderer of its own');
 
-  // The end-of-run snapshot.
+  // The end-of-run snapshot, a Claude run: termhub's files plus the capture.
   const out = await CF.snapshot(run, track, path.join(dir, 'run-7'));
-  const files = fs.readdirSync(out).sort();
-  assert.deepStrictEqual(files, ['capture.json', 'context.md', 'model.md', 'system-prompt.md', 'tools.md']);
+  assert.deepStrictEqual(fs.readdirSync(out).sort(), ['capture.json', 'context.md', 'model.md', 'system-prompt.md', 'tools.md']);
+  assert.match(fs.readFileSync(path.join(out, 'context.md'), 'utf8'), /context claude 11111111-/);
   assert.ok(fs.readFileSync(path.join(out, 'system-prompt.md'), 'utf8').includes(SYS), 'the prompt is kept verbatim');
   assert.match(fs.readFileSync(path.join(out, 'tools.md'), 'utf8'), /declare function Bash/);
+  assert.ok(seen.some((u) => u.startsWith('/api/core-four/dump?harness=claude')));
 
-  // termhub down: the snapshot still writes what the transcript knows, and never throws.
+  // An opencode run goes through the same route.
+  const outO = await CF.snapshot(oc, null, path.join(dir, 'run-9'));
+  assert.match(fs.readFileSync(path.join(outO, 'context.md'), 'utf8'), /context opencode ses_abc123def/);
+
+  // A termhub without the route: only the capture is kept (no second renderer).
+  dumpUp = false;
+  const out3 = await CF.snapshot(run, track, path.join(dir, 'run-10'));
+  assert.deepStrictEqual(fs.readdirSync(out3), ['capture.json']);
+
+  // termhub down: nothing to keep, no folder, and never throws.
   hub.close();
-  const out2 = await CF.snapshot(run, track, path.join(dir, 'run-8'));
-  assert.match(fs.readFileSync(path.join(out2, 'system-prompt.md'), 'utf8'), /Not captured/);
-  assert.ok(!fs.existsSync(path.join(out2, 'capture.json')));
+  assert.strictEqual(await CF.snapshot(run, track, path.join(dir, 'run-8')), null);
+  assert.ok(!fs.existsSync(path.join(dir, 'run-8', 'core-four')));
 
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('buildCoreFour ok');

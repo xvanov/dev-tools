@@ -116,7 +116,14 @@ function normalize(name: string, v: Json): Profile {
     prompt: String(v.prompt || '').trim(),
     tools: { mcp: strs(t.mcp), allow: strs(t.allow), deny: strs(t.deny) },
     subagents: checkSubagents(json(v.subagents)),
-    subagentModel: pick(v.subagentModel !== undefined ? 'subagentModel' : 'subagent_model', [...MODELS, 'inherit'], 'subagent model'),
+    // A Claude alias or inherit, or (opencode runs; a Claude run maps it back through the stack's equivalents) a provider/model.
+    subagentModel: (() => {
+      const raw = camel('subagentModel', 'subagent_model');
+      if (raw == null || raw === '') return null;
+      const m = String(raw).trim().toLowerCase();
+      if (m === 'inherit' || MODELS.includes(m) || (m.includes('/') && require('./harness.ts').modelName(m) === m)) return m;
+      throw bad(`subagent model must be ${MODELS.join(', ')}, inherit, or (opencode runs) a provider/model`);
+    })(),
     costCapUsd: cap('costCapUsd', 'cost_cap_usd', 'cost cap'),
     wallCapMin: cap('wallCapMin', 'wall_cap_min', 'time cap'),
     idleAfterS: cap('idleAfterS', 'idle_after_s', 'idle after'),
@@ -328,9 +335,9 @@ function withPermissionMode(line: string, mode: string | null): string {
  * Pure: what a resolved run adds to the claude command: `flags` (appended), `env` (for the session),
  * and `files` ({path, text}: subagent definitions, relative to the worktree). `mcpFile` is the path of
  * the --mcp-config file the caller wrote when tools.mcp is not empty; `pa` is the run's pa command's
- * script name, for the read-only allow rule.
+ * script name, for the read-only allow rule; `equivalents` the model stack's {Claude alias: provider/model}.
  */
-function launchFlags(r: Resolved, { mcpFile = null, pa = null }: { mcpFile?: string | null; pa?: string | null } = {}): { flags: string; env: Record<string, string>; files: Array<{ path: string; text: string }>; permissions: { allow: string[]; deny: string[] } } {
+function launchFlags(r: Resolved, { mcpFile = null, pa = null, equivalents = null }: { mcpFile?: string | null; pa?: string | null; equivalents?: Json | null } = {}): { flags: string; env: Record<string, string>; files: Array<{ path: string; text: string }>; permissions: { allow: string[]; deny: string[] }; notes: string[] } {
   let flags = '';
   const env: Record<string, string> = {};
   if (r.effort) flags += ` --effort ${r.effort}`;
@@ -341,17 +348,33 @@ function launchFlags(r: Resolved, { mcpFile = null, pa = null }: { mcpFile?: str
   // honours it and denies everything else not read-only. The rule is the exact command line the prompt gives
   // the agent (a wildcard before `run` is refused by the CLI), for both shell tools Claude Code has on Windows.
   if ((r.permissionMode === 'dontAsk' || r.permissionMode === 'plan') && pa) allow.push(`Bash(${pa} run *)`, `PowerShell(${pa} run *)`);
-  if (r.subagentModel && r.subagentModel !== 'inherit') env.CLAUDE_CODE_SUBAGENT_MODEL = r.subagentModel;
-  const files = r.subagents.map((s) => ({ path: `.claude/agents/${s.name}.md`, text: agentFile(s) }));
+  const notes: string[] = [];
+  if (r.subagentModel && r.subagentModel !== 'inherit') {
+    // A provider/model (for opencode runs) is the Claude alias the stack's equivalents map to it, else no default.
+    const sub = r.subagentModel.includes('/') ? claudeAliasOf(r.subagentModel, equivalents) : r.subagentModel;
+    if (sub) env.CLAUDE_CODE_SUBAGENT_MODEL = sub;
+    else notes.push(`subagent model ${r.subagentModel} has no Claude equivalent in the model stack; Claude Code's subagents use their own default`);
+  }
+  const files = r.subagents.map((s) => ({ path: `.claude/agents/${s.name}.md`, text: agentFile(s, equivalents) }));
   // Rules go to the run's --settings file, not --allowedTools: they hold quotes and spaces, and the command is
   // typed into pwsh, where a quote inside a quoted argument does not survive.
-  return { flags, env, files, permissions: { allow, deny: [...r.tools.deny] } };
+  return { flags, env, files, permissions: { allow, deny: [...r.tools.deny] }, notes };
 }
 
-/** Pure: a subagent definition as Claude Code reads it (.claude/agents/<name>.md). */
-function agentFile(s: Profile['subagents'][number]): string {
+/** Pure: the Claude alias the stack's equivalents ({alias: provider/model}) map to a provider/model; null when none does. */
+function claudeAliasOf(model: string, equivalents: Json | null): string | null {
+  return Object.keys(equivalents || {}).find((k) => MODELS.includes(k) && String((equivalents as Json)[k]).toLowerCase() === model.toLowerCase()) || null;
+}
+
+/**
+ * Pure: a subagent definition as Claude Code reads it (.claude/agents/<name>.md). A provider/model (meant for
+ * opencode runs) is the Claude alias the stack's `equivalents` maps to it, else left out: the subagent then
+ * takes CLAUDE_CODE_SUBAGENT_MODEL or the run's model, as the opencode side does for a Claude model.
+ */
+function agentFile(s: Profile['subagents'][number], equivalents: Json | null = null): string {
   const fm = [`name: ${s.name}`, `description: ${JSON.stringify(s.description)}`];
-  if (s.model) fm.push(`model: ${s.model}`);
+  const model = s.model && s.model.includes('/') ? claudeAliasOf(s.model, equivalents) : s.model;
+  if (model) fm.push(`model: ${model}`);
   if (s.tools.length) fm.push(`tools: ${s.tools.join(', ')}`);
   return `---\n${fm.join('\n')}\n---\n\n${s.prompt}\n`;
 }
@@ -368,6 +391,6 @@ function readOnly(p: { permissionMode?: string | null } | null | undefined): boo
 module.exports = {
   readOnly,
   MODELS, EFFORTS, PERMISSION_MODES, SEEDS,
-  normalize, toRow, list, get, need, save, remove, resetSeeds, profileForKind, resolve, launchFlags, withPermissionMode, agentFile,
+  normalize, toRow, list, get, need, save, remove, resetSeeds, profileForKind, resolve, launchFlags, withPermissionMode, agentFile, claudeAliasOf,
   canonical, seedOf, update, reset, describe, view,
 };

@@ -35,7 +35,7 @@ const { available } = require('../src/db/sqlite.ts');
   const p = routines.preview({ title: 'Nightly docs', schedule: '0 7 * * 1-5', action: 'build_run', params: { prompt: 'tidy the docs', profile: 'chore', repo: 'C:/x' } });
   assert.match(p.plain, /Weekdays.*chore Build agent in C:\/x.*tidy the docs.*nothing is merged/s);
   assert.strictEqual(p.nextRuns.length, 3);
-  assert.match(p.changes, /Claude Code agent/);
+  assert.match(p.changes, /Build agent \(Claude Code or opencode\)/);
 
   assert.strictEqual(O.ofRoutine({ id: 12, title: '  Nightly   docs ' }), 'routine:12:Nightly docs');
   assert.deepStrictEqual(O.parse('routine:12:Nightly docs'), { routine: 12, name: 'Nightly docs' });
@@ -122,6 +122,13 @@ async function main() {
     assert.match(second.summary, /started run #/);
     assert.strictEqual(starts.length, 2);
     await repo.buildRuns.update(detail((await routines.history({ routineId: routine.id, limit: 1 }))[0]).buildRunId, { state: 'done' });
+    // An opencode run's cost is real money: it counts against the daily cap with Jarvis's own spend (never the notional one).
+    const oc = await repo.buildRuns.insert({ task: 'on opencode', model: 'openrouter/deepseek/x', costCapUsd: 20, wallCapMin: 10 });
+    await repo.buildRuns.update(oc.id, { state: 'done', cost_usd: 14.5, ended_at: new Date().toISOString() });
+    const real = await routines.runRoutine(routine.id, { scheduled: true });
+    assert.match(real.summary, /skipped: today's budget is spent \(\$15\.50 of \$15, \$14\.50 of it opencode Build runs\)/);
+    assert.strictEqual(starts.length, 2);
+    await repo.buildRuns.update(oc.id, { cost_usd: 0 });
 
     // Cannot tell what was spent: not a licence to spend.
     budget.spentToday = async () => { throw new Error('store away'); };

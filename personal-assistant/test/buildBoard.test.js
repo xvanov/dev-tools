@@ -145,7 +145,9 @@ async function main() {
     assert.strictEqual(json(await call('GET', '/api/build?page=2')).runs.length, 3);
     assert.ok(p1.runs[0].id > p1.runs[9].id, 'newest first');
     assert.deepStrictEqual(p1.needs_you.map((n) => [n.run, n.question]), [[b.id, 'which?']]);
-    assert.ok(p1.today_usd >= 0.5);
+    assert.ok(p1.today_notional_usd >= 0.5);
+    assert.strictEqual(p1.today_real_usd, 0, 'real (opencode) and notional (Claude) dollars are kept apart');
+    assert.ok(!('today_usd' in p1));
     const p2 = json(await call('GET', '/api/build?limit=50'));
     const first = p2.runs.find((r) => r.id === a.id);
     assert.strictEqual(first.agents[0].calls.length, 40, 'the card carries the last calls only');

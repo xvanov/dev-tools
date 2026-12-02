@@ -8,7 +8,7 @@
 type Row = import('../repo/types.ts').Row;
 
 const HELP = `
-  Build agents (one Claude Code agent per task)
+  Build agents (one agent per task: Claude Code, or opencode for an opencode model or tier)
     pa run list [--all]                 live runs (--all: recent ones too)
     pa run status <id>                  one run: state, cost, steps, messages
     pa run stop <id>                    kill its session

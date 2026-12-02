@@ -109,7 +109,10 @@ function buildSummary(runs: Row[], now = Date.now(), url: string | null = null):
     elapsed_s: Math.max(0, Math.round(((last.ended_at ? Date.parse(String(last.ended_at)) : now) - Date.parse(String(last.started_at))) / 1000)),
     cost_usd: Number(last.cost_usd || 0), result: last.result || null, error: last.error || null, idle: last.state === 'idle' ? act : null,
     board: `factory#run-${last.id}`, session_url: url,
-    runs: runs.length, span_s: Math.max(0, Math.round((end - first) / 1000)), total_cost_usd: runs.reduce((t, r) => t + Number(r.cost_usd || 0), 0),
+    // The card's runs' cost, two kinds never summed: total_cost_usd the Claude runs' notional dollars, total_real_usd the opencode runs' real ones.
+    ...(({ notional_usd, real_usd }) => ({ total_cost_usd: notional_usd, total_real_usd: real_usd }))(require('../build/harness.ts').splitCost(runs)),
+    runs: runs.length, span_s: Math.max(0, Math.round((end - first) / 1000)),
+    cost_is: require('../build/harness.ts').costKind(last),
   };
 }
 

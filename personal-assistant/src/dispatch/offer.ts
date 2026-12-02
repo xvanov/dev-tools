@@ -63,7 +63,7 @@ async function prepare({ commitmentId = null, task = null, repoPath = null, mode
     why: why ? clip(why, 500) : null,
     suggestedBy: suggestedBy ? clip(suggestedBy, 40) : null,
     via: 'build',
-    routeReason: 'one Claude Code agent (D30)',
+    routeReason: 'one Build agent (D30)',
     title: title || null,
     task: task || null,
     repoPath: target.repoPath || null,
@@ -83,7 +83,9 @@ function cardBody({ payload: p, why, target }: { payload: Payload; why?: string 
   // The planner's note is model text: one line, labelled, so it can never pose
   // as the card's own lines.
   if (why) L.push(`Planner's note: ${clip(why, 500)}`, '');
-  L.push(`Starts one Claude Code agent${p.profile ? ` on the ${p.profile} profile` : ''}${p.model ? ` (${p.model})` : ''}${target?.project?.name ? ` in ${target.project.name}` : p.repoPath ? ` in ${p.repoPath}` : ''}, on its own branch in a fresh worktree when the card names a repo.`);
+  // The harness when the model names it (a tier, or no model, is settled when the run starts: src/build/harness.ts).
+  const agent = !p.model ? 'Build agent' : String(p.model).includes('/') ? 'opencode agent' : ['haiku', 'sonnet', 'opus', 'fable'].includes(String(p.model)) ? 'Claude Code agent' : 'Build agent';
+  L.push(`Starts one ${agent}${p.profile ? ` on the ${p.profile} profile` : ''}${p.model ? ` (${p.model})` : ''}${target?.project?.name ? ` in ${target.project.name}` : p.repoPath ? ` in ${p.repoPath}` : ''}, on its own branch in a fresh worktree when the card names a repo.`);
   L.push('It ends with a draft pull request or a report, and never merges.');
   return L.join('\n');
 }

@@ -13,8 +13,9 @@
 //
 // Three guards, each a recorded skip rather than a failure, so a quiet day or a slow
 // run costs one line in the history and not an error storm:
-//   - the daily budget is spent: PA_DAILY_BUDGET_USD (real model spend) or
-//     PA_SCHEDULED_BUILD_BUDGET_USD (notional cost of today's *scheduled* Build runs only)
+//   - the daily budget is spent: PA_DAILY_BUDGET_USD (real money: Jarvis's model calls plus today's opencode
+//     Build runs) or PA_SCHEDULED_BUILD_BUDGET_USD (notional cost of today's *scheduled* Claude Build runs only);
+//     real and notional dollars are never added together
 //   - this routine's previous run is still live (no pile-up)
 //   - the profile no longer exists (the one skip that toasts: someone should fix the routine)
 //
@@ -40,13 +41,16 @@ async function spentToday(): Promise<number> {
   return require('../../budget.ts').spentToday();
 }
 
-/** Notional API-price cost of the Build runs routines started today (a subscription meter, not money). */
-async function scheduledBuildToday(): Promise<number> {
+/** Today's Build runs' cost, the two kinds apart: `scheduled` the notional API-price cost of the Claude runs routines
+ *  started (a subscription meter, not money), `real` what every opencode run started today was charged (money). */
+async function buildToday(): Promise<{ scheduled: number; real: number }> {
   const since = require('../../budget.ts').dayStart().getTime();
-  const runs: Row[] = await require('../../repo').buildRuns.list({ limit: 200 });
-  return runs
-    .filter((r) => require('../../build/origin.ts').parse(r.origin) && Date.parse(String(r.started_at)) >= since)
-    .reduce((t, r) => t + (Number(r.cost_usd) || 0), 0);
+  const H = require('../../build/harness.ts');
+  const runs: Row[] = (await require('../../repo').buildRuns.list({ limit: 200 })).filter((r: Row) => Date.parse(String(r.started_at)) >= since);
+  return {
+    scheduled: H.splitCost(runs.filter((r) => require('../../build/origin.ts').parse(r.origin))).notional_usd,
+    real: H.splitCost(runs).real_usd,
+  };
 }
 
 /** The checks that need the store: the profile, the repo, the model and effort. Used when a routine is saved. */
@@ -71,13 +75,14 @@ async function run(params: Row, { dryRun = false, routine = null }: { dryRun?: b
   const buildCap = config.budget.scheduledBuildUsd;
   let spent = 0;
   let scheduled = 0;
+  let real = 0;
   try {
     spent = await spentToday();
-    scheduled = await scheduledBuildToday();
+    ({ scheduled, real } = await buildToday());
   } catch (err) {
     return skip(`cannot tell what was spent today (${(err as Error).message})`);
   }
-  if (Number.isFinite(cap) && spent >= cap) return skip(`today's budget is spent ($${spent.toFixed(2)} of $${cap})`);
+  if (Number.isFinite(cap) && spent + real >= cap) return skip(`today's budget is spent ($${(spent + real).toFixed(2)} of $${cap}${real ? `, $${real.toFixed(2)} of it opencode Build runs` : ''})`);
   if (Number.isFinite(buildCap) && scheduled >= buildCap) return skip(`today's scheduled Build budget is spent ($${scheduled.toFixed(2)} of $${buildCap})`);
   if (dryRun) {
     return {
@@ -102,15 +107,15 @@ async function run(params: Row, { dryRun = false, routine = null }: { dryRun?: b
 const action = register({
   name: 'build_run',
   summary:
-    'Start a Build agent run (a Claude Code agent in its own worktree) with a Build profile and a task prompt. ' +
+    'Start a Build agent run (a Claude Code agent, or opencode for an opencode model, in its own worktree) with a Build profile and a task prompt. ' +
     'It ends in a draft PR or a report that waits for your review; nothing is merged. Skipped when the daily ' +
     'budget is spent, when the previous run from this routine is still going, or when the profile is gone.',
-  changes: 'starts a Claude Code agent in a git worktree (of the named repo) on this machine; it may push a branch and open a draft PR, and costs model usage',
+  changes: 'starts a Build agent (Claude Code or opencode) in a git worktree (of the named repo) on this machine; it may push a branch and open a draft PR, and costs model usage',
   params: {
     prompt: { type: 'string', required: true, maxLength: 3000, doc: 'the task for the agent, in the user\'s words' },
     profile: { type: 'string', required: true, maxLength: 40, doc: 'a Build profile (pa profile list): the agent\'s model, effort, permissions and caps' },
     repo: { type: 'string', maxLength: 300, doc: 'path of a known repo checkout (pa projects); omit for a task with no repo' },
-    model: { type: 'string', maxLength: 20, doc: 'overrides the profile\'s model: haiku, sonnet, opus or fable' },
+    model: { type: 'string', maxLength: 120, doc: 'overrides the profile\'s model: haiku, sonnet, opus or fable, a model-stack tier, or an opencode provider/model' },
     effort: { type: 'string', maxLength: 10, doc: 'overrides the profile\'s effort: low, medium, high, xhigh or max' },
   },
   describe: (p: Row) =>
@@ -120,4 +125,4 @@ const action = register({
   run,
 });
 
-module.exports = { action, run, verify, spentToday, scheduledBuildToday, skip };
+module.exports = { action, run, verify, spentToday, buildToday, skip };

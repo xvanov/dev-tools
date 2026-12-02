@@ -45,6 +45,10 @@ type Json = Record<string, any>;
 
 const repository = require('../repo');
 
+/** The model names Build takes, for the tool schemas: Claude aliases, model-stack tiers (the repo's stack file), provider/model. */
+const BUILD_MODELS: string = require('../build/harness.ts').modelHelp();
+const SUBAGENT_MODELS = 'haiku, sonnet, opus or fable, inherit (the run\'s model), or an opencode provider/model (openrouter/…); a Claude run maps a provider/model back to its Claude alias through the model stack\'s equivalents, an opencode run maps a Claude alias to its OpenRouter twin';
+
 const CHAT_READ_TOOL_NAMES = ['board', 'card', 'sessions', 'build_runs', 'build_run', 'card_plan_propose', 'profile_list', 'profile_get', 'agent_settings_get', 'eval_build_report'];
 const CHAT_ACTION_TOOL_NAMES = ['session_start', 'build_start', 'build_set_idle', 'build_reply', 'build_send', 'build_stop', 'card_edit', 'card_build_settings', 'card_plan_apply', 'profile_set', 'profile_delete', 'profile_reset', 'agent_settings_set'];
 // The actions that still prompt on every call (D33): they cannot be undone from the chat.
@@ -92,7 +96,7 @@ const READ_TOOLS = [
   {
     name: 'build_start',
     description:
-      "Start a Build agent (one Claude Code agent per task) — the user approves each call. From a Plan card (`card`: its summary and context become the brief and the card moves to dispatched) and/or the user's words (`task`). The agent works in a fresh worktree when the card or `repo` names a repo, may open a draft PR, never merges. `profile`: a saved agent setup (chore, feature, research = read-only, quick, or one the user saved): it sets model, effort, prompt, tools and caps; `model` / `effort` override it. `model`: haiku (docs, reports), sonnet (default), opus (hard), fable (claude-fable-5-2, the strongest; it has its own weekly limit). Returns the run; follow it with build_runs / build_run.",
+      "Start a Build agent (one agent per task: Claude Code, or opencode for an opencode model or tier) — the user approves each call. From a Plan card (`card`: its summary and context become the brief and the card moves to dispatched) and/or the user's words (`task`). The agent works in a fresh worktree when the card or `repo` names a repo, may open a draft PR, never merges. `profile`: a saved agent setup (chore, feature, research = read-only, quick, or one the user saved): it sets model, effort, prompt, tools and caps; `model` / `effort` override it. `model`: haiku (docs, reports), sonnet (default), opus (hard), fable (claude-fable-5-2, the strongest; it has its own weekly limit), or a model-stack tier / opencode provider/model, which runs in opencode at real provider cost. Returns the run; follow it with build_runs / build_run.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -100,7 +104,7 @@ const READ_TOOLS = [
         task: { type: 'string', maxLength: 4000, description: "What to do, in the user's words; needed without a card." },
         repo: { type: 'string', maxLength: 300, description: "A known checkout; defaults to the card's repo." },
         profile: { type: 'string', maxLength: 40, description: 'A Build profile: chore, feature, research (read-only), quick, or one saved.' },
-        model: { type: 'string', enum: ['haiku', 'sonnet', 'opus', 'fable'] },
+        model: { type: 'string', maxLength: 120, description: `Overrides the profile's model: ${BUILD_MODELS}.` },
         effort: { type: 'string', enum: ['low', 'medium', 'high', 'xhigh', 'max'], description: "Overrides the profile's effort." },
         idle_after_s: { type: 'integer', minimum: 30, maximum: 21600, description: 'Seconds of silence (no transcript, terminal or message activity) before the run counts as idle and you are told. Default 240; quick tasks 120; long builds or research 900+.' },
         second_opinion: { type: ['string', 'null'], maxLength: 40, description: "Research/report tasks only (a read-only profile): also run the same task on this other read-only profile (a different model), then one model call fuses the two reports into one (agreements, disagreements, what only each saw, a recommendation). Returns run and sibling. Refused for coding tasks. 'off' or null: none (even if the card asks for one)." },
@@ -116,7 +120,7 @@ const READ_TOOLS = [
   {
     name: 'build_runs',
     description:
-      'Build agents (one Claude Code agent per task, started by Do): the live ones and the recent ones, each with state (running, waiting = it asked a question, done, failed, stopped), model, notional cost, branch, result, and `needs_you`: the open questions agents are blocked on (answer one with build_reply) and idle agents (state idle: last tool call, last output, how long; decide: build_run to look, build_send to nudge, build_set_idle if the wait is fine, build_stop). Call this for "what are the agents doing", "is anything waiting on me".',
+      'Build agents (one agent per task, started by Do; Claude Code, or opencode for an opencode model): the live ones and the recent ones, each with state (running, waiting = it asked a question, done, failed, stopped), model, harness, cost (`cost_is`: notional API-price dollars on the subscription for Claude runs, real provider money for opencode runs; never add the two), branch, result, and `needs_you`: the open questions agents are blocked on (answer one with build_reply) and idle agents (state idle: last tool call, last output, how long; decide: build_run to look, build_send to nudge, build_set_idle if the wait is fine, build_stop). Call this for "what are the agents doing", "is anything waiting on me".',
     inputSchema: {
       type: 'object',
       properties: { all: { type: 'boolean', default: false, description: 'Include ended runs (the last 15).' } },
@@ -193,7 +197,7 @@ const READ_TOOLS = [
 
 const PROFILE_PROPS = {
   description: { type: 'string', maxLength: 300, description: 'What the profile is for (the planner and the card menu show it).' },
-  model: { type: ['string', 'null'], enum: ['haiku', 'sonnet', 'opus', 'fable', null], description: 'null: the default model.' },
+  model: { type: ['string', 'null'], maxLength: 120, description: `${BUILD_MODELS}. null: the default model.` },
   effort: { type: ['string', 'null'], enum: ['low', 'medium', 'high', 'xhigh', 'max', null], description: 'null: Claude Code\'s own.' },
   permission_mode: { type: ['string', 'null'], enum: ['bypassPermissions', 'acceptEdits', 'auto', 'dontAsk', 'plan', null], description: 'null: Build\'s default (bypass, in the run\'s worktree). dontAsk is read-only: it can read and run `pa run` verbs.' },
   prompt: { type: 'string', maxLength: 8000, description: 'Appended to the base Build prompt for this profile; "" clears it.' },
@@ -215,7 +219,7 @@ const PROFILE_PROPS = {
       properties: {
         name: { type: 'string', maxLength: 40 },
         description: { type: 'string', maxLength: 300 },
-        model: { type: ['string', 'null'], enum: ['haiku', 'sonnet', 'opus', 'fable', 'inherit', null] },
+        model: { type: ['string', 'null'], maxLength: 120, description: `${SUBAGENT_MODELS}.` },
         prompt: { type: 'string', maxLength: 4000 },
         tools: { type: 'array', items: { type: 'string', maxLength: 60 }, maxItems: 20 },
       },
@@ -224,7 +228,7 @@ const PROFILE_PROPS = {
     },
     description: 'The whole list: replaces the profile\'s subagents.',
   },
-  subagent_model: { type: ['string', 'null'], enum: ['haiku', 'sonnet', 'opus', 'fable', 'inherit', null], description: 'Default model of the profile\'s subagents.' },
+  subagent_model: { type: ['string', 'null'], maxLength: 120, description: `Default model of the profile's subagents without one of their own: ${SUBAGENT_MODELS}.` },
   cost_cap_usd: { type: ['number', 'null'], exclusiveMinimum: 0, maximum: 1000 },
   wall_cap_min: { type: ['number', 'null'], exclusiveMinimum: 0, maximum: 1440 },
   idle_after_s: { type: ['number', 'null'], exclusiveMinimum: 0, maximum: 21600 },
@@ -305,7 +309,7 @@ const ACTION_TOOLS = [
       properties: {
         card: { type: 'string', maxLength: 20, description: 'A board card id (commitment), from board.' },
         profile: { type: ['string', 'null'], maxLength: 40 },
-        model: { type: ['string', 'null'], enum: ['haiku', 'sonnet', 'opus', 'fable', null] },
+        model: { type: ['string', 'null'], maxLength: 120, description: `${BUILD_MODELS}. null clears it.` },
         effort: { type: ['string', 'null'], enum: ['low', 'medium', 'high', 'xhigh', 'max', null] },
         cost_cap_usd: { type: ['number', 'null'], exclusiveMinimum: 0, maximum: 1000 },
         wall_cap_min: { type: ['number', 'null'], exclusiveMinimum: 0, maximum: 1440 },
@@ -350,14 +354,14 @@ const ACTION_TOOLS = [
   {
     name: 'session_start',
     description:
-      "Start one Claude Code agent on a task — the user approves each call. The same Build agent as build_start (shown on Build, in a termhub session the user can watch), briefed with `prompt` and, from a card, its context.",
+      "Start one Build agent on a task (Claude Code, or opencode for an opencode model or tier) — the user approves each call. The same Build agent as build_start (shown on Build, in a termhub session the user can watch), briefed with `prompt` and, from a card, its context.",
     inputSchema: {
       type: 'object',
       properties: {
         repo: { type: 'string', maxLength: 300, description: "A known checkout; defaults to the card's repo." },
         prompt: { type: 'string', maxLength: 4000, description: "What the agent should do, in the user's words." },
         card: { type: 'string', maxLength: 20 },
-        model: { type: 'string', maxLength: 120, description: 'Optional Build model: haiku, sonnet, opus or fable.' },
+        model: { type: 'string', maxLength: 120, description: `Optional Build model: ${BUILD_MODELS}.` },
         profile: { type: 'string', maxLength: 40, description: 'Optional Build profile: chore, feature, research (read-only), quick.' },
       },
       required: ['prompt'],
@@ -605,7 +609,7 @@ function parseJson(v: unknown): Json | null {
 
 function runView(r: Row): Json {
   return {
-    id: r.id, state: r.state, task: String(r.task).slice(0, 160), model: r.model, cost_usd: Number(r.cost_usd || 0), branch: r.branch || null,
+    id: r.id, state: r.state, task: String(r.task).slice(0, 160), model: r.model, harness: require('../build/harness.ts').harnessOf(r), cost_usd: Number(r.cost_usd || 0), cost_is: require('../build/harness.ts').costKind(r), branch: r.branch || null,
     result: r.result || null, error: r.error || null, idle_after_s: Number(r.idle_after_s || 0), activity: parseJson(r.activity), last_activity_at: r.last_activity_at || null, started_at: r.started_at, ended_at: r.ended_at || null, card: r.commitment_id || null,
   };
 }

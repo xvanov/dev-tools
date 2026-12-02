@@ -108,7 +108,7 @@ const proposals = require('../src/proposals');
   // A profile is frozen into the offer, shown on its card, and handed to Build on yes.
   const withProfile = await offer.propose({ commitmentId: 31, repoPath: '/repos/widget', profile: 'feature', dedupeKey: 'offer-run:31:profile' });
   assert.strictEqual(withProfile.payload.profile, 'feature');
-  assert.match(withProfile.body, /Starts one Claude Code agent on the feature profile/);
+  assert.match(withProfile.body, /Starts one Build agent on the feature profile/);
   await proposals.decide(withProfile.id, { accept: true });
   assert.strictEqual(started.pop().profile, 'feature');
   await assert.rejects(proposals.decide(99, { accept: true, delivery: 'yolo' }), /unknown delivery/);

@@ -9,7 +9,8 @@
 //   resolveModel(name)          → {harness, model, variant?, maxTokens?, tier?}; a 400 for an unknown name
 //   opencodeConfig(r, ctx)      pure: what the run's opencode reads from OPENCODE_CONFIG_CONTENT — the
 //                               profile's permission rules (read-only modes deny edits and every command
-//                               but `pa run …` and read-only ones), MCP servers and subagents
+//                               but `pa run …` and read-only ones, READ_ONLY_BASH), MCP servers and
+//                               subagents (a Claude model mapped through the stack's `equivalents`)
 //   launch(r, ctx)              pure: the command line and env for the termhub session (the steer —
 //                               effort, output cap — goes to termhub's plugin as JARVIS_STEER)
 //   readRun(run)                the run's tracking view (track.ts summarize shape) from opencode's own
@@ -57,6 +58,31 @@ function harnessOf(run: { model?: unknown } | null | undefined): 'claude' | 'ope
   return String(run?.model || '').includes('/') ? 'opencode' : 'claude';
 }
 
+/** Pure: what a run's cost_usd is: real provider money (opencode) or notional API-price dollars on the subscription (Claude). */
+function costKind(run: { model?: unknown } | null | undefined): 'real' | 'notional' {
+  return harnessOf(run) === 'opencode' ? 'real' : 'notional';
+}
+
+/** Pure: the runs' cost, the two kinds kept apart (never add real money to a notional meter). */
+function splitCost(runs: Array<{ model?: unknown; cost_usd?: unknown }>): { real_usd: number; notional_usd: number } {
+  const out = { real_usd: 0, notional_usd: 0 };
+  for (const r of runs) out[costKind(r) === 'real' ? 'real_usd' : 'notional_usd'] += Number(r.cost_usd) || 0;
+  return out;
+}
+
+/** Pure: the model names Build takes, in words, for a tool or form description (tiers from the repo's stack file). */
+function modelHelp(): string {
+  const tiers = [...knownTiers()];
+  return `haiku, sonnet, opus or fable (Claude Code on the subscription); a model-stack tier${tiers.length ? ` (${tiers.join(', ')})` : ''}, where cc-* tiers are Claude and the rest run in opencode; or any opencode provider/model such as openrouter/deepseek/deepseek-v4.1-flash-1017 (opencode, real provider cost)`;
+}
+
+/** The models a picker offers: the Claude aliases, then the stack's available opencode tiers (termhub; the repo file when it is away). */
+async function modelChoices(): Promise<string[]> {
+  const s = await stack();
+  const tiers = s && Array.isArray(s.tiers) ? (s.tiers as Json[]).filter((t) => t.harness === 'opencode' && t.available !== false).map((t) => String(t.alias)) : [...knownTiers()].filter((t) => !t.startsWith('cc-'));
+  return [...CLAUDE, ...tiers];
+}
+
 let stackCache: { at: number; stack: Json } | null = null;
 /** termhub's resolved model stack (tiers with price, context, variants), cached 10 minutes; null when termhub is away. */
 async function stack(): Promise<Json | null> {
@@ -66,6 +92,17 @@ async function stack(): Promise<Json | null> {
     if (s && Array.isArray(s.tiers)) stackCache = { at: Date.now(), stack: s };
     return s;
   } catch { return stackCache ? stackCache.stack : null; }
+}
+
+/** The stack's {Claude alias: opencode provider/model}: termhub's answer, else the repo's termhub/model-stack.json; null when neither has it. */
+async function equivalents(): Promise<Json | null> {
+  const s = await stack();
+  if (s && s.equivalents && typeof s.equivalents === 'object') return s.equivalents;
+  try {
+    const file = path.join(require('../config.ts').config.toolDir, '..', 'termhub', 'model-stack.json');
+    const e = JSON.parse(fs.readFileSync(file, 'utf8')).equivalents;
+    return e && typeof e === 'object' ? e : null;
+  } catch { return null; }
 }
 
 /** Pure: the closest effort variant a model offers (`variants` empty = unknown, keep the ask). */
@@ -101,8 +138,46 @@ async function resolveModel(name: unknown, st: Json | null = null): Promise<{ ha
 /** Claude Code tool names → opencode's. */
 const TOOL = { Bash: 'bash', Read: 'read', Grep: 'grep', Glob: 'glob', Edit: 'edit', MultiEdit: 'edit', Write: 'edit', WebFetch: 'webfetch', WebSearch: 'websearch', Task: 'task', TodoWrite: 'todowrite', NotebookEdit: 'edit', LS: 'list' } as Record<string, string>;
 const PERMISSIONED = new Set(['bash', 'edit', 'webfetch', 'websearch', 'task', 'read', 'glob', 'grep', 'list']);
-/** Read-only commands a read-only run may still run (Claude Code's dontAsk allows the same kind). */
-const READ_ONLY_BASH = ['ls*', 'cat *', 'head *', 'tail *', 'wc *', 'grep *', 'rg *', 'find *', 'pwd', 'git status*', 'git log*', 'git diff*', 'git show*', 'git branch*', 'git ls-files*', 'git rev-parse*', 'git blame*'];
+/**
+ * A read-only run's bash rules (Claude Code's dontAsk allows the same kind of thing). How opencode reads them
+ * (checked against its permission code and docs, 1.18): every command of a compound line (`a && b | c`, and each
+ * `$(…)`) is checked on its own; `*` matches any text, spaces included, and a pattern ending in ` *` also
+ * matches the bare command; there is no "most specific wins": the LAST pattern that matches decides. So the
+ * order here is the rule:
+ *   1. `*` deny (first: everything not named below is refused);
+ *   2. ALLOW: commands that only read or print — listing, reading, searching, sizes, versions, git inspection;
+ *   3. DENY, after the allows: the flags that turn an allowed command into one that writes or runs other code
+ *      (find -exec/-ok/-delete/-fprint/-fls, fd --exec, rg --pre, sed -i and a sed script's w/e commands,
+ *      git --output/--ext-diff, git grep -O, sort -o, tree -o, file -C) and any output redirect (`>`, which opencode keeps in the checked text);
+ *   4. `pa run *` allow, last, so the agent can always report (opencodeConfig adds it).
+ * Not here on purpose: anything that runs code (awk, xargs, node, python, sh, make, npm …), and every
+ * command that changes files or git state. A false refusal costs the agent a retry; a false allow costs a
+ * write a read-only run promised not to make, so the deny side is broad (`sed *e *` also refuses
+ * `sed -n '/use /p'`, and `*>*` any command with a `>` in it, `rg '=>'` too; the agent has other ways to read).
+ */
+const READ_ONLY_BASH = [
+  'pwd', 'ls', 'ls *', 'tree', 'tree *', 'cat *', 'head *', 'tail *', 'wc *', 'stat *', 'file *', 'du *', 'df *',
+  'grep *', 'egrep *', 'rg *', 'fd *', 'find *', 'jq *', 'sed -n *', 'sort *', 'cut *', 'diff *', 'cmp *', 'basename *', 'dirname *', 'realpath *', 'readlink *',
+  'which *', 'type *', 'command -v *', 'echo', 'echo *', 'printf *', 'date', 'whoami', 'uname', 'uname *',
+  'node --version', 'node -v', 'npm --version', 'npm -v', 'npm ls *', 'npm view *', 'git --version', 'python --version', 'python3 --version', 'opencode --version', 'claude --version',
+  'git status *', 'git log *', 'git diff *', 'git show *', 'git ls-files *', 'git ls-tree *', 'git rev-parse *', 'git rev-list *', 'git blame *', 'git grep *',
+  'git describe *', 'git shortlog *', 'git cat-file *', 'git merge-base *', 'git name-rev *', 'git for-each-ref *', 'git reflog', 'git reflog show *', 'git stash list *',
+  // branch, tag, remote and config also write with other flags: only their listing forms, exactly.
+  'git branch', 'git branch -a', 'git branch -r', 'git branch -v', 'git branch -vv', 'git branch -av', 'git branch --show-current', 'git branch --list',
+  'git tag', 'git tag -l', 'git tag --list', 'git remote', 'git remote -v', 'git remote get-url *',
+  'git config --get *', 'git config --get-all *', 'git config --get-regexp *', 'git config --list', 'git config -l',
+];
+/** Denied after the allows (the last match wins): what makes an allowed command write or run something. No space
+ *  before the flag (`find *-exec*`, not `find * -exec*`): `find -exec …` with no path must be caught too. */
+const READ_ONLY_DENY = [
+  'find *-exec*', 'find *-ok*', 'find *-delete*', 'find *-fprint*', 'find *-fls*',
+  'fd *-x*', 'fd *-X*', 'fd *--exec*',
+  'rg *--pre*',
+  'sed *-i*', 'sed *--in-place*', 'sed *w *', 'sed *W *', 'sed *e *',
+  'git *--output*', 'git grep *-O*', 'git grep *--open-files-in-pager*', 'git *--ext-diff*',
+  'sort *-o*', 'sort *--output*', 'tree *-o *', 'file *-C*', 'file *--compile*',
+  '*>*',
+];
 
 /** Pure: one Claude Code rule (`Bash(npm test:*)`, `WebFetch`) as [tool, pattern | null]; null when it has no opencode meaning. */
 function ruleOf(rule: string): [string, string | null] | null {
@@ -123,10 +198,11 @@ function mcpOf(s: Json): Json | null {
 
 /**
  * Pure: the run's opencode config. `r` is the resolved profile (src/build/profiles.ts resolve), `mcp` the
- * named servers ({name: Claude-format config}), `pa` the run's pa command. opencode runs with --auto (every
+ * named servers ({name: Claude-format config}), `pa` the run's pa command, `equivalents` the model stack's
+ * {Claude alias: opencode provider/model} (GET /api/model-stack). opencode runs with --auto (every
  * permission not denied here is granted: Build's own default is bypass, in the run's worktree).
  */
-function opencodeConfig(r: Json, { mcp = {}, pa = null, readOnly = false }: { mcp?: Json; pa?: string | null; readOnly?: boolean } = {}): { config: Json; notes: string[] } {
+function opencodeConfig(r: Json, { mcp = {}, pa = null, readOnly = false, equivalents = null }: { mcp?: Json; pa?: string | null; readOnly?: boolean; equivalents?: Json | null } = {}): { config: Json; notes: string[] } {
   const notes: string[] = [];
   const permission: Json = {};
   const bash: Json = {};
@@ -139,12 +215,16 @@ function opencodeConfig(r: Json, { mcp = {}, pa = null, readOnly = false }: { mc
     permission.edit = 'deny';
     bash['*'] = 'deny';
     for (const p of READ_ONLY_BASH) bash[p] = 'allow';
-    if (pa) bash[`${pa} run *`] = 'allow';
   }
   for (const rule of r.tools?.allow || []) { const x = ruleOf(rule); if (x) add(x[0], x[1], 'allow'); else notes.push(`allow rule "${rule}" has no opencode meaning`); }
   for (const rule of r.tools?.deny || []) { const x = ruleOf(rule); if (x) add(x[0], x[1], 'deny'); else notes.push(`deny rule "${rule}" has no opencode meaning`); }
+  if (readOnly) {
+    // After the allows, the profile's too: opencode lets the last matching pattern decide (READ_ONLY_BASH).
+    for (const p of READ_ONLY_DENY) { delete bash[p]; bash[p] = 'deny'; }
+    if (pa) { delete bash[`${pa} run *`]; bash[`${pa} run *`] = 'allow'; }
+  }
   if (Object.keys(bash).length) {
-    // opencode matches the last pattern that fits: the catch-all first.
+    // opencode matches the last pattern that fits: the catch-all first, the rest in the order written.
     permission.bash = Object.fromEntries(Object.entries(bash).sort(([a], [b]) => Number(b === '*') - Number(a === '*')));
   }
   const config: Json = { $schema: 'https://opencode.ai/config.json' };
@@ -155,6 +235,18 @@ function opencodeConfig(r: Json, { mcp = {}, pa = null, readOnly = false }: { mc
     if (m) servers[name] = m; else notes.push(`MCP server "${name}" has no command or url`);
   }
   if (Object.keys(servers).length) config.mcp = servers;
+  // Subagent models: a provider/model as is; a Claude alias through the stack's `equivalents` (the same model on
+  // OpenRouter), else the run's model with a note. The profile's subagent model is the default for subagents
+  // without their own (Claude Code's CLAUDE_CODE_SUBAGENT_MODEL), opencode's built-in ones (general, explore) too.
+  const subModel = (m: unknown, who: string): string | null => {
+    const v = String(m ?? '').trim();
+    if (!v || v === 'inherit') return null;
+    if (v.includes('/')) return v;
+    const eq = equivalents && typeof equivalents[v] === 'string' ? String(equivalents[v]) : null;
+    if (!eq) notes.push(`${who}: ${v} is a Claude model with no opencode equivalent in the model stack; in opencode it uses the run's model`);
+    return eq;
+  };
+  const fallback = subModel(r.subagentModel, 'subagent model');
   const agents: Json = {};
   for (const s of r.subagents || []) {
     const tools: Json = {};
@@ -162,10 +254,10 @@ function opencodeConfig(r: Json, { mcp = {}, pa = null, readOnly = false }: { mc
       const keep = new Set(s.tools.map((t: string) => TOOL[t] || t.toLowerCase()));
       for (const t of ['bash', 'read', 'grep', 'glob', 'list', 'edit', 'write', 'patch', 'webfetch', 'websearch', 'task', 'todowrite']) tools[t] = keep.has(t) || (t === 'write' || t === 'patch' ? keep.has('edit') : false);
     }
-    const model = s.model && String(s.model).includes('/') ? s.model : null;
-    if (s.model && s.model !== 'inherit' && !model) notes.push(`subagent ${s.name}: ${s.model} is a Claude model; in opencode it uses the run's model`);
+    const model = s.model === 'inherit' ? null : s.model ? subModel(s.model, `subagent ${s.name}`) : fallback;
     agents[s.name] = { mode: 'subagent', description: s.description, prompt: s.prompt, ...(model ? { model } : {}), ...(Object.keys(tools).length ? { tools } : {}) };
   }
+  if (fallback) for (const name of ['general', 'explore']) if (!agents[name]) agents[name] = { model: fallback };
   if (Object.keys(agents).length) config.agent = agents;
   return { config, notes };
 }
@@ -294,14 +386,28 @@ async function readRun(run: Row): Promise<Json | null> {
   if (!agents.length) return null;
   const live = ['starting', 'running', 'waiting', 'idle'].includes(String(run.state));
   const view = T.summarize(agents, { runLive: live, endedAt: run.ended_at ? String(run.ended_at) : null });
-  // summarize sizes the window from Claude's table; an opencode model's comes from the stack.
+  // summarize sizes the window from Claude's table; an opencode model's comes from the stack, else opencode's own
+  // model registry, else it is unknown (null) rather than Claude's 200k.
   const r2 = await resolveModel(run.model).catch(() => null);
-  if (r2 && r2.context) {
-    view.context.window = r2.context;
-    view.context.pct = Math.min(100, Math.round((view.context.tokens / r2.context) * 100));
-  }
+  const win = (r2 && r2.context) || registryContext(String(run.model || ''));
+  view.context.window = win;
+  view.context.pct = win ? Math.min(100, Math.round((view.context.tokens / win) * 100)) : null;
   view.totals.cost_is = 'opencode (real provider price)';
   return { ...view, harness: 'opencode', session: id, last_at: agents.map((a) => a.parsed.last_at).filter(Boolean).sort().pop() || null, ...(found ? { found } : {}), exports };
+}
+
+let registry: { file: string; mtime: number; data: Json } | null = null;
+/** A provider/model's context window from opencode's cached model registry (<cache>/opencode/models.json, models.dev); null when unknown. */
+function registryContext(model: string): number | null {
+  const i = model.indexOf('/');
+  if (i <= 0) return null;
+  try {
+    const file = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'opencode', 'models.json');
+    const mtime = fs.statSync(file).mtimeMs;
+    if (!registry || registry.file !== file || registry.mtime !== mtime) registry = { file, mtime, data: JSON.parse(fs.readFileSync(file, 'utf8')) };
+    const c = Number(registry.data?.[model.slice(0, i)]?.models?.[model.slice(i + 1)]?.limit?.context);
+    return c > 0 ? c : null;
+  } catch { return null; }
 }
 
 /** Keeps the raw opencode exports (main + subagents) in the run folder. */
@@ -313,4 +419,4 @@ function archive(view: Json | null, dest: string): void {
   }
 }
 
-module.exports = { CLAUDE, modelName, harnessOf, stack, nearestVariant, resolveModel, ruleOf, mcpOf, opencodeConfig, launch, bin, findSession, parseExport, readRun, archive, READ_ONLY_BASH };
+module.exports = { CLAUDE, modelName, harnessOf, costKind, splitCost, modelHelp, modelChoices, knownTiers, stack, equivalents, nearestVariant, resolveModel, ruleOf, mcpOf, opencodeConfig, launch, bin, findSession, parseExport, readRun, registryContext, archive, READ_ONLY_BASH, READ_ONLY_DENY };

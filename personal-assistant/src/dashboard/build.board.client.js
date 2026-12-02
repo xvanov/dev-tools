@@ -490,7 +490,7 @@
       rows.push(['fills it', 'system ≈' + k(last.context * ch.system / tot) + ' · tools ≈' + k(last.context * ch.tools / tot) + ' · messages ≈' + k(last.context * ch.messages / tot) + ' (estimated from size)']);
     }
     d.append(el.apply(null, ['dl', { class: 'cfkv' }].concat([].concat.apply([], rows.map(function (r) { return [el('dt', { text: r[0] }), el('dd', { text: r[1] })]; })))));
-    if (!m) { d.append(el('div', { class: 'meta', text: 'Prompt and tools not captured: the run\'s termhub did not proxy it (started before capture, or TERMHUB_CORE_FOUR=off).' })); return d; }
+    if (!m) { d.append(el('div', { class: 'meta', text: 'Prompt and tools not captured: the run\'s termhub did not record them (started before capture, or TERMHUB_CORE_FOUR=off).' })); return d; }
     var used = (t && t.tools) || {};
     d.append(el.apply(null, ['div', { class: 'cfchips' }].concat(m.tool_names.map(function (n) {
       return el('span', { class: 'chip mono' + (used[n] ? ' cfused' : ''), text: n + (used[n] ? ' ×' + used[n] : '') });
@@ -533,7 +533,10 @@
         chip(open.length ? 'needs you' : run.state, open.length ? 's-needs_human' : 's-' + run.state),
         run.origin ? chip(run.origin, '', 'Started by a routine on its schedule; the result waits for your review') : null,
         chip(run.model, 'mono'),
-        chip(money(run.cost_usd) + cap + ' notional', 'mono', 'What this would cost at API prices; the subscription is not billed per run'),
+        run.harness === 'opencode' ? chip('opencode', 'mono', 'Runs in opencode, not Claude Code (an opencode model or model-stack tier)') : null,
+        run.harness === 'opencode'
+          ? chip(money(run.cost_usd) + cap, 'mono', 'What the provider charged, as opencode reports it')
+          : chip(money(run.cost_usd) + cap + ' notional', 'mono', 'What this would cost at API prices; the subscription is not billed per run'),
         chip(dur(elapsed(run, now)) + (run.wall_cap_min ? ' / ' + dur(run.wall_cap_min * 60000) : ''), 'mono'),
         chip(Math.round((run.tokens.in + run.tokens.out + run.tokens.cache_read + run.tokens.cache_write) / 1000) + 'k tokens', 'mono',
           'in ' + run.tokens.in + ' · out ' + run.tokens.out + ' · cache read ' + run.tokens.cache_read + ' · cache write ' + run.tokens.cache_write),
@@ -608,9 +611,11 @@
         runs.length ? runs.map(function (it) { return it.group ? groupCard(it, d.now) : card(it.run, d.now); }) : [el('div', { class: 'empty', text: 'No agent runs yet. Do on a Plan card starts one.' })])),
       pager(d.total)].filter(function (n) { return n != null; }));
     var spend = document.getElementById('spend');
-    if (spend) spend.replaceChildren(
+    if (spend) spend.replaceChildren.apply(spend, [
       el('div', { class: 'stat' }, el('b', { text: String(d.live) }), el('span', { text: 'live agents' })),
-      el('div', { class: 'stat' }, el('b', { text: money(d.today_usd) }), el('span', { text: 'notional, last 24 h' })));
+      // Never one sum: opencode runs cost real provider money, Claude runs a notional API-price meter on the subscription.
+      d.today_real_usd > 0 ? el('div', { class: 'stat' }, el('b', { text: money(d.today_real_usd) }), el('span', { text: 'real (opencode), last 24 h' })) : null,
+      el('div', { class: 'stat' }, el('b', { text: money(d.today_notional_usd) }), el('span', { text: 'notional (Claude), last 24 h' }))].filter(Boolean));
   }
 
   // The New run form: a task with no card.

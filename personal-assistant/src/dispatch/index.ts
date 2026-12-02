@@ -211,7 +211,8 @@ async function briefFor(
 }
 
 /**
- * Starts a run: one Claude Code agent in Build (src/build/index.ts; D30). Whatever
+ * Starts a run: one agent in Build (src/build/index.ts; D30), Claude Code or, for an opencode model or
+ * tier, opencode (D36); `runtime` says which. Whatever
  * the caller names beyond the commitment, task, repo and model (an end state, a
  * pipeline, a runtime) has no meaning there and is ignored.
  */
@@ -224,10 +225,11 @@ async function start(o: StartOptions): Promise<Json> {
     // The planner's eager research is speculative: it never doubles into a second opinion the card's setting asks for on Do.
     ...(o.mode === 'plan' ? { secondOpinion: null } : o.secondOpinion !== undefined ? { secondOpinion: o.secondOpinion } : {}),
   });
+  const opencode = require('../build/harness.ts').harnessOf(run) === 'opencode';
   return {
     sibling: run.sibling || null, siblingProfile: run.sibling_profile || null,
-    id: run.id, route: 'build', routeReason: 'one Claude Code agent (D30)', mode: null, machine: run.machine || null, url: run.url,
-    repoPath: run.repo_path || null, branch: run.branch || null, model: run.model, profile: run.profile || null, jobId: null, delivery: null, jobKind: null, runtime: 'claude_session', warnings: [],
+    id: run.id, route: 'build', routeReason: opencode ? 'one opencode agent (D30, D36)' : 'one Claude Code agent (D30)', mode: null, machine: run.machine || null, url: run.url,
+    repoPath: run.repo_path || null, branch: run.branch || null, model: run.model, profile: run.profile || null, jobId: null, delivery: null, jobKind: null, runtime: opencode ? 'opencode_session' : 'claude_session', warnings: [],
   };
 }
 

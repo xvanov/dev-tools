@@ -4,11 +4,12 @@
 // build.board.client.js at /build-board.js): one card per Build agent run, with
 // its agents' timeline, tool calls, cost, messages and result.
 //
-//   GET  /api/build?page=1&limit=10     {runs, total, live, needs_you, today_usd, now}; a run carries `summaries`
+//   GET  /api/build?page=1&limit=10     {runs, total, live, needs_you, today_notional_usd, today_real_usd, now}; a run carries `summaries`
 //                                       (its newest tool-call sentences), `context` ({tokens, window, pct}) and, for
 //                                       a second opinion's run, `second_opinion` ({group, side, runs, fused})
 //   GET  /api/build/eval                {eval_id, evals, trials, profiles, recent}: the profile eval's per-profile table
-//   GET  /api/build/status            {running, needs_you, spend_usd, pa_spend_usd, at}: the nav's live status, cached 5 s
+//   GET  /api/build/status            {running, needs_you, spend_notional_usd, spend_real_usd, pa_spend_usd, at}: the nav's live status, cached 5 s
+//                                       (Claude runs' notional dollars and opencode runs' real ones are never added together)
 //   POST /api/build/runs                {task, model?, repo?, costCapUsd?, wallCapMin?}: a run with no card
 //   POST /api/build/<id>/stop           kill its session
 //   POST /api/build/<id>/reply          {text} or {answers: {<question id>: answer}, text?, ask?}: answer its open
@@ -51,6 +52,8 @@ function view(r: Row, msgs: Row[], url: string | null, lines = 3, pair: Json | n
     origin: require('../build/origin.ts').label(r.origin),
     // One of a second opinion's two runs (BUILD-ENRICHMENT G): its group, side, both runs and, once fused, the fused report.
     second_opinion: pair ? { group: pair.group, side: require('../build/origin.ts').parseSecondOpinion(r.origin)?.side || null, runs: pair.runs, fused: pair.fused } : null,
+    // Claude Code or opencode (src/build/harness.ts): an opencode run's cost is what the provider charged, a Claude run's notional.
+    harness: require('../build/harness.ts').harnessOf(r),
     id: Number(r.id), card: r.commitment_id ? Number(r.commitment_id) : null, task: r.task, model: r.model, state: r.state,
     repo: r.repo_path || null, branch: r.branch || null, result: r.result || null, error: r.error || null,
     cost_usd: Number(r.cost_usd || 0), cost_cap_usd: Number(r.cost_cap_usd || 0), wall_cap_min: Number(r.wall_cap_min || 0),
@@ -65,7 +68,7 @@ function view(r: Row, msgs: Row[], url: string | null, lines = 3, pair: Json | n
   };
 }
 
-/** The board's data: one page of runs, what needs you, today's notional spend. */
+/** The board's data: one page of runs, what needs you, today's spend (notional for Claude runs, real for opencode ones). */
 async function data(url: URL): Promise<Json> {
   const repo = require('../repo').buildRuns;
   const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 10));
@@ -89,8 +92,8 @@ async function data(url: URL): Promise<Json> {
   const runs = rows.map((r) => view(r, by.get(String(r.id)) || [], r.session_id && hub ? `${hub}#session=${encodeURIComponent(String(r.session_id))}` : null, lines, pairs.get(O.parseSecondOpinion(r.origin)?.group || '') || null));
   const since = Date.now() - 24 * 3600_000;
   const recent: Row[] = await repo.list({ limit: 100 });
-  const today = recent.filter((r) => Date.parse(String(r.started_at)) >= since).reduce((t, r) => t + Number(r.cost_usd || 0), 0);
-  return { runs, total, live, page, limit, needs_you: await require('../build/messages.ts').needsYou(), today_usd: today, now: new Date().toISOString() };
+  const today = require('../build/harness.ts').splitCost(recent.filter((r) => Date.parse(String(r.started_at)) >= since));
+  return { runs, total, live, page, limit, needs_you: await require('../build/messages.ts').needsYou(), today_notional_usd: today.notional_usd, today_real_usd: today.real_usd, now: new Date().toISOString() };
 }
 
 const STATUS_TTL_MS = 5000;
@@ -98,7 +101,8 @@ let statusCache: { at: number; value: Json } | null = null;
 
 /**
  * What the global nav shows on every page: Build runs running (starting or working), ones that need you (an
- * open question, or idle), and today's Build spend (notional, runs started since local midnight); `pa_spend_usd`
+ * open question, or idle), and today's Build spend (runs started since local midnight: notional for Claude runs, real
+ * for opencode ones); `pa_spend_usd`
  * is Jarvis's own model calls today (llm_spend) for the tooltip. Cached a few seconds: every open page asks.
  */
 async function status(now = Date.now()): Promise<Json> {
@@ -109,12 +113,13 @@ async function status(now = Date.now()): Promise<Json> {
   const midnight = new Date(now);
   midnight.setHours(0, 0, 0, 0);
   const recent: Row[] = await repo.list({ limit: 100 });
-  const spend = recent.filter((r) => Date.parse(String(r.started_at)) >= midnight.getTime()).reduce((t, r) => t + Number(r.cost_usd || 0), 0);
+  const spend = require('../build/harness.ts').splitCost(recent.filter((r) => Date.parse(String(r.started_at)) >= midnight.getTime()));
   const pa = await require('../budget.ts').spentToday().catch(() => 0);
   const value = {
     running: live.filter((r) => r.state === 'starting' || r.state === 'running').length,
     needs_you: needs.length,
-    spend_usd: Math.round(spend * 100) / 100,
+    spend_notional_usd: Math.round(spend.notional_usd * 100) / 100,
+    spend_real_usd: Math.round(spend.real_usd * 100) / 100,
     pa_spend_usd: Math.round(Number(pa || 0) * 100) / 100,
     at: new Date(now).toISOString(),
   };

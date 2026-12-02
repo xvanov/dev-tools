@@ -54,14 +54,60 @@ assert.strictEqual(H.nearestVariant(null, ['low']), null);
   assert.strictEqual(config.agent.explorer.mode, 'subagent');
   assert.strictEqual(config.agent.explorer.model, undefined, 'a Claude model does not carry into opencode');
   assert.deepStrictEqual(Object.keys(config.agent.explorer.tools).filter((k) => config.agent.explorer.tools[k]), ['read', 'grep', 'glob']);
-  assert.ok(notes.some((x) => /Frobnicate/.test(x)) && notes.some((x) => /haiku is a Claude model/.test(x)));
-  const ro = H.opencodeConfig({ tools: { allow: [], deny: [] }, subagents: [] }, { pa: 'node "/pa.js"', readOnly: true }).config.permission;
+  assert.ok(notes.some((x) => /Frobnicate/.test(x)) && notes.some((x) => /haiku is a Claude model/.test(x)), 'no equivalents given: the run model, with a note');
+  // ---- subagent models: a Claude alias through the stack's equivalents ----
+  const EQ = { haiku: 'openrouter/anthropic/claude-haiku-5.5', sonnet: 'openrouter/anthropic/claude-sonnet-5.5', opus: 'openrouter/anthropic/claude-opus-5.5', fable: 'openrouter/anthropic/claude-fable-5.2' };
+  const subs = {
+    tools: { allow: [], deny: [] }, subagentModel: 'sonnet',
+    subagents: [
+      { name: 'explorer', description: 'd', model: 'haiku', prompt: 'p', tools: [] },
+      { name: 'own', description: 'd', model: 'openrouter/z-ai/glm-5.3-flash', prompt: 'p', tools: [] },
+      { name: 'plain', description: 'd', model: null, prompt: 'p', tools: [] },
+      { name: 'same', description: 'd', model: 'inherit', prompt: 'p', tools: [] },
+    ],
+  };
+  const sm = H.opencodeConfig(subs, { equivalents: EQ });
+  assert.strictEqual(sm.config.agent.explorer.model, 'openrouter/anthropic/claude-haiku-5.5', 'haiku maps to its OpenRouter equivalent');
+  assert.strictEqual(sm.config.agent.own.model, 'openrouter/z-ai/glm-5.3-flash', 'a provider/model stays');
+  assert.strictEqual(sm.config.agent.plain.model, EQ.sonnet, "no model of its own: the profile's subagent model (CLAUDE_CODE_SUBAGENT_MODEL's twin)");
+  assert.strictEqual(sm.config.agent.same.model, undefined, 'inherit is the run model');
+  assert.deepStrictEqual([sm.config.agent.general, sm.config.agent.explore], [{ model: EQ.sonnet }, { model: EQ.sonnet }], "opencode's built-in subagents get the default too");
+  assert.deepStrictEqual(sm.notes, []);
+  const noEq = H.opencodeConfig({ ...subs, subagentModel: null }, { equivalents: { sonnet: EQ.sonnet } });
+  assert.strictEqual(noEq.config.agent.explorer.model, undefined, 'no equivalent: the run model');
+  assert.ok(noEq.notes.some((x) => /explorer: haiku is a Claude model with no opencode equivalent/.test(x)));
+  assert.strictEqual(noEq.config.agent.general, undefined, 'no default subagent model: built-ins untouched');
+  // The Claude side, the other way: a provider/model subagent is the alias it is the equivalent of, else left out.
+  const P = require('../src/build/profiles.ts');
+  assert.match(P.agentFile({ name: 'x', description: 'd', model: EQ.opus, prompt: 'p', tools: [] }, EQ), /\nmodel: opus\n/);
+  assert.doesNotMatch(P.agentFile({ name: 'x', description: 'd', model: 'openrouter/z/y', prompt: 'p', tools: [] }, EQ), /model:/);
+
+  // ---- read-only runs: opencode's own matcher (last match wins; ` *` at the end also matches the bare command) ----
+  const match = (input, pattern) => {
+    let e = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+    if (e.endsWith(' .*')) e = e.slice(0, -3) + '( .*)?';
+    return new RegExp('^' + e + '$', 's').test(input);
+  };
+  const decide = (rules, cmd) => { let out = 'ask'; for (const [p, how] of Object.entries(rules)) if (match(cmd, p)) out = how; return out; };
+  const ro = H.opencodeConfig({ tools: { allow: ['Bash(npm test:*)'], deny: [] }, subagents: [] }, { pa: 'node "/pa.js"', readOnly: true }).config.permission;
   assert.strictEqual(ro.edit, 'deny');
   const keys = Object.keys(ro.bash);
   assert.strictEqual(keys[0], '*', 'the catch-all comes first: the last matching pattern wins');
+  assert.strictEqual(keys[keys.length - 1], 'node "/pa.js" run *', 'the way home is last, so nothing overrides it');
   assert.strictEqual(ro.bash['*'], 'deny');
-  assert.strictEqual(ro.bash['node "/pa.js" run *'], 'allow', 'a read-only run can still report back');
-  assert.strictEqual(ro.bash['git log*'], 'allow');
+  for (const cmd of ['ls', 'ls -la src', 'pwd', 'tree -L 2', 'cat a.ts', 'head -n 5 a', 'wc -l a', 'stat a', 'file a', 'du -sh .', 'rg -n foo src', 'fd ts$', 'find . -name "*.ts"', 'jq .a x.json',
+    'sed -n 1,20p a.ts', 'which node', 'echo hi', 'node --version', 'git status', 'git status --short', 'git log --oneline -5', 'git diff HEAD~1', 'git show HEAD:a', 'git ls-files', 'git rev-parse HEAD',
+    'git blame a.ts', 'git grep -n foo', 'git config --get user.name', 'git branch', 'git branch -a', 'git remote -v', 'npm test -- --changed', 'node "/pa.js" run note "done > half"', 'node "/pa.js" run done --result x']) {
+    assert.strictEqual(decide(ro.bash, cmd), 'allow', `read-only run may: ${cmd}`);
+  }
+  for (const cmd of ['rm -rf x', 'touch a', 'mv a b', 'cp a b', 'mkdir d', 'awk 1 a', 'xargs rm', 'node -e 1', 'python3 x.py', 'sh -c ls', 'npm install', 'git commit -m x', 'git push', 'git checkout b', 'git reset --hard',
+    'git branch -D main', 'git branch new', 'git tag v1', 'git config user.name x', 'git remote add o u', 'git stash', 'git -c core.pager=x log', 'tee out',
+    'find . -exec rm {} ;', 'find -exec rm {} ;', 'find . -name x -delete', 'find . -execdir sh ;', 'find . -ok rm {} ;', 'find . -fprint out', 'fd -x rm', 'fd ts --exec rm', 'rg --pre ./x foo',
+    'sed -i s/a/b/ f', 'sed -n -i s/a/b/p f', "sed -n '1w out' f", "sed -n '1e rm -rf x' f", 'sed s/a/b/ f', 'git diff --output=x', 'git log --output=x', 'git grep -Ovim foo', 'git diff --ext-diff', 'sort -o a a', 'file -C -m x',
+    'cat a > b', 'echo x >> f', 'ls 2>/dev/null', 'git log > out']) {
+    assert.strictEqual(decide(ro.bash, cmd), 'deny', `read-only run may not: ${cmd}`);
+  }
+  for (const p of H.READ_ONLY_BASH) assert.ok(!/^(awk|xargs|node|python3?|sh|bash|make|npx) .*\*/.test(p), `nothing that runs code, version checks only: ${p}`);
 
   // ---- the command and env ----
   const l = H.launch(t, { promptPath: 'C:\\w\\build-7.PROMPT.md', config: { a: 1 }, effort: 'medium', variants: ['low', 'high'] });

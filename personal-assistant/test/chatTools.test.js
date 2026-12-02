@@ -101,6 +101,16 @@ async function main() {
     }
     assert.deepStrictEqual(T.ALL.map((t) => t.name).sort(), [...T.CHAT_READ_TOOL_NAMES, ...T.CHAT_ACTION_TOOL_NAMES].sort());
     for (const t of T.ALL) assert.strictEqual(t.inputSchema.additionalProperties, false, `${t.name}: closed schema`);
+    // Build's model options take what Build takes (harness.modelName): no Claude-only enum anywhere.
+    const props = (n) => T.ALL.find((t) => t.name === n).inputSchema.properties;
+    for (const [tool, field] of [['build_start', 'model'], ['session_start', 'model'], ['card_build_settings', 'model'], ['profile_set', 'model'], ['profile_set', 'subagent_model']]) {
+      const f = props(tool)[field];
+      assert.ok(f && !f.enum, `${tool}.${field}: no enum`);
+      assert.match(f.description, /provider\/model/, `${tool}.${field} says provider/model works`);
+    }
+    assert.match(props('build_start').model.description, /workhorse-bm/, 'the stack tiers are listed');
+    assert.ok(!props('profile_set').subagents.items.properties.model.enum);
+    assert.ok(!/one Claude Code agent|notional cost,/.test(JSON.stringify(T.ALL.map((t) => t.description))), 'no Claude-only wording');
 
     const chat = require('../src/chat');
     const s = chat.settingsJson();

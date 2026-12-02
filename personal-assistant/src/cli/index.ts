@@ -48,7 +48,7 @@ const HELP = `pa — your context layer
     pa dashboard                    the web page (the worker serves it too) at http://127.0.0.1:7300/
 
   Doing
-    pa do <id> [--repo p] [--model m] [--profile chore|feature|research|quick] [--effort low|medium|high|xhigh|max] [--second-opinion <profile>|off]  start one Build agent (one Claude Code agent) on a commitment; --second-opinion (research/report tasks) also runs it on that other read-only profile and fuses the two reports
+    pa do <id> [--repo p] [--model m] [--profile chore|feature|research|quick] [--effort low|medium|high|xhigh|max] [--second-opinion <profile>|off]  start one Build agent (Claude Code; opencode for a model-stack tier or provider/model) on a commitment; --second-opinion (research/report tasks) also runs it on that other read-only profile and fuses the two reports
     pa do --task "…" [--repo p] [--model haiku|sonnet|opus|fable]  …or on a task you word yourself
                      [--preview]  print the card the work would be offered as; start nothing
     pa done <id> [--dismiss|--reopen] close a commitment yourself

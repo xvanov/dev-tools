@@ -85,7 +85,7 @@ async function forCard(commitmentId: number | string): Promise<Json> {
     settings: { profile: r.profile, model: r.model, effort: r.effort, costCapUsd: r.costCapUsd, wallCapMin: r.wallCapMin, idleAfterS: r.idleAfterS, secondOpinion: o.secondOpinion || null },
     overrides: o,
     options: {
-      models: MODELS, efforts: P().EFFORTS, profiles: profiles.map((x: Json) => ({ name: x.name, description: x.description, model: x.model, effort: x.effort })), defaults: d,
+      models: await require('./harness.ts').modelChoices(), efforts: P().EFFORTS, profiles: profiles.map((x: Json) => ({ name: x.name, description: x.description, model: x.model, effort: x.effort })), defaults: d,
       secondOpinion: { eligible: report, profiles: report ? profiles.filter((x: Json) => P().readOnly(x) && x.name !== r.profile).map((x: Json) => ({ name: x.name, description: x.description, model: x.model })) : [] },
     },
   };
@@ -306,7 +306,9 @@ ${renderPrompt(r.prompt, vars)}
       mcpFile = path.join(config.worktreesRoot, `build-${run.id}.mcp.json`);
       fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: mcp }), 'utf8');
     }
-    const extra = P().launchFlags(r, { mcpFile, pa: paCommand() });
+    const crossModel = String(r.subagentModel || '').includes('/') || r.subagents.some((x: Json) => String(x.model || '').includes('/'));
+    const extra = P().launchFlags(r, { mcpFile, pa: paCommand(), equivalents: resolved.harness === 'claude' && crossModel ? await H.equivalents() : null });
+    if (resolved.harness === 'claude') for (const note of extra.notes) log.warn('build run on Claude Code', { run: run.id, note });
     if (resolved.harness === 'claude') await writeSubagents(cwd, extra.files, isRepo);
     try {
       require('../dispatch/trust.ts').ensureTrusted(config.worktreesRoot);
@@ -321,7 +323,7 @@ ${renderPrompt(r.prompt, vars)}
     if (resolved.harness === 'opencode') {
       // opencode (D36): the profile's rules, MCP servers and subagents in its config; effort and output cap as the
       // steer termhub's plugin applies; the session id is opencode's own, found by the run's folder (harness.readRun).
-      const oc = H.opencodeConfig(r, { mcp, pa: paCommand(), readOnly: P().readOnly(r) });
+      const oc = H.opencodeConfig(r, { mcp, pa: paCommand(), readOnly: P().readOnly(r), equivalents: await H.equivalents() });
       for (const note of oc.notes) log.warn('build run on opencode', { run: run.id, note });
       const l = H.launch(resolved, { promptPath, config: oc.config, effort: r.effort, variants: resolved.variants });
       command = l.command;

@@ -206,8 +206,16 @@ const viewOf = (n, over = {}) => ({ totals: { calls: n }, agents: [{ id: 'main',
     const s = await board.status(Date.now());
     assert.strictEqual(s.running, 1, 'only the run that is working');
     assert.strictEqual(s.needs_you, 2, 'an open question and an idle run');
-    assert.ok(Math.abs(s.spend_usd - 3.73) < 0.011, `spend today is the runs started today: ${s.spend_usd}`);
+    assert.ok(Math.abs(s.spend_notional_usd - 3.73) < 0.011, `notional spend today is the Claude runs started today: ${s.spend_notional_usd}`);
+    assert.strictEqual(s.spend_real_usd, 0, 'no opencode run, no real spend');
+    assert.ok(!('spend_usd' in s), 'never one sum of real and notional dollars');
     assert.strictEqual(typeof s.pa_spend_usd, 'number');
+    // An opencode run's real cost stays out of the notional meter.
+    const oc = await repo.buildRuns.insert({ task: 'oc', model: 'openrouter/deepseek/x', costCapUsd: 5, wallCapMin: 120 });
+    await repo.buildRuns.update(oc.id, { state: 'done', cost_usd: 0.42 });
+    board.resetStatus();
+    const s2 = await board.status(Date.now());
+    assert.deepStrictEqual([s2.spend_real_usd, Math.round(s2.spend_notional_usd * 100) / 100], [0.42, 3.73]);
     // Cached: a change is not seen inside the TTL, and is after it.
     await repo.buildRuns.update(idle.id, { state: 'done' });
     assert.strictEqual((await board.status(Date.now())).needs_you, 2);
