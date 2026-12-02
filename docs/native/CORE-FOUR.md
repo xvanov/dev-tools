@@ -1,0 +1,91 @@
+# Core four in Jarvis (plan H)
+
+Status: in progress, 2026-12-01. Source: the `ia3-1` lesson repo ("Agentic Engineering Primitives", IndyDevDan,
+cloned at `~/ia3-1`, `harness_engineering/core-four/`), a Pi extension that exposes an agent's **core four**:
+context, model, prompt, tools. Builds on BUILD-ENRICHMENT.md (A–G), which already made each Build agent a
+configured core four (profiles). Decision D34 in PLAN.md.
+
+## The idea
+
+Every coding agent is context + model + prompt + tools. Jarvis already **configures** all four before a
+Build run (profiles: model, effort, prompt appended to `agent-prompt.md`, MCP set and allow/deny rules).
+It does not **show** what actually reached the model, and in Run it can only read the model. ia3-1's
+point is that the four must be visible as they really are, live, with numbers, not as the settings we
+asked for.
+
+ia3-1's own split matches ours:
+
+- **in-loop agent** (a human drives it) = **Run**: a termhub terminal running Claude Code. Here we both
+  observe and **control** the four.
+- **out-loop agent** (runs on its own, human near the loop) = **Build**: one agent per task. Here we
+  **observe**; control stays where it is (the profile, before the run starts).
+
+## Concept by concept
+
+| ia3-1 | What it does | Jarvis before | Taken? |
+|---|---|---|---|
+| `/context` | the active, compaction-aware conversation; per reply: in/out/cache tokens, cost, running total; header with context fill % | `src/build/track.ts`: totals per agent (main, each subagent), cost, tool calls. No context fill, no per-turn line, no compaction marker. Run: nothing | **Yes**: per-turn usage, context fill (last request's input + cache tokens against the window), compactions, for both Run and Build |
+| `/system-prompt` | the effective system prompt, verbatim, with size | Only the part Jarvis appends (`agent-prompt.md` + profile text). Claude Code builds the rest and does not expose it | **Yes, verbatim**, through the capture proxy (below) |
+| `/tools` | every wired tool, rendered as TypeScript declarations | Tool *calls* from the transcript; the allow/deny rules we set. Not the list the model was offered | **Yes**: the exact tool list from the request, rendered as TypeScript declarations, with which ones were used |
+| `/model-stack` | models as **tiers** (perf, $ in/out, context), alias instead of brand; switch by alias | Profiles pick `haiku/sonnet/opus/fable` + effort; termhub read the model (badge since removed) | **Partly**: the Run model picker shows each model with its price and context window. No OpenRouter stack: Build and Run are Claude Code on the subscription |
+| footer | `tier  TPS \| cost \| [###---] ctx%` always visible | model badge in the termhub sidebar | **Yes**: a footer under the active Claude terminal: model, effort, ctx %, cost, tokens/s, compactions |
+| auto-dump on `agent_end` / shutdown | writes context.md, model.md, system-prompt.md, tools.md | end of run copies transcripts + summary.json to `<data>/build-runs/run-<id>/` | **Yes**: the run folder also gets the four (`core-four/`), which also feeds the profile eval (F) |
+| `core_four` tool | the agent writes its own four to disk | — | No: an agent reading its own system prompt buys nothing here; the four are on disk per run already |
+| in-loop vs out-loop | `just agent-in-loop` / `agent-out-loop` | Run / Build | Same split, used to decide where control lives |
+| `/commands`, `/install` `/prime` `/explain` skills | discovery and onboarding | `pa` verbs, AGENT.md | No |
+
+What Jarvis has that ia3-1 does not, and keeps: cost and wall-clock caps, profiles, the subscription limit
+meters, profile eval (F), second opinion (G), the decision queue (D). These are the "control" side for Build.
+
+## How we see the real prompt and tools: the capture proxy
+
+Claude Code does not expose its system prompt or tool list, but it honours `ANTHROPIC_BASE_URL`, and it
+keeps a path prefix on that URL. Verified 2026-12-01 on claude 2.1.334 with the subscription login: a
+pass-through proxy at `http://127.0.0.1:<port>/cf/<session>` saw `POST /cf/<session>/v1/messages` with the
+model, the system prompt (three blocks, ~10 KB) and all tools, and the reply came back normally.
+
+- Hosted by termhub's `sessiond` (the persistent tier, so a front swap does not break it; if sessiond dies
+  the terminals die with it anyway). Each Claude session started by termhub gets
+  `ANTHROPIC_BASE_URL=http://127.0.0.1:<sessiond port>/cf/<session id>`.
+- **Pass-through only.** Requests go upstream byte for byte (bar `host` and `accept-encoding`, so the
+  reply is plain SSE we can read usage from). It never changes a request: control goes through Claude
+  Code's own commands, so what you see is what the model got.
+- Keeps per session: the latest system prompt and tool list (deduplicated by hash, with when each changed),
+  and per request: time, model, message count, token usage, time to first token, output tokens/s. Not the
+  messages (the transcript has them; storing every request would grow with the square of the length).
+- Off switch: `TERMHUB_CORE_FOUR=off` (no env injected, no proxy route). If the proxy cannot reach
+  upstream it answers 502 and Claude Code retries, as for any network error.
+
+## Control in Run
+
+Claude Code's own `/model` and `/effort` also save the choice as the default for **every new
+session** (verified on 2.1.334: both write `~/.claude/settings.json`, `model` and
+`modelSettings.<model>.effortLevel`). So termhub never types them. What it does:
+
+- **compact**: types `/compact [focus]`, only while the agent is waiting on you (termhub's idle hub says
+  so), so it never lands mid-turn. It saves nothing.
+- **model, effort, permission mode, appended prompt, tool set** (`--tools` built-ins, `--disallowedTools`
+  rules): restart. termhub closes the terminal and starts Claude Code again with the changed flags and
+  `--resume <session>`, keeping every other flag (MCP config, settings file) and dropping the
+  first-message prompt. Flags do not touch the saved defaults. An appended prompt goes in a file
+  (`--append-system-prompt-file`) with `--system-prompt-snapshot off`: the CLI otherwise reuses the
+  prompt it recorded on the first request, verbatim, on every resume. The capture shows whether the
+  change landed (verified: effort and an appended prompt both reached the next request).
+- A Build run's terminal is view-only in Run (the relaunch route answers 409 without `force`): Build
+  tracks the session by id and its settings belong to its profile.
+
+## Observe in Build
+
+Each run card on the Build board has a **core four** section, read from the run's termhub when opened:
+model, effort and thinking as sent, request count and speed, context fill and compactions, what fills
+the window, the offered tools (used ones marked), the system prompt verbatim and the tools as
+TypeScript. When a run ends, its folder `<data>/build-runs/run-<id>/core-four/` gets `context.md`,
+`model.md`, `system-prompt.md`, `tools.md` and `capture.json` (ia3-1's auto-dump), so the four outlive
+termhub's 30 days and are there for the profile eval (F).
+
+## Steps
+
+- [ ] H1–H3 (termhub). The capture proxy in sessiond, the transcript tally, the footer and the panel
+  (Context, Model, Prompt, Tools), and the Run controls (compact live; restart-and-resume for the rest).
+- [ ] H4 (Build). Compactions in `track.ts`, the core-four section on the run card
+  (`GET /api/build/:id/core-four`), the end-of-run `core-four/` snapshot.

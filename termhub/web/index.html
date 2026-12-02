@@ -96,6 +96,10 @@
         </button>
       </div>
 
+      <!-- Core four footer (web/coreFour.js, lib/coreFour.ts): model · context fill · cost · speed of
+           the active Claude terminal. Click for the panel: context, model, prompt, tools. -->
+      <button id="cf-footer" class="cf-footer hidden" type="button"></button>
+
       <!-- Voice strip. Sits directly above the key bar: it's what you glance at
            to confirm the mic is live and your words are landing. Hidden entirely
            until voice is in play, so it costs nothing for anyone not using it. -->
@@ -206,6 +210,23 @@
     </div>
   </div>
 
+  <!-- Core four panel (web/coreFour.js). -->
+  <div id="cf-backdrop" class="hidden">
+    <div id="cf-sheet" role="dialog" aria-labelledby="cf-title">
+      <div class="cf-head">
+        <strong id="cf-title">Core four</strong>
+        <button id="cf-close" class="copy-x" title="Close">&#10005;</button>
+      </div>
+      <div class="cf-tabs">
+        <button class="copy-seg active" data-cf-tab="context">Context</button>
+        <button class="copy-seg" data-cf-tab="model">Model</button>
+        <button class="copy-seg" data-cf-tab="prompt">Prompt</button>
+        <button class="copy-seg" data-cf-tab="tools">Tools</button>
+      </div>
+      <div id="cf-body"></div>
+    </div>
+  </div>
+
   <!-- New terminal / Claude Code dialog -->
   <div id="dialog-backdrop" class="hidden">
     <div id="dialog">
@@ -260,5 +281,6 @@
   <script src="/voiceCapture.js"></script>
   <script src="/app.js"></script>
   <script src="/keys.js"></script>
+  <script src="/coreFour.js"></script>
 </body>
 </html>

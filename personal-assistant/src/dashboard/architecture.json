@@ -1477,7 +1477,8 @@
         "Data dir": "%LOCALAPPDATA%\\termhub on Windows, ~/.local/termhub on Linux",
         "Updates": "git pull --ff-only and restart the front only; sessions survive in sessiond",
         "Passkey gate (plan 7.1)": "Off unless PA_PASSKEYS=on in the front's environment. On: a remote request to /api/* or /ws/* (not /api/health, /api/version or /pa/*) must carry a live passkey session; the front holds no passkeys and asks the PA dashboard's GET /api/auth/check with the browser's Cookie (answers cached 10 s), so there is one sign-in at /pa/login. A request straight from this machine (loopback peer, no X-Forwarded-For or Tailscale-* header) is never refused; a PA that does not answer refuses remote requests with 503.",
-        "Keys (secrets)": "Run tab > Keys (web/keys.js, lib/secretsApi.ts). Values only in `pass` (~/.password-store/termhub/<NAME>.gpg); the spec (names, descriptions, readers, allowed requesters) in ~/.config/termhub/secrets.json; changes logged by name and time to ~/.config/termhub/secrets-audit.log. A remote caller needs PA_PASSKEYS=on, a registered passkey and a signed-in session; this machine (loopback) always may. lib/secrets-cli.ts is the agents' and terminal's way in; its popup (lib/secretsPopup.ts) listens on 127.0.0.1:7040 only (TERMHUB_SECRETS_PORT)."
+        "Keys (secrets)": "Run tab > Keys (web/keys.js, lib/secretsApi.ts). Values only in `pass` (~/.password-store/termhub/<NAME>.gpg); the spec (names, descriptions, readers, allowed requesters) in ~/.config/termhub/secrets.json; changes logged by name and time to ~/.config/termhub/secrets-audit.log. A remote caller needs PA_PASSKEYS=on, a registered passkey and a signed-in session; this machine (loopback) always may. lib/secrets-cli.ts is the agents' and terminal's way in; its popup (lib/secretsPopup.ts) listens on 127.0.0.1:7040 only (TERMHUB_SECRETS_PORT).",
+        "Core four (D34)": "Run: a footer under the active Claude terminal (model, context fill, cost, tokens/s) and a panel with Context, Model, Prompt and Tools tabs (web/coreFour.js), fed by sessiond (see sessiond, Core four). Controls: /compact typed live while the agent waits; model, effort, permission mode, appended prompt and tool set by restart-and-resume, never the CLI's /model or /effort (they rewrite the default for every new session)."
       },
       "code": [
         "termhub/front.ts",
@@ -1493,7 +1494,8 @@
         "termhub/test/launch.test.js",
         "termhub/lib/secrets.ts",
         "termhub/lib/secretsApi.ts",
-        "termhub/web/keys.js"
+        "termhub/web/keys.js",
+        "termhub/web/coreFour.js"
       ]
     },
     {
@@ -1517,13 +1519,27 @@
         ],
         "Restore": "a claude session re-opens as `claude --resume <uuid>` in its old cwd (the id termhub pinned with --session-id)",
         "Restart": "restarting sessiond adopts the terminals ptyd still has (same id). It does not restart ptyd. Do it on purpose. A sessiond process from before the node-pty retirement that is not yet on ptyd ends its terminals once",
-        "Live state (plan E3)": "the idle hub classifies every agent session once a second (working, waiting on you, limited); each change and each exit goes out as a `session-state` message on the page-wide /ws/voice feed, and Run redraws its sidebar on it instead of waiting for its 2 s poll"
+        "Live state (plan E3)": "the idle hub classifies every agent session once a second (working, waiting on you, limited); each change and each exit goes out as a `session-state` message on the page-wide /ws/voice feed, and Run redraws its sidebar on it instead of waiting for its 2 s poll",
+        "Core four (CORE-FOUR.md, D34)": "Every claude session termhub starts gets ANTHROPIC_BASE_URL=http://127.0.0.1:7010/cf/<session id>: sessiond forwards its API calls unchanged (accept-encoding dropped so the SSE reply is readable) and keeps per session the system prompt and tool list exactly as sent (one variant per distinct pair: main agent, subagents, side calls) and per request model, effort, usage, time to first token and tokens/s, in <termhub data>/core-four/<id>.json (30 days). GET /api/sessions/:id/core-four adds the transcript read incrementally (context fill, per-reply usage and cost, compactions, tools used). POST .../core-four/relaunch restarts the CLI with a changed model, effort, permission mode, appended prompt (--append-system-prompt-file, --system-prompt-snapshot off) or tool set and --resume the same conversation; a Build run is refused without force. TERMHUB_CORE_FOUR=off stops the injection."
       },
       "code": [
         "termhub/sessiond.ts",
         "termhub/lib/session.ts",
         "termhub/lib/restore.ts",
-        "termhub/lib/idleHub.ts"
+        "termhub/lib/idleHub.ts",
+        "termhub/lib/coreFour.ts"
+      ],
+      "env": [
+        {
+          "name": "TERMHUB_CORE_FOUR",
+          "default": "on",
+          "what": "off: claude sessions are not pointed at the capture proxy"
+        },
+        {
+          "name": "TERMHUB_CF_UPSTREAM",
+          "default": "https://api.anthropic.com",
+          "what": "where the capture proxy forwards; sessiond's own ANTHROPIC_BASE_URL comes first when set"
+        }
       ]
     },
     {

@@ -9,6 +9,10 @@ const path = require('path');
 const crypto = require('crypto');
 const { defaultShell, shellArgs } = require('./shell.ts');
 const { resolveTranscript, readLastModel, formatModelName } = require('./claudeModel.ts');
+const coreFour = require('./coreFour.ts');
+
+/** JSON read or built key by key (lib/types.ts). */
+type Json = import('./types.ts').Json;
 const cursorModel = require('./cursorModel.ts');
 const opencodeModel = require('./opencodeModel.ts');
 const opencodeApi = require('./opencodeApi.ts');
@@ -166,6 +170,8 @@ class Session {
   declare _opencodeBusy: any;
   declare _opencodePortPromise: any;
   declare _modelCache: any;
+  declare _cfTally: any;
+  declare coreFourCapture: boolean;
   declare cols: any;
   declare rows: any;
   declare title: any;
@@ -297,6 +303,8 @@ class Session {
       }
     }
     this._modelCache = { file: null, mtimeMs: -1, model: null, modelLabel: null };
+    this._cfTally = null;
+    this.coreFourCapture = false;
 
     this.cols = cols || 80;
     this.rows = rows || 24;
@@ -373,12 +381,19 @@ class Session {
     const launch = shellArgs(this.shell, { noRc: this.noRc });
     this.rcSkipped = launch.rcSkipped;
     const spec = this.envSpec || {};
+    // Core four (lib/coreFour.ts): a claude session's API calls go through sessiond's
+    // pass-through proxy so the panel can show the exact prompt and tools. Added at
+    // spawn, not stored in envSpec: a restore gets a new id, so it is recomputed. A
+    // caller that sets its own ANTHROPIC_BASE_URL keeps it.
+    const cfUrl = this.kind === 'claude' ? coreFour.baseUrlFor(this.id) : null;
+    const env = cfUrl && !(spec.env && spec.env.ANTHROPIC_BASE_URL) ? { ...(spec.env || {}), ANTHROPIC_BASE_URL: cfUrl } : spec.env || {};
+    this.coreFourCapture = env.ANTHROPIC_BASE_URL === cfUrl && !!cfUrl;
     this.pty = new RemotePty({
       id: this.id,
       create: {
         cwd: this.cwd, shell: this.shell, cols: this.cols, rows: this.rows, title: this.title,
         noRc: this.noRc, links: this.links,
-        ...(this.envSpec ? { env: spec.env || {}, unsetEnv: spec.unset || [] } : {}),
+        ...(this.envSpec || this.coreFourCapture ? { env, unsetEnv: spec.unset || [] } : {}),
       },
     });
     this.alive = true;
@@ -622,6 +637,38 @@ class Session {
       this._modelCache = { file, mtimeMs, model: raw, modelLabel: formatModelName(raw) };
     }
     return { model: this._modelCache.model, modelLabel: this._modelCache.modelLabel };
+  }
+
+  // The core four (lib/coreFour.ts): the transcript tally (read incrementally, so
+  // the 2 s sidebar poll costs only what was appended) and the proxy's capture.
+  coreFour(): Json | null {
+    if (this.kind !== 'claude' && this.kind !== 'shell') return null;
+    const file = this.transcriptFile();
+    this._cfTally = coreFour.readTally(this._cfTally, file);
+    const transcript = file ? coreFour.tallyView(this._cfTally) : null;
+    const capture = coreFour.captureView(this.id);
+    if (!transcript && !capture) return null;
+    return { id: this.id, kind: this.kind, command: this.command, agentSessionId: this.agentSessionId, capturing: this.coreFourCapture, transcript, capture };
+  }
+
+  // One line's worth for the footer under the terminal: model, context fill, cost, speed.
+  coreSummary(): Json | null {
+    if (this.kind !== 'claude') return null;
+    const c = this.coreFour();
+    if (!c) return null;
+    const t = c.transcript || {};
+    const last = c.capture?.last || null;
+    return {
+      model: t.model || last?.model || null,
+      effort: last?.effort || null,
+      ctxTokens: t.context?.tokens ?? null,
+      ctxWindow: t.context?.window ?? null,
+      ctxPct: t.context?.pct ?? null,
+      costUsd: t.totals?.cost_usd ?? null,
+      tps: c.capture?.tps ?? null,
+      compactions: (t.compactions || []).length,
+      capturing: c.capturing,
+    };
   }
 
   _cursorModel() {
@@ -876,6 +923,7 @@ class Session {
       // than re-derived in the browser from `kind`, where it would drift.
       canSpeak: this.canSpeak(),
       ...this.currentModel(), // { model, modelLabel } — null/null for a plain shell
+      core: this.coreSummary(), // the core-four footer line (lib/coreFour.ts); null unless claude
     };
   }
 

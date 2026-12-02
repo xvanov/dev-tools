@@ -34,6 +34,16 @@ other machines to maintain.
   supervisor (`sessiond`), separate from the swappable web/proxy tier (`front`). Close your
   phone and reopen later, *or* deploy a new version with `update.ps1`, and your sessions keep
   running; the browser auto-reconnects and replays scrollback either way.
+- **Core four** — under a Claude terminal, one footer line: model, context fill, cost so far, tokens/s
+  (after ia3-1's core-four; design in `docs/native/CORE-FOUR.md`). Click it for the panel: **Context**
+  (fill, per-reply tokens and cost, compactions, what fills the window), **Model**, **Prompt** (the system
+  prompt exactly as sent) and **Tools** (the offered tools as TypeScript declarations, the used ones
+  marked). The prompt and tools come from a pass-through proxy in `sessiond`: a Claude session termhub
+  starts gets `ANTHROPIC_BASE_URL=http://127.0.0.1:<sessiond port>/cf/<session id>`. Changing the model,
+  effort, permission mode, an appended prompt or the tool set restarts Claude Code with new flags and
+  resumes the same conversation (its own `/model` and `/effort` would also change your default for
+  every new session); `/compact` is typed live while the agent waits on you. A Build run's terminal is
+  view-only. `TERMHUB_CORE_FOUR=off` turns the proxy off.
 - **Keys** — Run tab > **Keys**: API keys and account passwords for the stack, saved into `pass`
   (the Linux password store, one GPG-encrypted file each under `~/.password-store/termhub/`).
   The page shows names and whether each is saved, never a value. From another device it needs
@@ -554,6 +564,8 @@ All optional environment variables:
 | `TERMHUB_FRONT` | `node` | The front's runtime: `node` (`node front.js`) or `jarvisd` (the same front under the pinned Bun, `bun ../jarvisd/src/main.ts front`). Also read from `termhub/.env` or the repo's `.env`; the update scripts honour it. `node lib/launch.js` shows the plan |
 | `TERMHUB_PTYD` | unset (means ptyd) | `1` or unset: sessiond keeps its PTYs in ptyd. `0` is an error (node-pty was retired). Also read from `termhub/.env` or the repo's `.env`. `node lib/ptyHost.js` prints the decision |
 | `TERMHUB_BIND` | auto | Front bind address. Auto-detects the Tailscale IP (`tailscale ip -4`, else a 100.64.0.0/10 interface), falling back to `127.0.0.1`. On Windows the installer pins it to `127.0.0.1` (Tailscale Serve does the exposure). `sessiond` always binds loopback regardless. |
+| `TERMHUB_CORE_FOUR` | on | `off`: Claude sessions are not pointed at the core-four capture proxy (`lib/coreFour.ts`); the footer and Context tab still work from the transcript |
+| `TERMHUB_CF_UPSTREAM` | `ANTHROPIC_BASE_URL`, else `https://api.anthropic.com` | Where the capture proxy forwards to |
 | `TERMHUB_MACHINE` | hostname | Name shown in the UI |
 | `TERMHUB_SHELL` | `$SHELL` / `pwsh`→`powershell` | Shell to spawn |
 | `TERMHUB_SCROLLBACK_LINES` | `5000` | Scrollback rows kept in each session's server-side screen copy (what a reconnecting browser is sent) |
@@ -596,6 +608,8 @@ On Linux set these with `systemctl --user edit termhub`; on Windows via `setx` +
 | `lib/exec.js` | `POST /api/exec`: runs one argv (no shell) with a cwd, timeout and output cap and returns `{code, stdout, stderr}` — how the personal assistant makes another machine do something without typing at a shell |
 | `lib/sessionEnv.js` | `POST /api/sessions {env?, unsetEnv?}`: variables set/removed on top of termhub's own environment for that session (and kept for its restore), answered with `envApplied: true` — how the personal assistant starts a run that may not push without push credentials |
 | `lib/sessionLinks.js` | `POST /api/sessions {links?}` / `PATCH {links?}`: the card, PA run, factory job, step, story and PR a session belongs to (ids only; anything else dropped, never a refusal), kept for its restore, returned in `GET /api/sessions` and shown as links in the sidebar; `/api/info` `features` has `session-links` |
+| `lib/coreFour.ts` | The core four of a Claude session: the transcript read incrementally (context fill, per-reply usage and cost, compactions, tools used), the `/cf/<id>` pass-through proxy that records each request's system prompt, tools, model, effort, usage and speed (kept in `<data dir>/core-four/<id>.json`, 30 days), tools rendered as TypeScript, and the restart-with-new-flags command |
+| `web/coreFour.js` | The core-four footer and panel |
 | `lib/resources.js` | `GET /api/resources`: this machine's RAM (total minus available), swap, the disk under the home directory and NVIDIA GPU memory (`nvidia-smi`, cached 15 s), with the `warn`/`danger` levels the sidebar's resource strip turns amber/red at; a part that can't be read is `null` and left out |
 | `lib/shell.js` | The session shell: `defaultShell()`, and `shellArgs(shell, {noRc})` — `POST /api/sessions {noRc: true}` starts it without rc/profile files (bash `--norc --noprofile`, zsh `-f`, fish `--no-config`, pwsh/powershell `-NoProfile`, sh/dash with `ENV` removed, cmd `/D`) so they can't re-export what `unsetEnv` removed; answered with `rcSkipped: true\|false` (false for a shell it doesn't know, which then starts normally) and kept for the session's restore |
 | `lib/requestGuard.js` | The browser guard on every `/api/*`, `/pa/*` and `/ws/*` request, on both tiers: `Host` must name this machine (DNS rebinding), no foreign `Origin` (CSRF, websocket hijacking), and a state-changing request needs `X-Termhub: 1` and a non-form Content-Type (`/api/exec`: JSON only) |

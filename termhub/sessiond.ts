@@ -49,6 +49,7 @@ const { parseEnvSpec } = require('./lib/sessionEnv.ts');
 const { parseNoRc } = require('./lib/shell.ts');
 const ptydClient = require('./lib/ptydClient.ts');
 const resources = require('./lib/resources.ts');
+const coreFour = require('./lib/coreFour.ts');
 
 // A pasted/dropped image, base64-inflated in transit — cap comfortably above a
 // full-screen screenshot (a few MB as PNG) while still bounding memory use.
@@ -216,6 +217,9 @@ async function adoptPtydSessions(sessions: any) {
 
 function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSIOND_PORT }: { entry?: any; port?: any } = {}) {
   const sessions = new Map();
+  // Claude sessions started from here send their API calls through this port's /cf/<id>
+  // (lib/coreFour.ts), so the core-four panel can show the exact prompt and tools.
+  coreFour.setPort(Number(serverPort) || null);
 
   // Measures how long each agent session sits waiting on the human, logs it,
   // and pushes to the phone when it drags. Lives here, not in the front, because
@@ -278,6 +282,11 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
     // The front forwards Host, Origin and X-Termhub verbatim, so a proxied
     // request is judged identically; this copy is what protects sessiond's own
     // loopback port, which a browser on this machine can reach directly.
+    // The core-four capture proxy (lib/coreFour.ts): a claude session's own API
+    // traffic, streamed through unchanged. Before the guard: the caller is the
+    // CLI, not a browser, and nothing here is under /api/.
+    if (pathname.startsWith('/cf/') && coreFour.handleProxy(req, res, pathname, url.search, (id: string) => sessions.has(id))) return;
+
     const refused = checkRequest(req, pathname);
     if (refused) {
       sendJson(res, refused.status, { error: refused.error });
@@ -394,6 +403,61 @@ function createSessiond({ entry = 'sessiond', port: serverPort = DEFAULT_SESSION
         const body = await readBody(req).catch(() => ({}));
         const { status, payload } = applyInput(session, body);
         return sendJson(res, status, payload);
+      }
+
+      // The core four of a session (lib/coreFour.ts): context, model, prompt, tools.
+      // `?variant=<hash>` returns one captured prompt + tool list in full. A closed
+      // session still answers from its saved capture, so Build can read a finished run.
+      const cfMatch = /^\/api\/sessions\/([^/]+)\/core-four$/.exec(pathname);
+      if (req.method === 'GET' && cfMatch) {
+        const id = decodeURIComponent(cfMatch[1]!);
+        const variant = url.searchParams.get('variant');
+        if (variant) {
+          const v = coreFour.variantDetail(id, variant);
+          return v ? sendJson(res, 200, v) : sendJson(res, 404, { error: 'no such capture' });
+        }
+        const session = sessions.get(id);
+        const view = session ? session.coreFour() : null;
+        if (view) return sendJson(res, 200, view);
+        const capture = coreFour.captureView(id);
+        return capture ? sendJson(res, 200, { id, capture, transcript: null, live: false }) : sendJson(res, 404, { error: 'no core-four data for this session' });
+      }
+
+      // Core four, control (lib/coreFour.ts parseRelaunch/relaunchCommand): restart a
+      // claude session with a changed model, effort, permission mode, appended prompt
+      // or tool set, resuming the same conversation. The old terminal is closed first
+      // (two CLIs must never write one transcript); the new one takes its place in the
+      // archive. A Build run's terminal is refused unless `force`: Build tracks it by id,
+      // and its settings belong to its profile.
+      const relaunchMatch = /^\/api\/sessions\/([^/]+)\/core-four\/relaunch$/.exec(pathname);
+      if (req.method === 'POST' && relaunchMatch) {
+        const oldId = decodeURIComponent(relaunchMatch[1]!);
+        const old = sessions.get(oldId);
+        if (!old) return sendJson(res, 404, { error: 'no such session' });
+        if (old.kind !== 'claude' || !old.agentSessionId) return sendJson(res, 400, { error: 'only a claude session termhub started can be restarted with new settings' });
+        const body = await readBody(req).catch(() => ({}));
+        if (/^build-/.test(String(old.links?.external || '')) && body.force !== true) {
+          return sendJson(res, 409, { error: 'this is a Build run: change its profile instead (or send force)' });
+        }
+        const parsed = coreFour.parseRelaunch(body);
+        if (parsed.error) return sendJson(res, 400, { error: parsed.error });
+        let promptFile = null;
+        if (parsed.change.appendPrompt) {
+          promptFile = coreFour.writeAppendPrompt(old.agentSessionId, parsed.change.appendPrompt);
+          if (!promptFile) return sendJson(res, 500, { error: 'could not write the appended prompt' });
+        }
+        const command = coreFour.relaunchCommand(old.command, old.agentSessionId, parsed.change, promptFile);
+        archive.remove(oldId);
+        sessions.delete(oldId);
+        await old.kill();
+        const session = new Session({
+          cwd: old.cwd, command, title: old.title, cols: old.cols, rows: old.rows,
+          agentSessionId: old.agentSessionId, envSpec: old.envSpec, links: old.links, noRc: old.noRc,
+        });
+        trackSession(session);
+        sessions.set(session.id, session);
+        archive.upsert(session.archiveEntry());
+        return sendJson(res, 201, { ...session.info(), replaced: oldId, command });
       }
 
       // Re-open a session archived from a previous run (e.g. before a reboot).
