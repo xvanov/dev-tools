@@ -157,7 +157,7 @@ which the plugin covers. Decision (D36): opencode is the multi-provider harness 
   (`GET /api/build/:id/core-four`), the end-of-run `core-four/` snapshot.
 - [x] H5 (opencode + model stack) (4ac8013). The opencode plugin (prompt capture, steer), the opencode core-four
   view and live controls, the model stack and its New terminal presets.
-- [ ] H6 (ia3-1 parity in Run). OpenRouter key, ia3-1's stack with default tier, thinking and output caps, own
+- [x] H6 (ia3-1 parity in Run) (ec61fc1). OpenRouter key, ia3-1's stack with default tier, thinking and output caps, own
   system prompt, the four as markdown (panel, plugin `core_four` tool), tier footer with TPS.
-- [ ] H7 (Build on opencode). Runs on an opencode model or tier: launch with the profile as opencode config,
+- [x] H7 (Build on opencode) (0f8dcba). Runs on an opencode model or tier: launch with the profile as opencode config,
   tracking from opencode's store with real cost, the four in the run folder.
