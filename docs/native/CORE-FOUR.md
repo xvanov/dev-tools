@@ -126,5 +126,5 @@ in Run (what is installed and integrated); revisit Pi if Build gets a multi-prov
   (Context, Model, Prompt, Tools), and the Run controls (compact live; restart-and-resume for the rest).
 - [x] H4 (Build) (e87df04). Compactions in `track.ts`, the core-four section on the run card
   (`GET /api/build/:id/core-four`), the end-of-run `core-four/` snapshot.
-- [ ] H5 (opencode + model stack). The opencode plugin (prompt capture, steer), the opencode core-four
+- [x] H5 (opencode + model stack) (4ac8013). The opencode plugin (prompt capture, steer), the opencode core-four
   view and live controls, the model stack and its New terminal presets.
