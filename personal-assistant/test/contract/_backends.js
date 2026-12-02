@@ -9,7 +9,7 @@
 // PA_TEST_PG_URL names (any database on it, e.g. .../postgres), created from
 // the template `pa_test_template` when it exists (it holds the
 // superuser-only extensions, vector and pg_trgm, so a role with CREATEDB is
-// enough; scripts/README.md), migrated with src/db/migrate.js, dropped after.
+// enough; scripts/README.md), migrated with src/db/migrate.ts, dropped after.
 // Without PA_TEST_PG_URL it tries the work stack's local server
 // (127.0.0.1:5433) and SKIPS when that is not reachable or refuses; with it,
 // any failure is a failure (CI sets it). Only pa_test_* names are created or

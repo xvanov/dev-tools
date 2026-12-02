@@ -91,7 +91,7 @@ if ($wsl) {
 
 Write-Host "==> applying migrations"
 Push-Location $root
-& $node 'src/db/migrate.js'
+& $node 'src/db/migrate.ts'
 Pop-Location
 
 # --- the worker --------------------------------------------------------------

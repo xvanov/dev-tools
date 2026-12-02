@@ -394,7 +394,7 @@ if (-not $pf) {
     $newKey = -not $pf.sqliteKey
     if ($DryRun) {
       if ($newKey) { Would "generate PA_SQLITE_KEY (32 random bytes) and store it in the vault: pa secret set PA_SQLITE_KEY, piped, never printed" }
-      Would "create the encrypted store at $($pf.sqlitePath) (PA_DB=sqlite node src\db\migrate.js)"
+      Would "create the encrypted store at $($pf.sqlitePath) (PA_DB=sqlite node src\db\migrate.ts)"
     } else {
       $vars = @{ PA_DB = 'sqlite' }
       $key = $null
@@ -405,7 +405,7 @@ if (-not $pf) {
         $vars['PA_SQLITE_KEY'] = $key
       }
       Say "creating the store at $($pf.sqlitePath)"
-      $code = Invoke-Run -Exe $script:NodeExe -Arguments @('src\db\migrate.js') -Cwd $PaDir -Vars $vars
+      $code = Invoke-Run -Exe $script:NodeExe -Arguments @('src\db\migrate.ts') -Cwd $PaDir -Vars $vars
       $made = Test-Path $pf.sqlitePath
       if ($code -eq 0 -and $made -and $newKey) {
         # After the store exists: `pa secret set` records the set in it.

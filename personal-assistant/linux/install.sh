@@ -13,7 +13,7 @@
 #                  Debian/Ubuntu), which needs no Docker daemon.
 #      Default: --docker when a Docker daemon answers, else --native.
 #      Records which in .env as PA_PG_TOOLS, so backups reach the right pg_dump.
-#   3. the schema (src/db/migrate.js)
+#   3. the schema (src/db/migrate.ts)
 #   4. the capture venv (audio/requirements.txt) — unless --no-audio
 #   5. systemd *user* units: pa-worker, pa-capture@mic, pa-capture@loopback,
 #      enabled for your login. Not started unless --start: like the Windows
@@ -126,7 +126,7 @@ esac
 
 if [ "$DB" != skip ]; then
   say "applying migrations"
-  ( cd "$ROOT" && "$NODE" src/db/migrate.js )
+  ( cd "$ROOT" && "$NODE" src/db/migrate.ts )
 fi
 
 # Where the worker keeps its files — the same resolution it uses, .env included.

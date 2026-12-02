@@ -12,7 +12,7 @@
     "worker": "node src/worker.js",
     "supervisor": "node src/supervisor",
     "mcp": "node src/mcp/server.js",
-    "migrate": "node src/db/migrate.js",
+    "migrate": "node src/db/migrate.ts",
     "test": "node ../scripts/run-tests.js"
   },
   "dependencies": {
