@@ -65,7 +65,7 @@
       <!-- This machine's headroom (GET /api/resources, lib/resources.ts): RAM, swap, disk, GPU.
            Amber, then red, as a swarm of agents eats into it. Hover for the numbers. -->
       <div id="res-strip" class="res-strip" hidden></div>
-      <div class="sidebar-foot"><span id="machine-name"></span><span id="status-line">connecting…</span></div>
+      <div class="sidebar-foot"><span id="machine-name"></span><span id="status-line">connecting…</span><button id="power-btn" type="button" title="Restart this machine" aria-label="Restart this machine">⏻</button></div>
     </aside>
 
     <main id="main">
@@ -265,6 +265,25 @@
         <button id="update-check" class="secondary">Check again</button>
         <button id="update-claude-apply" class="secondary hidden">Update Claude</button>
         <button id="update-apply" disabled>Update now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Restart this machine (lib/machinePower.ts): systemd first, Alt+SysRq
+       typed into the keyboard when the box is too hung for systemd or sudo. -->
+  <div id="power-backdrop" class="hidden">
+    <div id="power-dialog" role="dialog" aria-labelledby="power-title">
+      <h2 id="power-title">Restart <span class="power-machine"></span></h2>
+      <p class="power-help"><b>Restart</b> asks systemd and, if that hangs or the machine is still up two minutes later,
+        forces it. <b>Force restart</b> skips straight to Alt+SysRq (sync, read-only, reboot) — use it when the machine is wedged.
+        Every terminal here ends; Claude sessions can be restored afterwards.</p>
+      <label for="power-confirm">Type <code class="power-machine"></code> to confirm</label>
+      <input id="power-confirm" autocomplete="off" spellcheck="false" />
+      <div id="power-status"></div>
+      <div class="dialog-buttons">
+        <button id="power-cancel" class="secondary">Cancel</button>
+        <button id="power-force" class="danger" disabled>Force restart</button>
+        <button id="power-restart" disabled>Restart</button>
       </div>
     </div>
   </div>

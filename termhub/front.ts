@@ -40,6 +40,7 @@ const build = require('./lib/build.ts');
 const { resolvePaUrl, createPaProxy } = require('./lib/paProxy.ts');
 const transcripts = require('./lib/transcripts.ts');
 const execRoute = require('./lib/exec.ts');
+const machinePower = require('./lib/machinePower.ts');
 const { checkRequest, checkUpgrade, refuseUpgrade, learnSelfNamesAndWarn } = require('./lib/requestGuard.ts');
 const cursorTranscripts = require('./lib/cursorTranscripts.ts');
 const { createClientLog } = require('./lib/clientLog.ts');
@@ -205,6 +206,11 @@ function createFront({ sessiondPort, port: serverPort = DEFAULT_FRONT_PORT, paUr
     // (lib/exec.js). Here, not in sessiond, for the same reason as transcripts;
     // guarded against cross-origin and rebound-DNS browsers (lib/requestGuard.js).
     if (execRoute.handle(req, res, url, { sendJson })) return undefined;
+
+    // Restart this machine — graceful first, then Alt+SysRq typed into the
+    // keyboard when the box is too hung for systemd or sudo (lib/machinePower.ts).
+    // Here, in the front, because it is the tier most likely to still answer.
+    if (machinePower.handle(req, res, url, { sendJson })) return undefined;
 
     // The Keys view (Run tab > Keys): names and status only, never values. Remote
     // callers need passkey sign-in on (lib/secretsApi.ts).

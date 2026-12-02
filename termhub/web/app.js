@@ -1934,6 +1934,120 @@ async function openUpdatePanel() {
 
 function closeUpdatePanel() { $('#update-backdrop').classList.add('hidden'); }
 
+// ---- restart this machine (lib/machinePower.ts) ------------------------------
+// The remote power button. Typing the machine's name is the confirmation, and
+// the server checks the same name, so one tab can't restart another machine.
+// After the request is accepted the panel watches /api/version: the machine
+// going quiet and then answering again is the restart, seen from outside.
+let powerInfo = null;
+let powerWatch = null;
+
+function powerMachine() { return (powerInfo && powerInfo.machine) || state.machine || ''; }
+
+function setPowerStatus(text, err) {
+  const el = $('#power-status');
+  el.textContent = text || '';
+  el.classList.toggle('err', !!err);
+}
+
+function syncPowerButtons() {
+  const typed = $('#power-confirm').value.trim().toLowerCase();
+  const ok = !!powerMachine() && typed === powerMachine().toLowerCase() && !powerWatch;
+  const supported = !powerInfo || powerInfo.supported !== false;
+  $('#power-restart').disabled = !ok || !supported;
+  $('#power-force').disabled = !ok || !supported;
+}
+
+function describeForce(info) {
+  const f = info && info.force;
+  if (!info || !info.supported) return info ? `Restarting isn't supported on ${info.platform}.` : '';
+  if (!f || info.platform === 'win32') return '';
+  const kbd = (f.keyboards || []).find((k) => k.writable);
+  if (f.rootTrigger) return 'Force path: /proc/sysrq-trigger (running as root).';
+  if (f.sysrqAllowsReboot && kbd) return `Force path ready: Alt+SysRq via ${kbd.name || kbd.event}.`;
+  if (!f.sysrqAllowsReboot) return `Force path limited: kernel.sysrq=${f.sysrqMask} doesn't allow reboot from the keyboard; only sudo -n is left.`;
+  return 'Force path limited: no keyboard this user can write to (add it to the input group); only sudo -n is left.';
+}
+
+function lastAttemptText(last) {
+  if (!last || !last.steps || !last.steps.length) return '';
+  return 'Last attempt (' + last.action + '):\n' + last.steps.map((s) => `${s.ok ? '✓' : '✗'} ${s.step}${s.detail ? ' — ' + s.detail : ''}`).join('\n');
+}
+
+async function openPowerPanel() {
+  $('#power-backdrop').classList.remove('hidden');
+  $('#power-confirm').value = '';
+  document.querySelectorAll('.power-machine').forEach((el) => { el.textContent = powerMachine(); });
+  setPowerStatus('');
+  syncPowerButtons();
+  setTimeout(() => $('#power-confirm').focus(), 0);
+  try {
+    powerInfo = await api('/api/machine/power');
+    document.querySelectorAll('.power-machine').forEach((el) => { el.textContent = powerMachine(); });
+    setPowerStatus([describeForce(powerInfo), lastAttemptText(powerInfo.last)].filter(Boolean).join('\n'), !powerInfo.supported);
+  } catch (e) {
+    setPowerStatus(e.status === 404 ? 'This termhub is too old to restart the machine — update it first.' : `Couldn't ask the machine: ${e.message}`, true);
+  }
+  syncPowerButtons();
+}
+
+function closePowerPanel() {
+  if (powerWatch) return; // keep it open while we watch the restart
+  $('#power-backdrop').classList.add('hidden');
+}
+
+async function requestRestart(action) {
+  const confirm = $('#power-confirm').value.trim();
+  try {
+    await api('/api/machine/power', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, confirm }),
+    });
+  } catch (e) {
+    setPowerStatus(`Refused: ${e.message}`, true);
+    return;
+  }
+  watchRestart(action);
+}
+
+function watchRestart(action) {
+  const started = Date.now();
+  let wentDown = false;
+  setPowerStatus(action === 'force-restart' ? 'Forcing a restart…' : 'Restarting… (forces it if systemd hangs)');
+  const tick = async () => {
+    const secs = Math.round((Date.now() - started) / 1000);
+    let up = false;
+    try {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 4000);
+      const r = await fetch('/api/version', { cache: 'no-store', signal: ctl.signal });
+      clearTimeout(t);
+      up = r.ok;
+    } catch { up = false; }
+    if (!up) { wentDown = true; setPowerStatus(`Machine is down — waiting for it to come back (${secs}s)…`); }
+    else if (wentDown) {
+      clearInterval(powerWatch); powerWatch = null;
+      setPowerStatus(`Back up after ${secs}s. Reloading…`);
+      setTimeout(() => location.reload(), 1500);
+      return;
+    } else if (secs > 60) {
+      // Still answering: show what the ladder has tried so far.
+      try {
+        const info = await api('/api/machine/power');
+        setPowerStatus(`Still up after ${secs}s.\n${lastAttemptText(info.last)}`, true);
+      } catch { /* went down between the two calls */ }
+    }
+    if (secs > 900) {
+      clearInterval(powerWatch); powerWatch = null;
+      setPowerStatus(wentDown ? 'Not back after 15 minutes — it may need someone on site.' : 'Never went down. See the last attempt above.', true);
+      syncPowerButtons();
+    }
+  };
+  powerWatch = setInterval(tick, 5000);
+  syncPowerButtons();
+}
+
 async function recheckUpdate() {
   renderUpdatePanel(null, true);
   try { await fetchUpdate(true); } catch {}
@@ -3973,6 +4087,13 @@ function wireEvents() {
   $('#update-claude-apply').onclick = applyClaudeUpdate;
   $('#update-backdrop').onclick = (e) => { if (e.target.id === 'update-backdrop') closeUpdatePanel(); };
 
+  $('#power-btn').onclick = openPowerPanel;
+  $('#power-cancel').onclick = () => { if (powerWatch) { clearInterval(powerWatch); powerWatch = null; } closePowerPanel(); };
+  $('#power-confirm').oninput = syncPowerButtons;
+  $('#power-restart').onclick = () => requestRestart('restart');
+  $('#power-force').onclick = () => requestRestart('force-restart');
+  $('#power-backdrop').onclick = (e) => { if (e.target.id === 'power-backdrop') closePowerPanel(); };
+
   $('#mouse-hint-dismiss').onclick = () => {
     try { localStorage.setItem(HINT_DISMISSED, '1'); } catch {}
     updateMouseHint();
@@ -4018,6 +4139,7 @@ function wireEvents() {
     if (e.key === 'Escape' && dlgOpen) closeDialog();
     if (e.key === 'Enter' && dlgOpen) submitDialog();
     if (e.key === 'Escape' && !$('#update-backdrop').classList.contains('hidden')) closeUpdatePanel();
+    if (e.key === 'Escape' && !$('#power-backdrop').classList.contains('hidden')) closePowerPanel();
     if (e.key === 'Escape' && !$('#copy-backdrop').classList.contains('hidden')) closeCopySheet();
     // Escape is the desktop equivalent of saying "stop" during the undo window.
   });

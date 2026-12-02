@@ -158,7 +158,35 @@ html, body {
 .res-cell.warn .res-bar > i { background: var(--amber); }
 .res-cell.danger .res-val, .res-cell.danger .res-lbl { color: var(--danger); }
 .res-cell.danger .res-bar > i { background: var(--danger); }
-.sidebar-foot { padding: 8px 14px; border-top: 1px solid var(--border); font-size: 12px; color: var(--fg-dim); }
+.sidebar-foot { padding: 8px 14px; border-top: 1px solid var(--border); font-size: 12px; color: var(--fg-dim); display: flex; align-items: center; }
+.sidebar-foot #status-line { flex: 1; }
+#power-btn {
+  background: none; border: 1px solid transparent; color: var(--fg-dim); cursor: pointer;
+  font-size: 14px; line-height: 1; padding: 3px 6px; border-radius: 6px;
+}
+#power-btn:hover { color: var(--danger); border-color: var(--danger); }
+
+/* ---- restart-machine panel (lib/machinePower.ts) ---- */
+#power-backdrop {
+  position: fixed; inset: 0; background: var(--scrim);
+  display: flex; align-items: center; justify-content: center; z-index: 36; padding: 16px;
+}
+#power-backdrop.hidden { display: none; }
+#power-dialog {
+  background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-2);
+  padding: 20px; width: 460px; max-width: 100%;
+}
+#power-dialog h2 { margin: 0 0 10px; font-size: 16px; }
+#power-dialog .power-help { font-size: 13px; color: var(--fg-dim); margin: 0 0 12px; line-height: 1.45; }
+#power-dialog label { display: block; font-size: 13px; margin-bottom: 4px; }
+#power-confirm {
+  width: 100%; box-sizing: border-box; padding: 8px 10px; background: var(--bg-3); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 6px; font: inherit; font-size: 16px;
+}
+#power-status { font-size: 13px; margin: 10px 0 4px; min-height: 16px; white-space: pre-line; }
+#power-status.err { color: var(--danger); }
+#power-dialog .dialog-buttons button:disabled { opacity: 0.5; cursor: default; }
+#power-dialog .dialog-buttons button.danger { background: var(--danger); color: #fff; }
 
 /* ---- main ---- */
 #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }

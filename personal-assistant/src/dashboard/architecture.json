@@ -1519,6 +1519,7 @@
           "POST /api/sessions {cwd, command, title} (X-Termhub: 1)",
           "POST /api/sessions/:id/input (type into a session)",
           "POST /api/exec: one argv, no shell, {code, stdout, stderr}",
+          "GET/POST /api/machine/power {action: restart|force-restart, confirm: <machine>}: systemd, then Alt+SysRq typed into the keyboard (lib/machinePower.ts)",
           "GET /api/claude/transcripts (read-only ~/.claude/projects)",
           "GET /api/health",
           "GET /api/secrets (names and status, never a value), POST /api/secrets/{add,set,clear,spec,spec-remove}"

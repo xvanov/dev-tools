@@ -1725,6 +1725,46 @@ exit code/stderr/stdin/env, missing program, output cap, a grandchild killed wit
 timeout, every refusal, stalled bodies holding no slot and getting 408). An older termhub answers **404** on the route, which the personal
 assistant reports as "termhub on X is too old — update it".
 
+## Restarting the machine (⏻, `/api/machine/power`, `lib/machinePower.ts`)
+
+The ⏻ button at the right of the sidebar footer opens a panel. You type the machine's name to
+confirm (the server checks it too), then pick:
+
+- **Restart**: `systemctl --no-ask-password reboot`, and `sudo -n systemctl reboot` if that is
+  refused, each given 20 s. If systemctl **hangs**, that is the wedged-box case, so it goes
+  straight to force. If systemd accepts and the machine is still up 2 minutes later, it also
+  forces it.
+- **Force restart**: Alt+SysRq **S** (sync), **U** (remount read-only), **B** (reboot), typed
+  as key events into every keyboard whose handlers include `sysrq` (`/proc/bus/input/devices`).
+  The `input` group may write to `/dev/input/event*`, and the kernel's sysrq handler acts on
+  injected events like real keys. So it needs no root and no sudo, and it doesn't depend on
+  systemd or a filesystem write. `kernel.sysrq` must be `1` or include bit 128; Ubuntu's
+  default is 176. As root it writes `/proc/sysrq-trigger` instead. The last resort is `sudo -n`
+  writing the trigger, last because sudo itself can hang (below).
+
+`GET /api/machine/power` reports what the force path can use: the mask, the keyboards and
+whether they're writable, root. It also returns `last`, the steps of the latest attempt. The
+panel shows both, and after a restart request it polls `/api/version` until the machine goes
+quiet and answers again, then reloads. One attempt at a time (409). Windows uses
+`shutdown /r /t 5`, or `/r /f /t 0` when forced. Other platforms get 501. The route is in
+the front because the front is the tier most likely to still answer.
+
+**Why (2026-12-02):** a kernel Oops in ext4's extent cache, reached through kswapd memory
+reclaim on the unofficial mainline 6.12.63 kernel, left k-911-x17 half alive for 3 hours:
+
+- Tasks died holding locks, and the network lock (rtnl) got stuck.
+- sshd, `sudo` (it lists network interfaces), Docker/runc, NetworkManager and
+  `systemctl reboot` all hung in D state.
+- termhub's shells still worked, and Alt+SysRq typed through `/dev/input/event4` rebooted it.
+
+Setup a machine needs for the force path: `usermod -aG input <termhub user>`, then log in
+again.
+
+Covered by `test/machinePower.test.js`, which runs against a fake system and never reboots:
+the input_event encoding, keyboard selection, mask handling, the escalation order (a hung
+systemctl goes straight to keys), the Windows commands, one attempt at a time, and every
+refusal the route gives.
+
 ## Versioning & tagging
 
 The version shown under the **⟳ Update** button (and in the update panel) is `git describe
@@ -2230,6 +2270,10 @@ user actually meant to paste.
 - `POST /api/exec` runs any command as the termhub user — exactly what a shell there can do, so
   no new capability, but it is the easiest thing here to automate. It takes the strict form of the
   guard below (JSON only — see *Running a command*).
+- `POST /api/machine/power` reboots the machine and can force the reboot with Alt+SysRq. It
+  takes the same strict guard, and `confirm` must name this machine. That adds no capability:
+  a termhub shell in the `input` group can type the same keys. But an unclean reboot loses
+  unsynced writes, so it follows the tailnet ACL like everything else here.
 - **No page you visit can drive termhub through your browser** (`lib/requestGuard.js`,
   `checkRequest` / `checkUpgrade`, applied by **both** tiers — the front before it proxies, and
   sessiond again on its own loopback port, which a browser on the same machine can reach
