@@ -229,9 +229,20 @@
       document.addEventListener('pointerdown', outside, true);
       document.addEventListener('keydown', onKey, true);
       open.render();
-      const r = menu.getBoundingClientRect();
-      const over = r.right - (document.documentElement.clientWidth - 8);
-      if (over > 0) menu.style.left = `${-Math.max(0, Math.min(over, r.left - 8))}px`;
+      if (wrap.closest('[data-menu-fixed]')) {
+        // Inside a box that scrolls sideways (Plan's kanban), which would clip it: pinned to the viewport
+        // under the button (above it when there is no room below), within the screen's width.
+        const b = button.getBoundingClientRect();
+        const w = document.documentElement.clientWidth;
+        menu.style.position = 'fixed';
+        menu.style.left = `${Math.max(8, Math.min(b.left, w - menu.offsetWidth - 8))}px`;
+        const below = b.bottom + 4;
+        menu.style.top = `${below + menu.offsetHeight > window.innerHeight - 8 ? Math.max(8, b.top - menu.offsetHeight - 4) : below}px`;
+      } else {
+        const r = menu.getBoundingClientRect();
+        const over = r.right - (document.documentElement.clientWidth - 8);
+        if (over > 0) menu.style.left = `${-Math.max(0, Math.min(over, r.left - 8))}px`;
+      }
       menu.querySelector('select, input')?.focus();
       const e = cache.get(id);
       if (e && e.data && Date.now() - e.at < 15_000) return;

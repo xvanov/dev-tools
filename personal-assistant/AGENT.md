@@ -127,7 +127,7 @@ reversible) runs unasked. Its structured tools (`src/mcp/chatTools.js`, chat-onl
 (`CHAT_READ_TOOLS`: board, card, sessions, build_runs, build_run, card_plan_propose, …) are allowed
 (`card_plan_propose` only stores a proposal and changes no card); the routine actions
 (`CHAT_AUTO_TOOLS`: session_start, build_start, build_set_idle, build_reply, build_send, build_stop,
-card_edit, card_build_settings, card_plan_apply, profile_set, agent_settings_set) are allowed too and
+card_edit, card_move, card_build_settings, card_plan_apply, profile_set, agent_settings_set) are allowed too and
 audited (policy rule `chat-actions-allow`, D33); `CHAT_ASK_TOOLS` (profile_delete, profile_reset) are on
 no allow list, so every call asks, and `verifyClaudeHome` refuses a home whose allow list names one or
 the whole server. A call tagged merge / push_main / secret_reveal asks whatever the tool (`chat-sensitive-ask`).
@@ -455,6 +455,21 @@ name every change (`cardplans.approvalText`, wired in `sdkFeed.canUseTool`). A n
 own (DURABLE.md), but never silently and never without that row. A new closer calls
 `transition`; it does not run `update commitment set status`. (The debrief predates this and
 keeps its own reversible log in `meeting_debrief.applied`.)
+
+**Plan is a kanban; a card's column is decided in one place.** `src/commitments/lanes.ts` (pure `autoLane` / `place`,
+`test/lanes.test.js`) gives every board card one column: inbox, next, doing, on_me, waiting, done. Automatic first
+(the first rule that matches): closed → done; a Build run in `waiting` or `blocked` (`RUN_NEEDS_YOU`; `blocked` is the
+Loop's `pa run blocked`, D38) → on_me; a live run, `verifying` included (the Loop checking it) → doing; a live Run session →
+doing; a question, a looks-done, a blocker on you only → on_me; a blocker on a person, or something owed to you that
+holds you up → waiting; a finished-not-landed or failed run on a dispatched card → on_me; due within two days, a
+prepared offer, just unblocked → next; else inbox. A move by hand is a `card_lane` row (sql/054, sql-sqlite/026, repo
+`cardLanes`) plus a same-status ledger row (`before.edit.lane`; `ledger.undo` refuses it like an edit) and stamps
+`touched_at`; it wins **until a fact newer than the move** (the run's start / `waiting_since` / end, the ask's or
+looks-done's `created_at`, the blocker's `judged_at`, a Run session's first sighting) says another column; the weak
+guesses (next, inbox) carry no time and never override it. Done is the status: moving there closes through `setStatus`,
+moving out reopens. Every surface calls `lanes.move`: POST `/api/commitments/:id/lane`, `pa card move|block|unblock`,
+the chat's `card_move` (actor `chat`). Waiting needs who it waits on — another person or organisation, never the owner
+(that is on_me). Do not add a second place that decides a column (the page only groups by `lane`, `kanban.client.js`).
 
 **A page's JSON file is its only source; everything else is drawn from it.** A Jarvis page (`src/pages`,
 README "Pages") lives in `<PA_PAGES_DIR>/<slug>.json`, outside the repo (pages hold private plans; this repo is

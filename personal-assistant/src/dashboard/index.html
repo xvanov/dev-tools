@@ -9,6 +9,7 @@
 <script src="events.js"></script>
 <script src="dispatchMenu.js"></script>
 <script src="projectColors.js"></script>
+<script src="kanban.js"></script>
 <style>
   /* This page's names for the shared tokens in theme.css (the Jarvis design
      system). Colours are defined there, once, for light and dark. */
@@ -136,28 +137,72 @@
   .confirm { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px;
     font-size: 12px; color: var(--muted); }
   .badge { font-size: 12px; color: var(--muted); }
-  /* the board: one card per commitment, with what needs you on it (board.js).
-     The whole width: to-dos on the left, what is blocked or waiting (then what
-     looks done) on the right; one column when narrow. With nothing blocked, the
-     to-dos flow into as many columns as fit. */
-  section#onme { grid-column: 1 / -1; container-type: inline-size; }
-  .onme-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 28px; align-items: start; }
-  .onme-col { min-width: 0; }
-  .onme-col > h3 { margin: 6px 0 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
-  .onme-col > h3 .n { font: 500 var(--text-xs) var(--font-mono); margin-left: 6px; }
-  @container (min-width: 860px) {
-    .onme-cols:not(.one) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-    .onme-cols:not(.one) .onme-col + .onme-col { border-left: 1px solid var(--line); padding-left: 28px; }
-    .onme-cols.one .onme-col { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); column-gap: 28px; align-items: start; }
-    .onme-cols.one .onme-col > h3 { grid-column: 1 / -1; }
-    .onme-cols.one .onme-col > h4 { grid-column: 1 / -1; }
+  /* Plan: a kanban board (kanban.client.js, src/commitments/lanes.ts). Six columns, each a header
+     (title and count) over its cards, every open card in exactly one. The board scrolls sideways
+     inside itself, never the page: on a phone one column (and a bit of the next) fills the width.
+     Amber marks the two Blocked columns: they wait on you or on someone. */
+  section#plan { background: none; border: 0; padding: 0; min-width: 0; }
+  .kb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 2px; }
+  .kb-bar h2 { margin: 0; font-size: 14px; font-weight: 600; }
+  .kb-bar .n { margin-left: -4px; }
+  .kb-bar input[type=search] { flex: 1 1 180px; max-width: 320px; }
+  .kb-bar select { flex: 0 1 auto; max-width: 220px; }
+  .kb-bar #addtask { flex: 1 1 100%; margin-top: 0; }
+  .kb { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(236px, 1fr); gap: 12px;
+    overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; align-items: start;
+    margin-top: 10px; padding-bottom: 6px; }
+  .kb-col { min-width: 0; scroll-snap-align: start; background: var(--surface-1); border: 1px solid var(--line);
+    border-radius: var(--radius-lg); padding: 0 8px 8px; transition: border-color .12s var(--ease), background .12s var(--ease); }
+  .kb-head { display: flex; align-items: baseline; gap: 8px; padding: 10px 6px 8px; position: sticky; top: 0; }
+  .kb-head h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+  .kb-head .n { color: var(--ink-3); font: 500 var(--text-sm) var(--font-mono); }
+  .kb-col.kb-on_me, .kb-col.kb-waiting { border-top: 3px solid var(--warn); }
+  .kb-col.kb-on_me .kb-head .n, .kb-col.kb-waiting .kb-head .n { color: var(--warn); }
+  .kb-col.kb-done .kb-head h3 { color: var(--ink-2); }
+  .kb-col.drop { border-color: var(--accent); background: var(--signal-soft); }
+  .kb-cards { display: grid; gap: 8px; }
+  .kb-cards > .item, .kb-cards > .item:first-of-type { background: var(--surface-0); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 9px 11px; }
+  .kb-cards > .item.has-proj { border-left: 3px solid var(--pc); padding-left: 9px; }
+  .kb-cards .empty { padding: 6px 4px 8px; font-size: 12px; color: var(--ink-3); }
+  .kb-cards .sum { overflow-wrap: anywhere; }
+  .kb-cards .item .actions { margin-top: 8px; }
+  .kb-handle { cursor: grab; }
+  body.kb-drag .kb-handle { cursor: grabbing; }
+  .kb-dragging { opacity: .45; }
+  /* Why a card is in its column, when that is worth saying: who it waits on and for how long, what is
+     needed from you, or that the system moved it back from where you put it. */
+  .kb-why { margin-top: 6px; font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+  .kb-why strong { color: var(--ink); font-weight: 600; }
+  .kb-why .warn { color: var(--warn); font-weight: 600; }
+  .kb-by { color: var(--ink-3); }
+  details.kb-more { margin-top: 6px; font-size: 12px; }
+  details.kb-more > summary { cursor: pointer; color: var(--muted); list-style: none; }
+  details.kb-more > summary::-webkit-details-marker { display: none; }
+  details.kb-more > summary::before { content: "▸ "; }
+  details.kb-more[open] > summary::before { content: "▾ "; }
+  details.kb-more[open] > summary { margin-bottom: 4px; }
+  .kb-more-all { width: 100%; margin-top: 2px; }
+  .kb-menu { position: fixed; z-index: 30; min-width: 220px; max-width: calc(100vw - 16px); background: var(--surface-1);
+    border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow-2); padding: 4px;
+    display: flex; flex-direction: column; }
+  .kb-menu button { border: 0; border-radius: var(--radius-sm); background: none; text-align: left; padding: 7px 10px; font-size: 13px; }
+  .kb-menu button:hover, .kb-menu button:focus-visible { background: var(--surface-2); outline: none; }
+  dialog.kb-dialog { width: min(440px, calc(100% - 32px)); }
+  .kb-ask { display: grid; gap: 10px; }
+  .kb-ask h3 { margin: 0; font-size: 15px; }
+  .kb-field { display: grid; gap: 3px; font-size: 12px; color: var(--ink-2); }
+  .kb-field input { width: 100%; }
+  .kb-row { display: flex; gap: 6px; }
+  .kb-row input[type=text] { flex: 1 1 auto; min-width: 0; width: auto; }
+  .kb-row input[type=date] { flex: 0 0 auto; width: auto; font: inherit; font-size: 13px; color: var(--ink); background: var(--chip);
+    border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+  .kb-hint { color: var(--ink-3); font-size: 12px; overflow-wrap: anywhere; }
+  .kb-err { color: var(--warn); font-size: 12px; }
+  @media (max-width: 760px) {
+    .kb { grid-auto-columns: 86%; scroll-snap-type: x mandatory; }
+    .kb-bar input[type=search], .kb-bar select { max-width: none; }
   }
-  /* A project's group on the board: its chip and how many, then its cards, each
-     with a rule in the project's colour (theme.css .pc-N, projectColors.client.js). */
-  .onme-col > h4 { display: flex; align-items: baseline; gap: 6px; margin: 12px 0 0; padding-bottom: 2px;
-    font-size: 12px; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--line); }
-  .onme-col > h4 .n { font: 500 var(--text-xs) var(--font-mono); }
-  .onme-col > h4 + .item { border-top: 0; }
   .item.has-proj { border-left: 3px solid var(--pc); padding-left: 10px; }
   /* Status as words: plain grey, and amber only where it waits on you or someone. */
   .flag { display: inline; font-size: 12px; font-weight: 500; color: var(--muted); margin-right: 10px; }
@@ -341,12 +386,17 @@
 <main id="today">
   <div class="needs" id="blind" hidden></div>
   <section id="drafts" class="psec" hidden><details data-fold="drafts" data-open><summary><h2 title="Replies the assistant drafted. Send opens them, written, in Teams or Outlook; you press Send there.">Replies to send</h2><span class="n"></span></summary><div class="psec-body"><div class="list"></div></div></details></section>
-  <section id="onme" class="psec"><details data-fold="onme" data-open><summary><h2 title="Your to-do list, each task once. When a task waits on someone it says &quot;blocked on&quot; them: click it to see what you are waiting for and why. Something you need from someone with no task of its own says &quot;waiting on&quot;. Things that look done are listed to confirm.">On me</h2><span class="n"></span></summary><div class="psec-body">
-    <form class="row" id="addtask" title="A task because you say so. Others come from what people say in Teams, mail and meetings."><input type="text" name="text" maxlength="500" placeholder="+ task — what?" aria-label="New task"><input type="text" name="due" maxlength="60" placeholder="due (friday, tomorrow 3pm)" aria-label="Due" style="flex:0 1 13em"><button type="submit">Add</button></form>
-    <div class="list"></div></div></details></section>
+  <section id="plan" aria-labelledby="kb-title">
+    <div class="kb-bar">
+      <h2 id="kb-title" title="Every open card once, in the column that says what it waits for. Drag a card by its title to move it, or use its Move button. A card you move stays there until something newer happens to it (a Build run starts, asks or ends; a question arrives; a blocker is judged).">Plan</h2><span class="n"></span>
+      <input type="search" id="kb-q" placeholder="Search cards" aria-label="Search cards" autocomplete="off">
+      <select id="kb-proj" aria-label="Project"><option value="">All projects</option></select>
+      <form class="row" id="addtask" title="A task because you say so. Others come from what people say in Teams, mail and meetings."><input type="text" name="text" maxlength="500" placeholder="+ task — what?" aria-label="New task"><input type="text" name="due" maxlength="60" placeholder="due (friday, tomorrow 3pm)" aria-label="Due" style="flex:0 1 13em"><button type="submit">Add</button></form>
+    </div>
+    <div class="kb" id="kb" data-menu-fixed></div>
+  </section>
   <section id="runs" class="psec" hidden><details data-fold="runs" data-open><summary><h2 title="Older runs the assistant dispatched as Claude sessions in a worktree. Build agents are on Build.">Agent runs</h2><span class="n"></span></summary><div class="psec-body"><div class="list"></div></div></details></section>
   <section id="waiting" class="psec"><details data-fold="waiting"><summary><h2 title="People&#39;s own to-dos you heard about. Off your list because nothing of yours waits on them. If one does, press &quot;This blocks me&quot;.">Others' work, not blocking you</h2><span class="n"></span></summary><div class="psec-body"><div class="list"></div></div></details></section>
-  <section id="closed" class="psec"><details data-fold="closed"><summary><h2>Closed recently</h2><span class="n"></span></summary><div class="psec-body"><div class="list"></div></div></details></section>
   <section id="feed" class="psec"><details data-fold="feed"><summary><h2 title="Everything the assistant told you: pushed (toast and PA chat), held for a digest, or feed only. Thumbs teach it what is worth an interruption.">From the assistant</h2><span class="n"></span></summary><div class="psec-body"><div class="list"></div></div></details></section>
 </main>
 <div class="mtg" id="meetings-view" hidden>
@@ -852,7 +902,8 @@ function commitmentCard(c) {
 
   const sub = joinParts([
     `#${c.id}`, (c.also || []).length ? `also #${c.also.join(', #')}` : null,
-    c.direction === 'owed_to_me' ? c.owedBy?.flag || `waiting on ${c.who || 'them'}` : c.who_is_me ? null : c.who,
+    // On the kanban's Waiting column the card's own line says who it waits on.
+    c.direction === 'owed_to_me' ? (c.lane === 'waiting' ? null : c.owedBy?.flag || `waiting on ${c.who || 'them'}`) : c.who_is_me ? null : c.who,
     SOURCE[c.source] || c.source, projectChip(c.project), due(c.due_at),
     c.status === 'dispatched' ? 'dispatched' : null, ago(c.occurred_at),
     // The server's links say what each one opens; this is the fallback.
@@ -868,34 +919,91 @@ function commitmentCard(c) {
     c.settled ? el('span', { class: 'flag settled', title: 'The assistant found something that looks like it settles this, but is not sure enough to close it alone' }, 'looks done — confirm?') : null,
     asks.some((p) => p.kind === 'dispatch') ? el('span', { class: 'flag offer', title: 'A session is prepared: start it below' }, 'ready to start') : null,
     asks.some((p) => p.kind !== 'dispatch') ? el('span', { class: 'flag ask' }, 'question for you') : null,
-    c.blocked ? blockedFlag(c) : null,
-    c.waitingOn ? el('span', { class: 'flag blocked', title: c.block?.pending
+    c.blocked && c.lane !== 'waiting' ? blockedFlag(c) : null,
+    c.waitingOn && c.lane !== 'waiting' ? el('span', { class: 'flag blocked', title: c.block?.pending
       ? 'Filed as owed to you; whether it holds you up is checked within a few minutes'
       : `${c.owedBy && c.owedBy.kind !== 'person' ? 'You need to do this' : `You need this from ${c.who || 'them'}`}${c.block?.why ? `: ${c.block.why}` : ''}` },
       c.owedBy?.flag || `waiting on ${c.who || 'them'}`) : null,
     (c.unblocked || []).length ? el('span', { class: 'flag unblocked', title: 'What blocked this was delivered' }, 'unblocked') : null,
   ];
-  return el('div', { class: (settledOnly ? 'item settled' : 'item') + projectClass(c.project), id: `card-${c.id}` },
-    el('div', { class: 'sum' }, ...flags, c.summary),
+  const head = el('div', { class: 'sum' }, ...flags, c.summary);
+  const unblockedNotes = (c.unblocked || []).map((u) => el('div', { class: 'unblocked-note' },
+    `Unblocked: ${u.who || 'they'} delivered “${u.summary}”${u.closed_at ? ` ${ago(u.closed_at)}` : ''}`));
+  const needLine = c.waitingOn && c.block?.why ? el('div', { class: 'sub need' }, `You need: ${c.block.why}`) : null;
+  if (!c.lane) {
+    // Off the kanban (Others' work, not blocking you): the whole card, as before.
+    return el('div', { class: (settledOnly ? 'item settled' : 'item') + projectClass(c.project), id: `card-${c.id}` },
+      head,
+      el('div', { class: 'sub' }, ...sub),
+      ...cardSource(c, c.onBoard),
+      alsoInChips(c),
+      ...chainLines(c),
+      buildLine(c),
+      runSessionLine(c),
+      c.settled ? settledBlock(c) : null,
+      ...asks.map((p) => askBlock(p, false)),
+      needLine,
+      (c.blockers || []).length ? blockersBlock(c) : null,
+      ...unblockedNotes,
+      c.chase ? chaseBlock(c, c.chase) : null,
+      dm ? dm.line : null,
+      settledOnly ? null : el('div', { class: 'actions' },
+        canDo ? doBtn : null, dm ? dm.button : null,
+        canReply ? replyBtn : null, doneBtn, editBtn, blockBtn, dropBtn),
+      editForm,
+      ctx);
+  }
+  // On the kanban: what it is, why it is in its column, its run, what needs an answer, and Move / Do /
+  // Done; the story, links, the rest of the buttons and the context fold under More.
+  const move = JarvisKanban.moveMenu(c, (lane) => moveCard(c.id, lane));
+  const card = el('div', { class: (settledOnly ? 'item settled' : 'item') + projectClass(c.project), id: `card-${c.id}`, 'data-card': String(c.id) },
+    head,
     el('div', { class: 'sub' }, ...sub),
-    ...cardSource(c, c.onBoard),
-    alsoInChips(c),
-    ...chainLines(c),
+    laneLine(c),
     buildLine(c),
     runSessionLine(c),
     c.settled ? settledBlock(c) : null,
     ...asks.map((p) => askBlock(p, false)),
-    c.waitingOn && c.block?.why ? el('div', { class: 'sub need' }, `You need: ${c.block.why}`) : null,
+    needLine,
     (c.blockers || []).length ? blockersBlock(c) : null,
-    ...(c.unblocked || []).map((u) => el('div', { class: 'unblocked-note' },
-      `Unblocked: ${u.who || 'they'} delivered “${u.summary}”${u.closed_at ? ` ${ago(u.closed_at)}` : ''}`)),
     c.chase ? chaseBlock(c, c.chase) : null,
-    dm ? dm.line : null,
-    settledOnly ? null : el('div', { class: 'actions' },
-      canDo ? doBtn : null, dm ? dm.button : null,
-      canReply ? replyBtn : null, doneBtn, editBtn, blockBtn, dropBtn),
-    editForm,
-    ctx);
+    el('div', { class: 'actions' }, move, settledOnly ? null : canDo ? doBtn : null, settledOnly ? null : dm ? dm.button : null, settledOnly ? null : doneBtn),
+    moreBox(c.id, [
+      ...cardSource(c, c.onBoard), alsoInChips(c), ...chainLines(c), ...unblockedNotes, dm ? dm.line : null,
+      settledOnly ? null : el('div', { class: 'actions' }, canReply ? replyBtn : null, editBtn, blockBtn, dropBtn),
+      editForm, ctx]));
+  JarvisKanban.draggable(card, head, c.id);
+  return card;
+}
+
+// A kanban card's "More": the story, links and the less used buttons. Open or closed survives the
+// board's refreshes.
+const openMore = new Set();
+function moreBox(id, kids) {
+  const d = el('details', { class: 'kb-more' }, el('summary', {}, 'More'), ...kids.filter(Boolean));
+  d.open = openMore.has(String(id));
+  d.addEventListener('toggle', () => (d.open ? openMore.add(String(id)) : openMore.delete(String(id))));
+  return d;
+}
+
+const shortDay = (iso) => new Date(iso).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+// Why the card is in its column, when that is worth a line: who it waits on, for how long and when to
+// follow up; what is needed from you; that you put it there; or that something newer moved it back.
+function laneLine(c) {
+  const parts = [];
+  const add = (...xs) => { if (parts.length) parts.push(' · '); parts.push(...xs); };
+  if (c.lane === 'waiting') {
+    const who = c.placement?.waiting_on || [...new Set((c.blockers || []).map(blockerName))].join(', ') || c.who || 'someone';
+    add('Waiting on ', el('strong', {}, who));
+    if (c.wait?.days != null) add(c.wait.days === 0 ? 'since today' : `${c.wait.days} day${c.wait.days === 1 ? '' : 's'}`);
+    if (c.wait?.follow_up_at) add(c.wait.follow_up_due
+      ? el('span', { class: 'warn', title: `The follow-up date you set: ${new Date(c.wait.follow_up_at).toLocaleString()}` }, `follow up now (${shortDay(c.wait.follow_up_at)})`)
+      : `follow up ${shortDay(c.wait.follow_up_at)}`);
+  } else if (c.lane === 'on_me' && c.placement?.need) add('Needs from you: ', el('strong', {}, c.placement.need));
+  else if (c.lane_by === 'auto' && (c.lane === 'on_me' || c.lane === 'doing') && !['a question for you', 'looks done — confirm?'].includes(c.lane_why)) add(c.lane_why);
+  if (c.lane_overridden) add(el('span', { class: 'kb-by' }, `moved here from ${JarvisKanban.TITLE[c.lane_overridden]}, where you put it: ${c.lane_why}`));
+  else if (c.lane_by === 'you') add(el('span', { class: 'kb-by', title: 'You put it in this column. It stays until something newer happens to the card: a Build run starts, asks or ends, a question arrives, a blocker is judged.' }, 'placed by you'));
+  return parts.length ? el('div', { class: 'kb-why' }, ...parts) : null;
 }
 
 // "blocked on Drew, Jacob": the people this task waits on ("setup" or "you"
@@ -1244,7 +1352,7 @@ function render(s) {
   // These get a cause-and-effect paragraph from the worker; notes from your own
   // work keep their links only.
   for (const c of [...b.onMe, ...b.waiting]) c.onBoard = !c.standalone;
-  renderOnMe(b.onMe);
+  renderBoard(b.onMe, s.closed || []);
   fill('waiting', b.waiting, commitmentCard, 'Nothing.');
   document.querySelector('#waiting .n').textContent = b.waiting.length ? String(b.waiting.length) : '';
   fill('drafts', s.drafts, draftCard, 'No replies waiting.');
@@ -1261,7 +1369,6 @@ function render(s) {
       r.repo_path, link(r.mr_url, 'MR')]))), 'No agent runs.');
   document.getElementById('runs').hidden = !allRuns.length;
 
-  fill('closed', s.closed || [], closedCard, 'Nothing closed in the last three days.');
   fill('feed', s.notifications || [], noteCard, 'Nothing yet.');
   // A toast's link lands on #notification-<id>: unfold it and bring it into view once.
   if (location.hash.startsWith('#notification-') && render.jumped !== location.hash) {
@@ -1370,38 +1477,73 @@ function boardCard(c) {
   return c.standalone ? el('div', { class: 'item' + projectClass(c.asks[0].project) }, askBlock(c.asks[0], true)) : commitmentCard(c);
 }
 
-// One column's cards under a small heading per project (projectColors.client.js:
-// name order, no project last); none when no card in it has a project.
-function byProject(cards) {
-  const groups = JarvisProjects.group(cards, (c) => (c.standalone ? c.asks[0].project : c.project));
-  if (!groups.some((g) => g.project)) return cards.map(boardCard);
-  return groups.flatMap((g) => [
-    el('h4', {}, g.project ? projectChip(g.project) : 'No project', el('span', { class: 'n' }, String(g.cards.length))),
-    ...g.cards.map(boardCard)]);
+// Plan's kanban (kanban.client.js): six columns, each a header (title, count) over its cards. A card's
+// column is the server's (board.ts `lane`, src/commitments/lanes.ts); Done is what closed in the last
+// three days. Search and the project picker filter every column without a refetch.
+const kbFilter = { q: '', project: '' };
+let kbLast = { list: [], closed: [] };
+let kbDoneAll = false;
+const KB_EMPTY = { inbox: 'Nothing new.', next: 'Nothing queued.', doing: 'Nothing in progress.', on_me: 'Nothing waits on you.', waiting: 'Not waiting on anyone.', done: 'Nothing closed in the last three days.' };
+const KB_DONE_SHOWN = 8;
+
+function renderBoard(list, closed) {
+  kbLast = { list, closed };
+  const projSel = document.getElementById('kb-proj');
+  const projects = [...new Set([...list.map((c) => (c.standalone ? c.asks?.[0]?.project : c.project)), ...closed.map((c) => c.project)].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const want = ['', ...projects, '-'].join('\n');
+  if (projSel.dataset.opts !== want) {
+    projSel.replaceChildren(el('option', { value: '' }, 'All projects'), ...projects.map((p) => el('option', { value: p }, p)), el('option', { value: '-' }, 'No project'));
+    projSel.dataset.opts = want;
+    if (kbFilter.project && kbFilter.project !== '-' && !projects.includes(kbFilter.project)) kbFilter.project = '';
+    projSel.value = kbFilter.project;
+  }
+  const filtered = Boolean(kbFilter.q.trim() || kbFilter.project);
+  const cols = JarvisKanban.group(list, closed, kbFilter);
+  const open = cols.filter((c) => c.key !== 'done').reduce((n, c) => n + c.cards.length, 0);
+  document.querySelector('#plan .kb-bar .n').textContent = filtered ? `${open} of ${list.length}` : String(list.length);
+  document.getElementById('kb').replaceChildren(...cols.map((col) => {
+    let cards = col.cards.map((c) => (col.key === 'done' ? closedCard(c) : boardCard(c)));
+    if (col.key === 'done' && !kbDoneAll && cards.length > KB_DONE_SHOWN) {
+      const rest = cards.length - KB_DONE_SHOWN;
+      const more = el('button', { class: 'kb-more-all', title: 'Show every card closed in the last three days' }, `Show ${rest} more`);
+      more.addEventListener('click', () => { kbDoneAll = true; renderBoard(kbLast.list, kbLast.closed); });
+      cards = [...cards.slice(0, KB_DONE_SHOWN), more];
+    }
+    const box = el('div', { class: `kb-col kb-${col.key}`, role: 'region', 'aria-label': `${col.title}, ${col.cards.length}`, 'data-lane': col.key },
+      el('header', { class: 'kb-head', title: col.hint }, el('h3', {}, col.title), el('span', { class: 'n' }, String(col.cards.length))),
+      el('div', { class: 'kb-cards' }, ...(cards.length ? cards : [el('div', { class: 'empty' }, filtered ? 'Nothing matches.' : KB_EMPTY[col.key])])));
+    JarvisKanban.dropZone(box, col.key, (id, lane) => moveCard(id, lane));
+    return box;
+  }));
 }
 
-// On me, in two columns on a wide screen: the to-dos, and beside them what is
-// blocked or waiting on someone, then (under its own heading) what looks done.
-function renderOnMe(list) {
-  const sec = document.getElementById('onme');
-  const todo = list.filter((c) => c.group !== 'settled');
-  const settled = list.filter((c) => c.group === 'settled');
-  const open = todo.filter((c) => c.group !== 'blocked');
-  const blocked = todo.filter((c) => c.group === 'blocked');
-  const n = sec.querySelector('.n');
-  n.textContent = list.length ? (settled.length ? `${todo.length} + ${settled.length} to confirm` : String(todo.length)) : '';
-  const head = (text, count, title) => el('h3', title ? { title } : {}, text, el('span', { class: 'n' }, String(count)));
-  const left = [head('To do', open.length), ...(open.length ? byProject(open) : [el('div', { class: 'empty' }, 'Nothing to do.')])];
-  const right = [];
-  if (blocked.length) right.push(head('Blocked or waiting', blocked.length, 'Click "blocked on" to see what you are waiting for and why.'), ...byProject(blocked));
-  if (settled.length) {
-    right.push(head('Looks done — confirm?', settled.length, 'The assistant found something that looks like it settles these, but was not sure enough to close them on its own. Confirm, or keep them open.'),
-      ...byProject(settled));
+// A move, by drag or by the Move menu: Blocked columns ask first (who it waits on and when to follow
+// up; what is needed from you), then POST api/commitments/<id>/lane. Done closes the card; out of
+// Done reopens it.
+async function moveCard(id, lane) {
+  const card = kbLast.list.find((c) => String(c.id) === String(id)) || kbLast.closed.find((c) => String(c.id) === String(id));
+  if (!card || card.standalone) return;
+  const from = card.closed ? 'done' : card.lane;
+  if (lane === from && lane !== 'waiting' && lane !== 'on_me') return;
+  editing = true;
+  let body = null;
+  try {
+    body = await JarvisKanban.ask(lane, card);
+  } finally {
+    editing = false;
   }
-  const cols = [el('div', { class: 'onme-col' }, ...left)];
-  if (right.length) cols.push(el('div', { class: 'onme-col' }, ...right));
-  sec.querySelector('.list').replaceChildren(el('div', { class: 'onme-cols' + (right.length ? '' : ' one') }, ...cols));
+  if (!body) return refresh();
+  try {
+    const r = await post(`api/commitments/${id}/lane`, body);
+    toast(`#${id} ${r.line}`);
+  } catch (err) {
+    toast(`Move failed: ${err.message}`);
+  }
+  refresh();
 }
+
+document.getElementById('kb-q').addEventListener('input', (e) => { kbFilter.q = e.target.value; renderBoard(kbLast.list, kbLast.closed); });
+document.getElementById('kb-proj').addEventListener('change', (e) => { kbFilter.project = e.target.value; renderBoard(kbLast.list, kbLast.closed); });
 
 // The folded sections (notes, code, closed, the assistant's feed) remember
 // whether you opened them — in this browser only, and only as a convenience.
@@ -1423,19 +1565,23 @@ function closedCard(c) {
     await post(`api/commitments/${c.id}/status`, { status: 'open' });
     toast(`#${c.id} is open again`);
   }));
-  return el('div', { class: 'item closed' },
-    el('div', { class: 'sum' }, c.summary),
+  const head = el('div', { class: 'sum' }, c.summary);
+  const card = el('div', { class: 'item closed' + (c.lane ? projectClass(c.project) : ''), id: `card-${c.id}` },
+    head,
     el('div', { class: 'sub' }, ...joinParts([`#${c.id}`, el('span', { class: 'tag' }, c.status === 'done' ? 'done' : 'dismissed'),
       c.actor && c.actor !== 'you' ? el('span', { class: 'tag', title: 'Closed by the assistant — Reopen takes it back' }, `by ${c.actor}`) : null,
       c.closed_reason, ago(c.closed_at), link(c.url, 'open')])),
-    el('div', { class: 'actions' }, reopen));
+    el('div', { class: 'actions' }, c.lane ? JarvisKanban.moveMenu(c, (lane) => moveCard(c.id, lane)) : null, reopen));
+  // On the board's Done column: drag it out to reopen it in that column.
+  if (c.lane) JarvisKanban.draggable(card, head, c.id);
+  return card;
 }
 
 let editing = false;
 // A refresh skipped while a menu was open runs when it closes.
 let refreshMissed = false;
 
-const holdRefresh = () => editing || dispatchMenu.isOpen() || document.querySelector('.confirm:not([hidden])');
+const holdRefresh = () => editing || dispatchMenu.isOpen() || JarvisKanban.isOpen() || document.querySelector('.confirm:not([hidden])');
 
 async function refresh() {
   if (holdRefresh()) {

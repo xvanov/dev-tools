@@ -308,27 +308,51 @@ a deploy restarts it only when `src/supervisor/index.ts` itself changed.
 ## Using it
 
 **The dashboard** is at <http://127.0.0.1:7300/> whenever the worker runs (or `pa dashboard`
-on its own). Loopback only — it can start agents. Its Today board has two main columns, each with
-a count, and every commitment appears on it once (`src/dashboard/board.js`, tested in
-`test/board.test.js`):
+on its own). Loopback only — it can start agents. Its Plan view is a **kanban board**: six columns, each
+a header with its title and count, and every open card in exactly one (`src/commitments/lanes.ts` decides
+the column, `src/dashboard/board.ts` builds the cards, `kanban.client.js` draws the board; tested in
+`test/lanes.test.js`, `test/board.test.js` and `test/kanban.test.js`):
 
-- **On me** — everything you must act on or confirm: what you owe people, with **Do** (dispatch),
-  **Reply**, **Done** and **Dismiss**; a prepared session (a *ready to start* flag, **Start it** /
-  **Don't start** — declining runs nothing and leaves the ask on the list); a question for you
-  (**Skip** leaves it unanswered). It takes the page's full width: **To do** on the left, and beside
-  it (below it on a phone) **Blocked or waiting**, then **Looks done — confirm?**, the asks the
-  reconciler thinks are settled but was not sure enough to close, in either direction, each with
-  the quote, **Confirm done** and **Keep open**. A prepared action, a question and a looks-done
-  proposal are drawn on the card of the ask they are about, not as cards of their own; two
-  commitments from the same message with the same words are one card ("also #…").
-- **Waiting on others** — what people owe you. A card whose chase asks when to follow up carries
-  that question (below).
+- **Inbox** — captured, not ready yet: where a card lands unless the system knows more.
+- **Next** — ready to work on: due within two days, a session prepared to start (*ready to start*,
+  **Start it** / **Don't start**), or a blocker just delivered.
+- **In progress** — a Build run works on it (or the Loop is checking what it reported), or a Run session
+  (an agent session you opened in termhub) does.
+- **Blocked — on me** — it needs you: a Build run asks you or is blocked on you (`pa run blocked`), a question for you
+  (**Skip** leaves it unanswered), *looks done — confirm?* (the reconciler's not-quite-sure close, with
+  the quote, **Confirm done** and **Keep open**), a setup step only you can do, a run that finished
+  (review, land or close it) or failed.
+- **Blocked — waiting on others** — another person or organisation owes something it needs: who, how many
+  days, and the follow-up date (amber once it has passed). A task the blocks pass found blocked says
+  *blocked on <them>* and opens what exactly is owed; something owed to you that holds you up is its own card.
+- **Done** — closed (done or dismissed) in the last three days, by you or the assistant, each with why
+  and **Reopen**; the newest eight show, the rest behind **Show N more**.
+
+**Moving cards.** Drag a card by its title to another column, or use its **Move** button (phones,
+keyboards). Moving into **Waiting on others** asks who or what it waits on (required: someone other than
+you) and, optionally, when to follow up (friday, 3d, 2026-12-10, or the date picker); moving into
+**Blocked — on me** asks, optionally, what is needed from you. Moving into **Done** closes the card;
+moving it out reopens it. A move is stored per card (table `card_lane`) and recorded in the card's ledger
+(`pa ledger <id>`), like an edit. **Automatic vs by hand:** the system places every card from what it
+knows; a card you moved stays where you put it until something *newer* than your move says another
+column — a Build run starts, asks or ends, a question or a looks-done arrives, a blocker is judged — and
+then the card says it was moved back and why. The guesses (Next for a due date, Inbox) never override you.
+**Let Jarvis place it** in the Move menu drops your placement. The same from a terminal:
+`pa card move <id> inbox|next|doing|on-me|waiting|done|auto [--waiting-on "<who>"] [--follow-up <when>]
+[--need "<what>"]`, `pa card block <id> --on-me ["<what>"] | --waiting "<who>" [--follow-up <when>]`,
+`pa card unblock <id>`; and the chat's `card_move` (its `board` read shows each card's column).
+Above the board: **Search cards** (title, id, who, project, who it waits on) and a project picker filter
+every column, and the **+ task** box adds one. A card on the board shows its title, id, source,
+project, due date and age, why it is in its column, its Build run's line, any Run session, what needs an
+answer, and **Move** / **Do** / **Done**; its story, links and the other buttons (**Reply**, **Edit**,
+**This blocks me**, **Dismiss**, **Context**) are under **More**. Two commitments from the same message
+with the same words are one card ("also #…"). Below the board, folded: **Others' work, not blocking
+you** (what people owe you that nothing of yours waits on) and **From the assistant**.
 
 Every section on the page is the same component: a header row with a disclosure arrow, the title
 and a count, and a body that folds away; the page remembers each one open or closed (this browser
-only, `pa.fold.<section>`). What needs you starts open (credentials, **Replies to send**, **On
-me**, **Agent runs**), the rest closed: **Others' work, not blocking you**, **Closed recently**
-and **From the assistant**. The open GitHub and Jira items that used to be **Code & boards** are
+only, `pa.fold.<section>`). What needs you starts open (credentials, **Replies to send**, **Agent
+runs**), the rest closed: **Others' work, not blocking you** and **From the assistant**. The open GitHub and Jira items that used to be **Code & boards** are
 at the top of the **Repos** view (*Review requests & board items*, from `GET /api/repos`).
 **Replies to send** and **Agent runs** appear only when they have something; **Agent runs** lists
 the older runs (Claude sessions in a worktree, and software-factory jobs from before its removal); Build
@@ -338,8 +362,7 @@ overdue), everything else is ink and grey. Each section's explanation is its tit
 Every button shows that it is working and then what happened. Typing to the PA chat is on Ask, in
 its **Text** mode ([below](#asks-text-mode-and-the-chat-api)); an old `#chat` link goes there.
 
-**Every card says where it came from and why it is there.** Cards on **On me** and **Waiting on
-others** carry a row of links built from what ingest stored, with
+**Every card says where it came from and why it is there.** Cards on the board carry a row of links built from what ingest stored, with
 no model in the loop (`src/dashboard/links.js`, `cards.js`): the Teams message, mail, PR, Jira issue
 or board item it was read from; a Teams chat with the person and their GitHub; the repo; GitHub
 PRs, issues, branches, repos and Jira issues named in the message or the next few messages of its
@@ -395,7 +418,7 @@ sessions — and most of the distill spend). `PA_COMMITMENT_SOURCES` sets the so
 (`default,-github`); `pa policy` prints what it resolves to, and `pa doctor` shows it. The duplicate pass
 pairs only commitments from allowed sources. `pa policy close` lists the open cards the policy would not
 have created, grouped by source; `--apply` drops them through the ledger (actor `reconciler`, reason
-"not from a person — source policy: …", so they are under **Closed recently** with **Reopen**), keeps
+"not from a person — source policy: …", so they are in the **Done** column with **Reopen**), keeps
 and lists any you acted on (a run, a draft, your edit or status change), moves allowed-source asks that
 were folded under one (up to its survivor, or the oldest unfolds and the rest fold under it), and writes
 undo SQL to `<dataDir>/fixes/`. Teams rows from the client's own views (the `48:` drafts, mentions,
@@ -410,11 +433,11 @@ source `pa_request`, never distilled). `--for` names who it is for — or, with 
 to you; a name that matches exactly one person links them, anything else is kept as text. Telling the PA
 chat "create a task to…" does the same through its `task_add` tool, which needs no permission prompt
 (it is reversible: **Dismiss**) and which the chat is told to use only when you explicitly ask — never for
-its own work or for something a message asked. The board has the same as a **+ task** box on **On me**.
+its own work or for something a message asked. The board has the same as a **+ task** box above it.
 
 Notes from your own Claude sessions and PRs read before the rule above (agent handoffs like
 "verify the banner in a browser before merge") are not listed on the page any more: one shows on
-**On me** only while it carries a question or a looks-done proposal. No new ones are created; the
+the board only while it carries a question or a looks-done proposal. No new ones are created; the
 rest close when their PR merges or closes, or expire after a week nobody touched them
 (`src/commitments/selfNotes.ts`, the worker's `self-notes` pass; reopening or correcting one counts
 as touching it), and `pa brief` still lists them. Asks from
@@ -422,7 +445,7 @@ people never expire. A GitHub issue someone else filed through your account is s
 Auto-drafted replies are never written for an ask that was your own message, and one already
 written for one is retired.
 
-**Closed recently** lists what left your list in the last three days and why — by you, or by the
+The **Done** column lists what left your list in the last three days and why — by you, or by the
 assistant: after each GitHub pass it closes commitments whose PR merged or closed, reviews you
 already gave, and review requests GitHub addressed only to a team you are in (those never become
 commitments in the first place now). Each has **Reopen**.
@@ -458,7 +481,7 @@ live one would re-judge its whole repo every minute). Fresh evidence is judged f
 that have waited longest, so a backlog never starves. Commitments that share new items are judged in one call;
 with nothing new there is no model call at all. A close needs a quote checked verbatim against the
 item, and is applied on its own at 80% confidence or more — unless you reopened that commitment
-before — or shown under **Looks done — confirm?** on **On me** with **Confirm done** / **Keep open** between 50% and 80%. A
+before — or shown as *looks done — confirm?* in **Blocked — on me** with **Confirm done** / **Keep open** between 50% and 80%. A
 promise is never a delivery. Every status change, yours or the assistant's, goes through
 `src/ledger` and is listed by `pa ledger <id>`; the closed card says who closed it, and **Reopen**
 takes it back.
@@ -470,7 +493,7 @@ owes you in chat or mail, its card under **Waiting on others** asks when to foll
 `tomorrow 3pm`, `today 17:00`, `3pm`, `mon`, `next fri 2pm`, `next week` or
 `2026-11-10 14:00` (and a date-time picker), previewed before you set it (`GET /api/when`), or
 **Keep, but don't remind me** — it stays open and is never chased. **Not needed — close it** on that
-card closes the ask instead (it moves to Closed recently). The parser is `src/util/when.js` (pure,
+card closes the ask instead (it moves to Done). The parser is `src/util/when.js` (pure,
 `test/when.test.js`); a typed time is taken literally and stored in canonical form (`5m`,
 `at:<ISO>`), the fixed 4h/1d/2d/1w answers still keep to working hours, and one it cannot read is
 refused, never guessed. The span you last gave for that person (an hour or more; not "don't remind
@@ -489,7 +512,7 @@ on the run). Red CI, a timeout, or a main that moved on leaves the branch / PR a
 run `blocked` with the reason and tells you. A research (`plan`) run just tells you its findings are ready. A run
 from before end states keeps the old rule: a draft PR, merged only in your own repos
 (`PA_MERGE_REPOS`). A chase judges its ask before asking you anything, so an ask already answered
-gets no card. **On me** is also where the assistant asks what
+gets no card. **Blocked — on me** is also where the assistant asks what
 only you know (which repo?). `pa proposals` / `pa answer <id> yes|no|<option>|<when>`
 (`pa answer 109 tomorrow 3pm`) do the same from the terminal, and `pa doctor` counts tasks by state.
 
@@ -525,7 +548,7 @@ turns it off). Each new ask on you from the last week is given a kind (reply, re
 investigate, meeting, decision, admin) once. An *investigate* ask with a known repo gets a
 read-only research run started on its own — `plan` mode, so it can neither commit nor push — at
 most `PA_EAGER_RUNS_PER_DAY` (2) a day and only within the daily budget; you get a toast with the
-session. A *coding* ask with a known repo gets a *ready to start* offer on its **On me** card, "start an agent?".
+session. A *coding* ask with a known repo gets a *ready to start* offer on its Plan card, "start an agent?".
 Everything the card shows is decided before you see it and frozen into the proposal (`src/dispatch/offer.ts`):
 the task, the repo (checked then, not re-judged at accept) and the model. Accepting starts one Build agent with exactly that
 (older cards, from before D32, also carry an end state, an app, a pipeline and a brief: Build ignores them). A code ask with no repo asks **which repo?** with buttons; your pick sets the
@@ -970,7 +993,7 @@ else one short call on the `plan-match` pass (`PA_PLAN_MATCH_MODEL`, default `az
 10 min per session. Correct a match from the board's picker, `pa run match <machine>/<session> --card <id> | --unplanned | --auto` or
 the chat (`build_session_match`); your choice wins until you set it back to automatic. `pa run sessions` lists them; a card one works
 on says so on Plan. `pa propose …` puts it on a card instead
-(dashboard → On me), frozen as shown; `pa do … --preview` prints that card. There is no route, end state, pipeline,
+(dashboard → Plan), frozen as shown; `pa do … --preview` prints that card. There is no route, end state, pipeline,
 runtime, kind or done-criteria to choose any more: those were the software factory's (PM → SM → dev → reviewer →
 merge gates, its own repo), which never worked well enough and was removed from the tree in D32 (git history keeps it:
 the last commit that has it is `4eee22f`). The flags are refused by name rather than ignored. The agent opens a
@@ -982,10 +1005,10 @@ permission prompt (D33; every call is in the audit log), or puts it on a card (`
 
 **Jarvis as coordinator**: the chat works every layer through structured MCP tools
 (`src/mcp/chatTools.ts`, listed only for the chat), one call each and compact JSON back. Reads run
-without a prompt: `board` (today's to-dos grouped todo / blocked / unblocked / looks done, with ids,
+without a prompt: `board` (today's to-dos grouped todo / blocked / unblocked / looks done, each with its Plan kanban column, with ids,
 who, due, repo, blockers, live run), `card <id>` (one card's full context: source excerpt, links,
 blockers, runs, offers), `sessions` (termhub), `build_runs` and `build_run <run>`. Routine actions run
-without a prompt too (D33: prompts for them blocked work), each call audited (`pa audit tail`): `build_start`, `build_reply`, `build_send`, `build_stop`, `build_set_idle`, `build_session_match` (which Plan card a Run session works on), `session_start`, `card_build_settings` (a card's profile, model, effort and caps for its next run), `card_edit` (change a
+without a prompt too (D33: prompts for them blocked work), each call audited (`pa audit tail`): `build_start`, `build_reply`, `build_send`, `build_stop`, `build_set_idle`, `build_session_match` (which Plan card a Run session works on), `session_start`, `card_build_settings` (a card's profile, model, effort and caps for its next run), `card_move` (put a card in a Plan kanban column: inbox, next, doing, on_me, waiting with who it waits on, done, or auto), `card_edit` (change a
 card's title, details, due date, project or add a note in place, instead of dismissing and recreating it),
 `card_plan_propose` (no prompt: stores a whole set of card changes, close / edit / create, for you to untick and approve
 once on the dashboard) with `card_plan_apply` (one call for the set), `profile_set` and `agent_settings_set`.

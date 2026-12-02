@@ -18,7 +18,7 @@
 //            Allowed without a prompt (src/chat/index.js CHAT_READ_TOOLS).
 //            In-process over the same modules the dashboard uses; compact
 //            JSON (ids, short fields) for a model to read, never page markup.
-//   actions  session_start, build_start, build_set_idle, build_reply, build_send, build_stop, build_session_match, card_edit, card_build_settings, card_plan_apply,
+//   actions  session_start, build_start, build_set_idle, build_reply, build_send, build_stop, build_session_match, card_edit, card_move, card_build_settings, card_plan_apply,
 //            profile_set, profile_delete, profile_reset, agent_settings_set (the Agents page's writes)
 //            Run without a prompt and audited (D33, CHAT_AUTO_TOOL_NAMES), except
 //            profile_delete and profile_reset (CHAT_ASK_TOOL_NAMES), which ask on
@@ -50,7 +50,7 @@ const BUILD_MODELS: string = require('../build/harness.ts').modelHelp();
 const SUBAGENT_MODELS = 'haiku, sonnet, opus or fable, inherit (the run\'s model), or an opencode provider/model (openrouter/…); a Claude run maps a provider/model back to its Claude alias through the model stack\'s equivalents, an opencode run maps a Claude alias to its OpenRouter twin';
 
 const CHAT_READ_TOOL_NAMES = ['board', 'card', 'sessions', 'build_runs', 'build_run', 'card_plan_propose', 'profile_list', 'profile_get', 'agent_settings_get', 'eval_build_report'];
-const CHAT_ACTION_TOOL_NAMES = ['session_start', 'build_start', 'build_set_idle', 'build_reply', 'build_send', 'build_stop', 'build_session_match', 'card_edit', 'card_build_settings', 'card_plan_apply', 'profile_set', 'profile_delete', 'profile_reset', 'agent_settings_set'];
+const CHAT_ACTION_TOOL_NAMES = ['session_start', 'build_start', 'build_set_idle', 'build_reply', 'build_send', 'build_stop', 'build_session_match', 'card_edit', 'card_move', 'card_build_settings', 'card_plan_apply', 'profile_set', 'profile_delete', 'profile_reset', 'agent_settings_set'];
 // The actions that still prompt on every call (D33): they cannot be undone from the chat.
 const CHAT_ASK_TOOL_NAMES = ['profile_delete', 'profile_reset'];
 // The routine actions: they run without a prompt and are audited (D33).
@@ -60,7 +60,7 @@ const READ_TOOLS = [
   {
     name: 'board',
     description:
-      "The user's to-do list right now, from the dashboard's Today board, as compact JSON: `todo` (due/overdue first), `blocked` (waiting on someone — blockers listed), `unblocked` (a blocker just delivered), `looks_done` (confirm to close). Each card: id (use with card / build_start), summary, who, due, repo, live run, pending offer. Call this for \"what are my tasks\", \"what's on today\", \"what's blocked\".",
+      "The user's to-do list right now, from the dashboard's Today board, as compact JSON: `todo` (due/overdue first), `blocked` (waiting on someone — blockers listed), `unblocked` (a blocker just delivered), `looks_done` (confirm to close). Each card: id (use with card / build_start), summary, who, due, repo, live run, pending offer, and its Plan kanban `column` (inbox, next, doing = in progress, on_me = blocked on the user, waiting = blocked waiting on other people or organisations; `column_by` auto or you, `column_why`; a waiting card has `waiting_on`, `waiting_days`, `follow_up` and `follow_up_due`). `columns` counts each column (done: closed in the last three days). Move a card with card_move. Call this for \"what are my tasks\", \"what's on today\", \"what's blocked\", \"what am I waiting on\".",
     inputSchema: {
       type: 'object',
       properties: {
@@ -303,6 +303,24 @@ const ACTION_TOOLS = [
     },
   },
   {
+    name: 'card_move',
+    description:
+      "Move a Plan card to a kanban column (runs without a prompt; recorded in the card's ledger). `column`: inbox (captured, not ready), next (ready to work on), doing (in progress), on_me (blocked on the user: give `need`, what is needed from them, if known), waiting (blocked, waiting on another person or organisation, never the user: `waiting_on` is required, `follow_up` optional: friday, 3d, 2026-12-10), done (closes the card, like pa done), auto (drop the manual placement; the system places it again). A move holds until something newer happens to the card (a Build run starts, asks or ends; a question or looks-done arrives; a blocker is judged). Use it for \"I'm waiting on legal for 412\", \"412 is blocked on me\", \"put 412 in next\". Returns the new column.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        card: { type: 'string', maxLength: 20, description: 'A board card id (commitment), from board.' },
+        column: { type: 'string', enum: ['inbox', 'next', 'doing', 'on_me', 'waiting', 'done', 'auto'] },
+        waiting_on: { type: 'string', maxLength: 200, description: 'waiting only: who or what (a person, team or organisation).' },
+        follow_up: { type: 'string', maxLength: 80, description: 'waiting only: when to chase them.' },
+        need: { type: 'string', maxLength: 500, description: 'on_me only: what is needed from the user.' },
+        reason: { type: 'string', maxLength: 200, description: 'Why, in a few words (the ledger keeps it).' },
+      },
+      required: ['card', 'column'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'card_build_settings',
     description:
       "Set what a card's next Build run starts with (the user approves each call): its `profile` (a name from profile_list), `model`, `effort` and caps. These are the card's own overrides, stored with the card and applied under an explicit build_start argument but over the profile; null clears one. The same as the dashboard's Do menu settings. Give only the fields to change. Returns the card's effective settings and its overrides.",
@@ -451,11 +469,24 @@ function compactCard(c: Json, extra: Json = {}, now: Date | string | number = Da
   if (other.length) out.asks = other.map((p: Json) => ({ proposal: Number(p.id), kind: p.kind, title: clip(p.title, 100) }));
   if (c.settled) out.looks_done = { proposal: Number(c.settled.id), confidence: c.settled.confidence ?? null };
   if (c.standalone) out.standalone = true;
+  if (c.lane) {
+    out.column = c.lane;
+    out.column_by = c.lane_by || 'auto';
+    if (c.lane_why) out.column_why = clip(c.lane_why, 120);
+    if (c.lane_overridden) out.column_overrode = c.lane_overridden;
+    if (c.lane === 'waiting') {
+      const who = c.placement?.waiting_on || (c.blockers || []).map((b: Json) => b.who).filter(Boolean).join(', ') || c.who || null;
+      if (who) out.waiting_on = clip(who, 120);
+      if (c.wait?.days != null) out.waiting_days = c.wait.days;
+      if (c.wait?.follow_up_at) { out.follow_up = c.wait.follow_up_at; out.follow_up_due = Boolean(c.wait.follow_up_due); }
+    }
+    if (c.lane === 'on_me' && c.placement?.need) out.need = clip(c.placement.need, 200);
+  }
   return out;
 }
 
 /** Pure. The board (dashboard/board.js build()) as the chat's grouped list. */
-function boardView(board: Json | null | undefined, { extras = new Map(), limit = 25, now = Date.now() }: { extras?: Map<string, Json>; limit?: number; now?: Date | string | number } = {}) {
+function boardView(board: Json | null | undefined, { extras = new Map(), limit = 25, now = Date.now(), closed = null }: { extras?: Map<string, Json>; limit?: number; now?: Date | string | number; closed?: number | null } = {}) {
   const onMe = board?.onMe || [];
   const card = (c: Json) => compactCard(c, extras.get(String(c.id)) || {}, now);
   const unblocked = onMe.filter((c: Json) => c.group === 'todo' && c.unblocked?.length);
@@ -473,6 +504,7 @@ function boardView(board: Json | null | undefined, { extras = new Map(), limit =
     if (list.length > limit) out[`${g}_more`] = list.length - limit;
   }
   out.counts.waiting_on_others = board?.counts?.waiting ?? 0;
+  if (board?.counts?.lanes) out.columns = { ...board.counts.lanes, ...(closed == null ? {} : { done: closed }) };
   return out;
 }
 
@@ -514,14 +546,16 @@ async function boardTool({ limit = 25 }: { limit?: number } = {}) {
   s.needsYou = await require('../proposals').pending().catch(() => []);
   await require('../dashboard/cards.ts').enrich(s).catch(() => {});
   s.blocks = await require('../commitments/blocks.ts').forBoard().catch(() => []);
+  s.lanes = await repository.cardLanes.forCards((s.commitments || []).map((c: Json) => c.id)).catch(() => []);
   const board = require('../dashboard/board.ts').build(s);
+  const closed = (await require('../commitments.ts').recentlyClosed().catch(() => null))?.length ?? null;
   const ids = board.onMe.filter((c: Json) => !c.standalone).map((c: Json) => Number(c.id)).filter(Number.isFinite);
   const extras = new Map();
   if (ids.length) {
     const found = await repository.commitments.boardExtras(ids).catch(() => []);
     for (const f of found) extras.set(String(f.id), { slug: f.slug || null, run: f.run || null });
   }
-  return boardView(board, { extras, limit });
+  return boardView(board, { extras, limit, closed });
 }
 
 async function cardTool({ id }: { id?: number | string | null }) {
@@ -717,6 +751,12 @@ async function handle(name: string, args: Json = {}) {
       for (const k of ['title', 'details', 'due', 'project', 'note', 'reason']) if (args[k] !== undefined) edit[k] = args[k];
       const r = await editCard(card.commitment, edit);
       return { card: r.id, changed: r.changed, before: r.before, after: r.after, summary: r.card?.summary ?? null };
+    }
+    case 'card_move': {
+      const card = parseCardId(args.card);
+      if (card.proposal) throw new Error(`p${card.proposal} is an offer, not a card`);
+      const r = await require('../commitments/lanes.ts').move(card.commitment, { lane: args.column, waiting_on: args.waiting_on, follow_up: args.follow_up, need: args.need, reason: args.reason }, { actor: 'chat' });
+      return { card: r.id, column: r.lane, title: r.title, was: r.was, waiting_on: r.waiting_on, follow_up: r.follow_up_at, need: r.need, line: r.line };
     }
     // Agent settings (BUILD-ENRICHMENT B): the Agents page's reads and writes, through src/agentSettings.ts.
     case 'profile_list': {

@@ -33,12 +33,15 @@
 // it needs you; the rest is not drawn (Plan no longer lists them). A proposal with no commitment (a run to land) is its own card on On me.
 // Two cards from the same source item with the same words are one card.
 //
+// Every card on On me also gets its Plan kanban column (`lane`, src/commitments/lanes.ts): automatic,
+// or where you put it (s.lanes), with why. counts.lanes has the column sizes (Done: the page's closed list).
+//
 // Strict TypeScript (plan 4.1): erasable syntax, CommonJS (docs/native/JARVISD.md).
 
 type Row = import('../repo/types.ts').Row;
 
 /** The dashboard state build() reads (server.js's /api/state). */
-type State = { commitments?: Row[]; selfNotes?: { items?: Row[] }[]; needsYou?: Row[]; looksDone?: Row[]; blocks?: Row[] };
+type State = { commitments?: Row[]; selfNotes?: { items?: Row[] }[]; needsYou?: Row[]; looksDone?: Row[]; blocks?: Row[]; lanes?: Row[] };
 /** A board card: a commitment row plus what the board hangs on it. */
 type Card = Row & {
   asks: Row[];
@@ -57,6 +60,12 @@ type Card = Row & {
   blocked?: boolean;
   waitingOn?: boolean;
   owedBy?: { kind: string; label: string; flag: string };
+  lane?: string;
+  lane_by?: string;
+  lane_why?: string;
+  lane_overridden?: string | null;
+  placement?: Row | null;
+  wait?: Row;
 };
 /** A card before build() has placed it (blockers, unblocked, pos come later). */
 const asCard = (o: Row) => o as Card;
@@ -239,12 +248,29 @@ function build(s: State, { now = Date.now() }: { now?: Date | string | number } 
   onMe.sort((a, b) => rank(a) - rank(b) || (a.group === 'settled' ? (Number(b.settled?.confidence) || 0) - (Number(a.settled?.confidence) || 0) : 0) || a.pos - b.pos);
   waiting.sort((a, b) => a.pos - b.pos);
 
+  // Plan's kanban column for each card (src/commitments/lanes.ts): the system's, or where you put it
+  // (s.lanes, card_lane) until something newer happens to the card. A standalone ask is on you.
+  const L = require('../commitments/lanes.ts');
+  const placed = new Map((s.lanes || []).map((r) => [String(r.commitment_id), r]));
+  const lanes: Record<string, number> = Object.fromEntries(L.LANES.map((k: string) => [k, 0]));
+  for (const c of onMe) {
+    const manual = c.standalone ? null : placed.get(String(c.id)) || null;
+    const p = c.standalone ? { lane: 'on_me', by: 'auto', why: 'a question for you', manual: null, overridden: null } : L.place(c, manual, { now });
+    c.lane = p.lane;
+    c.lane_by = p.by;
+    c.lane_why = p.why;
+    c.lane_overridden = p.overridden;
+    c.placement = p.by === 'you' ? manual : null;
+    if (p.lane === 'waiting') c.wait = L.waitInfo(c, c.placement, { now });
+    lanes[p.lane] = (lanes[p.lane] || 0) + 1;
+  }
+
   const todo = onMe.filter((c) => c.group === 'todo').length;
   const blocked = onMe.filter((c) => c.group === 'blocked').length;
   return {
     onMe,
     waiting,
-    counts: { onMe: onMe.length, todo, blocked, settled: onMe.length - todo - blocked, waiting: waiting.length },
+    counts: { onMe: onMe.length, todo, blocked, settled: onMe.length - todo - blocked, waiting: waiting.length, lanes },
   };
 }
 

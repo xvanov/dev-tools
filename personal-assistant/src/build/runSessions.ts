@@ -504,7 +504,7 @@ async function forCards(ids: unknown[], now = Date.now()): Promise<Map<string, J
     const v = effective(r);
     if (v.card == null || !want.has(v.card)) continue;
     const k = String(v.card);
-    out.set(k, [...(out.get(k) || []), { machine: r.machine, session: r.session_id, title: r.title || '', cwd: r.cwd || '', harness: r.harness || null, source: v.source, board: 'factory#runsessions' }]);
+    out.set(k, [...(out.get(k) || []), { machine: r.machine, session: r.session_id, title: r.title || '', cwd: r.cwd || '', harness: r.harness || null, source: v.source, since: r.first_seen_at || null, board: 'factory#runsessions' }]);
   }
   return out;
 }

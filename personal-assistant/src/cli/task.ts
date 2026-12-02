@@ -31,6 +31,15 @@ const HELP = `
                                          clears one, no flags shows them; a profile is from pa profile list.
                                          --second-opinion: research/report cards only: Do also runs the task on that other
                                          read-only profile and fuses the two reports into one (refused for coding tasks)
+    pa card move <id> <column> [--waiting-on "<who>"] [--follow-up <when>] [--need "<what>"] [--reason "…"]
+                                         put a card in a Plan kanban column: inbox, next, doing, on-me, waiting,
+                                         done (closes it) or auto (the system places it again). waiting needs
+                                         --waiting-on (another person or organisation); --follow-up: friday, 3d,
+                                         2026-12-10. Your move holds until something newer happens to the card
+                                         (a Build run starts, asks or ends, a question arrives, a blocker is judged)
+    pa card block <id> --on-me ["<what is needed>"] | --waiting "<who>" [--follow-up <when>]
+                                         the same as move to on-me / waiting
+    pa card unblock <id>                 the same as move auto: the system places it again
     pa cardplan list|show <id>        the card changes waiting for your yes (one set, approved once; dashboard: Proposed card changes)
     pa cardplan apply <id> [--skip 1,3]  run the plan's changes in order (as you); --skip leaves those item numbers out
     pa cardplan discard <id>             drop the plan; nothing changes
@@ -100,6 +109,37 @@ function settingsPatch(flags: any): { patch: Json } | { error: string } {
   return { patch };
 }
 
+const MOVE_USAGE = 'usage: pa card move <id> inbox|next|doing|on-me|waiting|done|auto [--waiting-on "<who>"] [--follow-up <when>] [--need "<what>"] [--reason "…"]\n       pa card block <id> --on-me ["<what is needed>"] | --waiting "<who>" [--follow-up <when>]\n       pa card unblock <id>';
+
+/**
+ * Pure. `pa card move|block|unblock <id> …` → lanes.move's input, or an error string.
+ * block: `--on-me` (its value, if any, is what is needed) or `--waiting "<who>"`; unblock: back to automatic.
+ */
+function moveOptions(sub: string, args: any[], flags: any): { id: number; input: Json } | { error: string } {
+  const id = Number(args[1]);
+  if (!Number.isInteger(id) || id < 1) return { error: MOVE_USAGE };
+  const str = (name: string) => (typeof flags[name] === 'string' ? flags[name] : undefined);
+  for (const name of ['waiting-on', 'waiting', 'follow-up', 'need', 'reason']) {
+    if (flags[name] === true) return { error: `--${name} needs a value. ${MOVE_USAGE}` };
+  }
+  const input: Json = { reason: str('reason'), follow_up: str('follow-up') };
+  if (sub === 'unblock') input.lane = 'auto';
+  else if (sub === 'block') {
+    const onMe = flags['on-me'] !== undefined && flags['on-me'] !== false;
+    const waiting = str('waiting') ?? str('waiting-on');
+    if (onMe === Boolean(waiting)) return { error: `give --on-me or --waiting "<who>". ${MOVE_USAGE}` };
+    input.lane = onMe ? 'on_me' : 'waiting';
+    if (onMe) input.need = typeof flags['on-me'] === 'string' ? flags['on-me'] : str('need');
+    else input.waiting_on = waiting;
+  } else {
+    if (!args[2]) return { error: MOVE_USAGE };
+    input.lane = String(args[2]);
+    input.waiting_on = str('waiting-on') ?? str('waiting');
+    input.need = str('need');
+  }
+  return { id, input };
+}
+
 function make(out: any, fail: any) {
   return {
     async task(args: any, flags: any) {
@@ -123,7 +163,15 @@ function make(out: any, fail: any) {
         out(`  the card's own: ${Object.keys(r.overrides).length ? JSON.stringify(r.overrides) : 'none (the profile and defaults apply)'}`);
         return;
       }
-      if (String(args[0] || '').toLowerCase() !== 'edit') return fail(`${CARD_USAGE}\n${SETTINGS_USAGE}`);
+      const sub = String(args[0] || '').toLowerCase();
+      if (sub === 'move' || sub === 'block' || sub === 'unblock') {
+        const o = moveOptions(sub, args, flags);
+        if ('error' in o) return fail(o.error);
+        const r = await require('../commitments/lanes.ts').move(o.id, o.input);
+        out(`#${r.id} ${r.line}${r.was ? ` (was ${r.was}, placed by hand)` : ''}`);
+        return;
+      }
+      if (sub !== 'edit') return fail(`${CARD_USAGE}\n${SETTINGS_USAGE}\n${MOVE_USAGE}`);
       const id = Number(args[1]);
       if (!id) return fail(CARD_USAGE);
       const o = editOptions(flags);
@@ -182,4 +230,4 @@ function make(out: any, fail: any) {
   };
 }
 
-module.exports = { make, HELP, addOptions, editOptions, settingsPatch };
+module.exports = { make, HELP, addOptions, editOptions, settingsPatch, moveOptions };

@@ -75,10 +75,12 @@ assert.strictEqual(card('4').column, 'waiting');
 // ask); the others (20, 22) are not drawn at all, and there is no notes list.
 assert.ok(all.includes('21') && !all.includes('20') && !all.includes('22'));
 assert.strictEqual(b.notes, undefined);
-assert.deepStrictEqual(b.counts, { onMe: 10, todo: 7, blocked: 0, settled: 3, waiting: 1 });
+assert.deepStrictEqual(b.counts, { onMe: 10, todo: 7, blocked: 0, settled: 3, waiting: 1, lanes: { inbox: 2, next: 2, doing: 0, on_me: 6, waiting: 0, done: 0 } });
+// Each card on the board is in one kanban column (src/commitments/lanes.ts; test/lanes.test.js has the rules).
+assert.ok(b.onMe.every((x) => ['inbox', 'next', 'doing', 'on_me', 'waiting'].includes(x.lane)));
 
 // Empty state.
-assert.deepStrictEqual(build({}).counts, { onMe: 0, todo: 0, blocked: 0, settled: 0, waiting: 0 });
+assert.deepStrictEqual(build({}).counts, { onMe: 0, todo: 0, blocked: 0, settled: 0, waiting: 0, lanes: { inbox: 0, next: 0, doing: 0, on_me: 0, waiting: 0, done: 0 } });
 
 // Blocked: what people owe you is shown on the task it holds up, or as its own
 // card when it has none; a blocker that closed shows the task as unblocked.
@@ -109,7 +111,7 @@ assert.deepStrictEqual(build({}).counts, { onMe: 0, todo: 0, blocked: 0, settled
   assert.strictEqual(k('13').waitingOn, true);
   assert.deepStrictEqual(k('2').unblocked.map((y) => y.blocker_id), ['14']);
   assert.deepStrictEqual(ids(x.waiting), ['12']);
-  assert.deepStrictEqual(x.counts, { onMe: 5, todo: 2, blocked: 3, settled: 0, waiting: 1 });
+  assert.deepStrictEqual({ ...x.counts, lanes: undefined }, { onMe: 5, todo: 2, blocked: 3, settled: 0, waiting: 1, lanes: undefined });
   assert.strictEqual(k('1').blockers[0].owedBy.label, 'Quorvin owes you');
 }
 

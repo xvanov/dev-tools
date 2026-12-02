@@ -111,6 +111,8 @@ function buildSummary(runs: Row[], now = Date.now(), url: string | null = null):
     run: Number(last.id), state: last.state, model: last.model, started_at: last.started_at, ended_at: last.ended_at || null,
     elapsed_s: Math.max(0, Math.round(((last.ended_at ? Date.parse(String(last.ended_at)) : now) - Date.parse(String(last.started_at))) / 1000)),
     cost_usd: Number(last.cost_usd || 0), result: last.result || null, error: last.error || null, idle: last.state === 'idle' ? act : null,
+    // When it began waiting on you (Plan's column rule, src/commitments/lanes.ts, compares it with a move by hand).
+    waiting_since: last.waiting_since || null,
     board: `factory#run-${last.id}`, session_url: url,
     // The card's runs' cost, two kinds never summed: total_cost_usd the Claude runs' notional dollars, total_real_usd the opencode runs' real ones.
     ...(({ notional_usd, real_usd }) => ({ total_cost_usd: notional_usd, total_real_usd: real_usd }))(require('../build/harness.ts').splitCost(runs)),

@@ -93,7 +93,9 @@ async function state() {
     .catch((err: Error) => log.warn('card links failed', { message: err.message }));
   // Which of what people owe you blocks one of your tasks (commitments/blocks.js).
   out.blocks = await require('../commitments/blocks.ts').forBoard().catch(() => []);
-  // The Today board's columns, one card per commitment (dashboard/board.js).
+  // Where you put cards on Plan's kanban by hand (card_lane, src/commitments/lanes.ts).
+  out.lanes = await repo.cardLanes.forCards((out.commitments || []).map((c: Row) => c.id)).catch(() => []);
+  // The Today board's columns, one card per commitment (dashboard/board.js), each with its kanban column.
   out.board = require('./board.ts').build(out);
   // Inputs the page no longer draws: a note from your own work reaches it only
   // through the board (when it needs you), and the open GitHub/Jira items are
@@ -481,6 +483,23 @@ const ROUTES: Route[] = [
         }));
       }),
   },
+  // A card moved on Plan's kanban (drag, or its Move menu): src/commitments/lanes.ts move.
+  // {lane: inbox|next|doing|on_me|waiting|done|auto, waiting_on?, follow_up?, need?}
+  {
+    method: 'POST',
+    path: /^\/api\/commitments\/(\d+)\/lane$/,
+    handle: async (c) => {
+      const body = await c.body();
+      try {
+        return c.send(c.res, 200, await require('../commitments/lanes.ts').move(Number(c.m?.[1]), {
+          lane: body.lane, waiting_on: body.waiting_on, follow_up: body.follow_up, need: body.need, reason: body.reason,
+        }));
+      } catch (e) {
+        const err = e as Error & { status?: number };
+        return c.send(c.res, err.status || 500, { error: err.message });
+      }
+    },
+  },
   {
     method: 'POST',
     path: /^\/api\/commitments\/(\d+)\/status$/,
@@ -515,6 +534,8 @@ const ROUTES: Route[] = [
   { method: 'GET', path: '/cardplan.js', handle: file('cardplan.client.js', JS) },
   // The "Build agents need you" card (buildasks.client.js): open Build asks, answered through api/build/<run>/reply.
   { method: 'GET', path: '/buildasks.js', handle: file('buildasks.client.js', JS) },
+  // Plan's kanban board: its columns, drag and drop, the Move menu and the questions a move asks (kanban.client.js).
+  { method: 'GET', path: '/kanban.js', handle: file('kanban.client.js', JS) },
   { method: 'GET', path: '/api/cardplans', handle: async (c) => c.send(c.res, 200, { plans: await require('../cardplans.ts').list({ status: c.url.searchParams.get('status') || null }) }) },
   {
     method: 'POST',

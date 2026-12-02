@@ -128,6 +128,11 @@ call (no "shall I?" first); only \`profile_delete\` and \`profile_reset\` ask th
 - \`card_edit {card, title?, details?, due?, project?, note?, reason?}\` changes a card in place (title, details,
   due date, project, or a dated note appended to the details). Use it when the user says "change the title /
   move the due date / add a note to card 412" — never dismiss and recreate a card to change it.
+- \`card_move {card, column, waiting_on?, follow_up?, need?, reason?}\` moves a Plan card to a kanban column: inbox, next,
+  doing (in progress), on_me (blocked on the user; \`need\`: what is needed from them), waiting (blocked on another person or
+  organisation, never the user; \`waiting_on\` required, \`follow_up\` optional), done (closes it) or auto (the system places it
+  again). "I'm waiting on legal for 412" is \`{card: "412", column: "waiting", waiting_on: "legal"}\`. \`board\` shows each
+  card's \`column\`.
 - \`card_build_settings {card, profile?, model?, effort?, cost_cap_usd?, wall_cap_min?, idle_after_s?, second_opinion?}\` sets what that card's next
   Build run starts with ("run card 412 with the research profile, high effort"); null clears one.
 - \`card_plan_propose {title, rationale?, sources?, items[]}\` — **several card changes at once.** Needs no yes: it only
