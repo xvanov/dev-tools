@@ -985,7 +985,8 @@ It is a guard against reading secrets by habit or accident, **not a sandbox**: a
 print a variable it loaded.
 
 **Build runs can start Build runs** (decision D42): for a big goal, an agent can split off independent pieces as child
-runs (`pa run spawn --task "…"`, or `pa do` inside a run), each its own agent, branch and Loop. Children are at most two
+runs (`pa run spawn --task "…"`, or `pa do` inside a run), each its own agent, branch and Loop. The Ask chat can add a
+child to a working run too ("start that as a child of run 12": `build_start` with `parent_run`), under the same limits. Children are at most two
 levels deep (`PA_BUILD_MAX_DEPTH`), at most 4 working at once per run (`PA_BUILD_MAX_CHILDREN`), and the whole tree shares
 the first run's cost cap (raise it with `pa run budget <run> <usd>`); when a child ends, its parent is told in its session
 and can read the result (`pa run children`, `pa run wait`). Stopping a run stops its children. The Build board shows

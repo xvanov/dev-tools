@@ -722,7 +722,7 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
 - Tree verbs (D42, below): `pa run spawn`, `pa run children`, `pa run wait` (agent), `pa run budget <id> <usd>` (owner).
 - Jarvis verbs: `pa run list|status|stop <id>`, `pa run reply <id> "<text>"` (answers the open ask),
   `pa run send <id> "<text>"` (typed into the session), `pa run sessions`, `pa run match` (Run sessions, below). Chat tools: `build_runs`, `build_run`, `build_reply`,
-  `build_send`, `build_stop`, `build_start` (`profile`, `model`, `effort`, `second_opinion`), `build_set_idle`, `build_session_match`. An open ask is a "needs you" notice and a lane on Build (`/factory`).
+  `build_send`, `build_stop`, `build_start` (`profile`, `model`, `effort`, `second_opinion`; `parent_run` and `cost_cap_usd` for a child run, D42), `build_set_idle`, `build_session_match`. An open ask is a "needs you" notice and a lane on Build (`/factory`).
 - A run whose session vanishes without `pa run done` is failed at once, with an urgent notice (heartbeat).
 - **The Loop** (`src/build/loop.ts` pure, `src/build/loopRun.ts` run by the 15 s `build-runs` pass; PLAN.md D38): "done" is
   verified by code, never by a model, and never by a reviewer agent (one agent per task stays). A structured `pa run done`
@@ -778,7 +778,8 @@ model. Not for opencode runs: the subscription limit meters and the folder-trust
   file in a way no pattern sees (`cat $(printf '\x2eenv')`); it stops reading by habit or accident, not a determined agent.
 - **Run trees** (`src/build/tree.ts`; PLAN.md D42): a Build agent may start child Build runs for INDEPENDENT pieces of its
   task, `pa run spawn --task "…" [--repo] [--profile] [--model] [--cost-cap]` or `pa do` with `$JARVIS_RUN_ID` set (the
-  child's repo defaults to the parent's). Each child is an ordinary run (own agent, worktree, branch, Loop) with
+  child's repo defaults to the parent's). The Ask chat starts one with `build_start {task, parent_run, cost_cap_usd?}`
+  (`src/mcp/chatTools.ts`): the same `build.start` path, so the same limits; no second opinion on a child. Each child is an ordinary run (own agent, worktree, branch, Loop) with
   `parent_run_id`, `root_run_id`, `depth` (sql/055, sql-sqlite/027). Limits: depth `PA_BUILD_MAX_DEPTH` (default 2: root 0,
   child 1, grandchild 2), `PA_BUILD_MAX_CHILDREN` (4) open children per run; a read-only parent's children must be read-only.
   **Shared budget:** the root's cost cap covers the whole tree (`pa run budget <run> <usd>` gives it its own, `--clear`

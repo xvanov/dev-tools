@@ -108,6 +108,8 @@ const READ_TOOLS = [
         effort: { type: 'string', enum: ['low', 'medium', 'high', 'xhigh', 'max'], description: "Overrides the profile's effort." },
         idle_after_s: { type: 'integer', minimum: 30, maximum: 21600, description: 'Seconds of silence (no transcript, terminal or message activity) before the run counts as idle and you are told. Default 240; quick tasks 120; long builds or research 900+.' },
         second_opinion: { type: ['string', 'null'], maxLength: 40, description: "Research/report tasks only (a read-only profile): also run the same task on this other read-only profile (a different model), then one model call fuses the two reports into one (agreements, disagreements, what only each saw, a recommendation). Returns run and sibling. Refused for coding tasks. 'off' or null: none (even if the card asks for one)." },
+        parent_run: { type: 'integer', minimum: 1, description: "Start this as a CHILD of that working Build run (a run tree, as `pa run spawn`): an independent piece of the parent's goal with its own agent, worktree and branch, its repo defaulting to the parent's, reported back to the parent when it ends. The same limits apply: depth (default 2 below the root), at most 4 working children per run, the root's cost cap shared by the whole tree, a read-only parent's children read-only; a refusal names the limit. No second opinion." },
+        cost_cap_usd: { type: 'number', exclusiveMinimum: 0, maximum: 1000, description: "With parent_run only: the child's own cost cap; it gets at most what the tree has left." },
       },
       additionalProperties: false,
     },
@@ -668,6 +670,20 @@ async function loopOf(r: Row, full = false): Promise<Json> {
   return full ? { ...short, attempts: v.attempts } : short;
 }
 
+/** Pure: build_start's run-tree arguments (D42): null for a top-level run, else the parent and the child's own cap. */
+function childOf(args: Json): { run: number; costCapUsd: number | null } | null {
+  const cap = args.cost_cap_usd != null ? Number(args.cost_cap_usd) : null;
+  if (args.parent_run == null) {
+    if (cap != null) throw new Error("cost_cap_usd is for a child run (with parent_run); a top-level run takes its profile's cap");
+    return null;
+  }
+  const run = Number(args.parent_run);
+  if (!Number.isInteger(run) || run < 1) throw new Error('parent_run must be a Build run id (from build_runs)');
+  if (cap != null && !(cap > 0 && cap <= 1000)) throw new Error('cost_cap_usd must be a number of dollars above 0 (at most 1000)');
+  if (args.second_opinion != null && String(args.second_opinion).toLowerCase() !== 'off') throw new Error('a child run takes no second opinion: start the pair as a top-level run');
+  return { run, costCapUsd: cap };
+}
+
 function runView(r: Row): Json {
   return {
     id: r.id, state: r.state, task: String(r.task).slice(0, 160), model: r.model, harness: require('../build/harness.ts').harnessOf(r), cost_usd: Number(r.cost_usd || 0), cost_is: require('../build/harness.ts').costKind(r), branch: r.branch || null,
@@ -721,8 +737,10 @@ async function handle(name: string, args: Json = {}) {
     case 'build_start': {
       const card = args.card != null ? parseCardId(args.card) : null;
       if (card?.proposal) throw new Error(`p${card.proposal} is an offer, not a card`);
-      const r = await require('../build/index.ts').start({ commitmentId: card ? card.commitment : null, task: args.task ? String(args.task) : null, repoPath: args.repo ? String(args.repo).trim() : null, model: args.model || null, profile: args.profile || null, effort: args.effort || null, idleAfterS: args.idle_after_s || null, secondOpinion: args.second_opinion });
-      return { ...runView(r), url: r.url || null, ...(r.sibling ? { sibling: r.sibling, second_opinion_group: r.group } : {}) };
+      // A child of a working Build run (D42): build.start checks the tree's limits exactly as `pa run spawn` does.
+      const parent = childOf(args);
+      const r = await require('../build/index.ts').start({ commitmentId: card ? card.commitment : null, task: args.task ? String(args.task) : null, repoPath: args.repo ? String(args.repo).trim() : null, model: args.model || null, profile: args.profile || null, effort: args.effort || null, idleAfterS: args.idle_after_s || null, secondOpinion: parent ? null : args.second_opinion, ...(parent ? { parentRunId: parent.run, costCapUsd: parent.costCapUsd } : {}) });
+      return { ...runView(r), url: r.url || null, ...(parent ? { cost_cap_usd: Number(r.cost_cap_usd) } : {}), ...(r.sibling ? { sibling: r.sibling, second_opinion_group: r.group } : {}) };
     }
     case 'build_set_idle': {
       const r = await require('../build/index.ts').setIdle(Number(args.run), args.seconds);
