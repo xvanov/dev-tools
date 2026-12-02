@@ -53,12 +53,14 @@ const { available } = require('../src/db/sqlite.ts');
 
   // Fields change; the ledger says who, why and what it replaced.
   const id = await card('Send the Q3 numbers to Ada');
-  const r = await editCard(id, { title: 'Send Q3 numbers to Ada by Friday', due: '2026-12-01', note: 'she asked twice', reason: 'Ada moved the deadline' });
+  // A date a year ahead: a fixed one turns into "a date in the past" and fails the day it passes.
+  const DUE = `${new Date().getFullYear() + 1}-06-15`;
+  const r = await editCard(id, { title: 'Send Q3 numbers to Ada by Friday', due: DUE, note: 'she asked twice', reason: 'Ada moved the deadline' });
   assert.deepStrictEqual(r.changed, ['title', 'details', 'due']);
   const c = await row(id);
   assert.strictEqual(c.summary, 'Send Q3 numbers to Ada by Friday');
   assert.match(c.detail, /^old details\n\nNote \(\d{4}-\d{2}-\d{2}\): she asked twice$/, 'a note is appended, details kept');
-  assert.ok(String(c.due_at).startsWith('2026-12-01') || new Date(c.due_at).getFullYear() === 2026, 'due set');
+  assert.ok(String(c.due_at).startsWith(DUE) || new Date(c.due_at).getFullYear() === Number(DUE.slice(0, 4)), 'due set');
   assert.ok(c.touched_at, 'a person edit stamps touched_at');
   assert.strictEqual(c.status, 'open', 'status untouched');
   const hist = await ledger.history(id);
