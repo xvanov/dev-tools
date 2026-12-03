@@ -92,6 +92,9 @@ Set `OLLAMA_MODEL` to use a different model.
 | `VD_RECORDER_LOG` | `recorder.log` beside the script | Per-session phases, timings, errors with tracebacks, watchdog stack dumps |
 | `VD_WATCHDOG` | `1` | `0` disables the recorder's per-phase watchdog |
 | `VD_LOW_DISK_MB` | `500` | Below this much free temp space the overlay warns before recording |
+| `VD_ACTIVITY_LOG` | `speech-activity.jsonl` in `~/.local/voice-dictation` (Windows: `%LOCALAPPDATA%\voice-dictation`) | The speech-activity log (below) |
+| `VOICE_INSTALL_DIR` | `~/.local/voice-dictation` | Linux: where `linux/voice-toggle.sh` looks for the installed venv, `recorder.py` and `overlay.py` |
+| `INSTALL_GPU` | `1` | Linux installer only: `0` skips the CUDA libraries (a CPU-only install) |
 
 Two processes read these. The server (`WHISPER_*`, `TRANSCRIBE_*`, `IDLE_TIMEOUT_SEC`,
 `CUDA_RETRY_SEC`, `VD_SERVER_LOG`, `VD_ACTIVITY_LOG`) takes them from the systemd unit on Linux
