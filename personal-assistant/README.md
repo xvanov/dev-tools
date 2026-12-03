@@ -1709,7 +1709,9 @@ at `/talk/models/`, so no CDN); runs `voice/selftest.py`; and registers `pa-voic
 `voice/server.py` on 127.0.0.1:47830 at logon. The service opts itself out of Windows' power
 throttling (EcoQoS) — background processes otherwise run 5–10× slower on this laptop — and keeps
 Kokoro loaded (~0.9 GB of GPU memory). `PA_VOICE_URL=off` turns it off for the PA (browser voices,
-silence-only end of turn); `PA_VOICE_MODELS` moves the model folder.
+silence-only end of turn); `PA_VOICE_MODELS` moves the model folder. To move the port, set
+`PA_VOICE_URL` (or `PA_VOICE_PORT`) in `.env`: the server and the dashboard both read it, and
+the server picks up the change when it restarts.
 
 On Linux:
 

@@ -141,6 +141,11 @@ function parseMachines(text: string) {
   return machines;
 }
 
+function voiceUrl() {
+  const url = env('PA_VOICE_URL', `http://127.0.0.1:${envInt('PA_VOICE_PORT', 47830)}`);
+  return url === 'off' ? '' : url.replace(/\/+$/, '');
+}
+
 function defaultReposRoot() {
   return platform.defaults.reposRoot();
 }
@@ -475,8 +480,11 @@ const config = {
   // (Silero VAD, the "hey jarvis" wake word, onnxruntime-web) are served from
   // `models` at /talk/models/. PA_VOICE_URL=off turns the service off: the
   // page speaks with the browser's voices and ends turns on silence alone.
+  // One setting for both ends: unset, the URL is loopback on PA_VOICE_PORT
+  // (so http://127.0.0.1:47830 by default), and voice/server.py listens on
+  // PA_VOICE_PORT, else on this URL's port.
   voice: {
-    url: env('PA_VOICE_URL', 'http://127.0.0.1:47830') === 'off' ? '' : env('PA_VOICE_URL', 'http://127.0.0.1:47830').replace(/\/+$/, ''),
+    url: voiceUrl(),
     defaultVoice: env('PA_VOICE', 'bf_isabella'),
     models: expandHome(env('PA_VOICE_MODELS', path.join(dataDir, 'voice-models'))),
     python: env('PA_VOICE_PYTHON', platform.defaults.venvPython(path.join(dataDir, 'voice-venv'))),

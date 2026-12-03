@@ -3,6 +3,10 @@ end-of-turn judge (smart-turn v3.2 on the CPU), on loopback only.
 
     python -I voice/server.py [--port 47830] [--models DIR] [--voice bf_isabella]
 
+The port, without --port: PA_VOICE_PORT, else the port in PA_VOICE_URL (the
+address the dashboard calls), else 47830; each from the environment, then
+personal-assistant/.env, then the repo's .env.
+
     GET  /health    {ok, ready, device, voices, defaultVoice, sampleRate, turn}
     GET  /voices    {voices: [{id, label, lang}], defaultVoice}
     POST /tts       {"text", "voice"?, "speed"?} -> 24 kHz mono audio, streamed:
@@ -408,14 +412,73 @@ def health_answers(host, port, timeout=2.0):
         return False
 
 
+DEFAULT_PORT = 47830
+TOOL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ENV_FILES = [os.path.join(TOOL_DIR, '.env'), os.path.join(os.path.dirname(TOOL_DIR), '.env')]
+
+
+def env_files(files=None):
+    """KEY=value lines from personal-assistant/.env, then the repo's .env (the first file wins),
+    the way src/config.ts reads them."""
+    out = {}
+    for path in reversed(ENV_FILES if files is None else files):
+        try:
+            with open(path, encoding='utf8') as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        for raw in lines:
+            line = raw.strip()
+            if not line or line.startswith('#') or '=' not in line:
+                continue
+            key, value = line.split('=', 1)
+            key, value = key.strip(), value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+                value = value[1:-1]
+            if key:
+                out[key] = value
+    return out
+
+
+def default_port(environ=None, files=None):
+    """One setting for both ends: PA_VOICE_PORT when set, else the port of PA_VOICE_URL (what the
+    dashboard calls), else 47830. Each from the environment, then the .env files, as config.ts does."""
+    environ = os.environ if environ is None else environ
+    from_files = None
+
+    def setting(name):
+        nonlocal from_files
+        if environ.get(name):
+            return environ[name]
+        if from_files is None:
+            from_files = env_files(files)
+        return from_files.get(name) or None
+
+    port = setting('PA_VOICE_PORT')
+    if port:
+        return int(port)
+    url = setting('PA_VOICE_URL')
+    if url and url != 'off':
+        from urllib.parse import urlsplit
+        try:
+            parsed = urlsplit(url if '//' in url else f'http://{url}')
+            if parsed.port:
+                return parsed.port
+        except ValueError:
+            pass
+    return DEFAULT_PORT
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--host', default='127.0.0.1')
-    ap.add_argument('--port', type=int, default=int(os.environ.get('PA_VOICE_PORT', '47830')))
+    ap.add_argument('--port', type=int, default=None)
     ap.add_argument('--models', default=os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'personal-assistant', 'voice-models'))
     ap.add_argument('--voice', default=os.environ.get('PA_VOICE', 'bf_isabella'))
     ap.add_argument('--device', default='cuda')
     args = ap.parse_args(argv)
+    if args.port is None:
+        args.port = default_port()
     if args.host not in ('127.0.0.1', 'localhost', '::1'):
         sys.exit('pa-voice binds loopback only')
 

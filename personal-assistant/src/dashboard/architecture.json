@@ -279,7 +279,8 @@
       "env": [
         {
           "name": "PA_VOICE_URL",
-          "default": "http://127.0.0.1:47830"
+          "default": "http://127.0.0.1:47830",
+          "what": "where the dashboard calls voice/server.py (unset: loopback on PA_VOICE_PORT); unless PA_VOICE_PORT is set, the server listens on this URL's port"
         },
         {
           "name": "PA_VOICE",
@@ -288,7 +289,7 @@
         {
           "name": "PA_VOICE_PORT",
           "default": "47830",
-          "what": "voice/server.py's port, from its own environment; the dashboard finds it through PA_VOICE_URL, so change both"
+          "what": "voice/server.py's port (environment, then personal-assistant/.env, then the repo's .env); unset, PA_VOICE_URL's port, else 47830. Set one of the two"
         }
       ],
       "code": [

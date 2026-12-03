@@ -277,7 +277,7 @@ on Linux (`PA_DATA_DIR`).
 | `PA_DECISION_API_KEY` | the Azure key (when no `PA_DECISION_ENDPOINT`) | *Secret.* ...its key; with neither, Entra ID sign-in is used |
 | `PA_DECISION_ANSWER_THRESHOLD` | `0.85` | ...the probability above which the fast lane answers a turn itself |
 | `PA_VOICE_PYTHON` | the venv at `<data dir>/voice-venv` | The Python that runs `voice/server.py` |
-| `PA_VOICE_PORT` | `47830` | The port `voice/server.py` listens on, read from that process's own environment. The dashboard finds it through `PA_VOICE_URL`, so change both together |
+| `PA_VOICE_PORT` | `47830` | The port `voice/server.py` listens on. Set this or `PA_VOICE_URL`, not both: unset, the server takes the port from `PA_VOICE_URL`, and an unset `PA_VOICE_URL` is `http://127.0.0.1:<PA_VOICE_PORT>`. `voice/server.py` reads both from its environment, then `personal-assistant/.env`, then the repo's `.env` |
 | `PA_TOASTS` | `1` | `0`: no desktop notification (Windows toast, `notify-send`); the dashboard feed still gets every message |
 
 **Dashboard and passkeys**
