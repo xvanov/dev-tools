@@ -298,7 +298,7 @@ on Linux (`PA_DATA_DIR`).
 | `PA_BUILD_WALL_CAP_MIN` | `120` | Wall-clock cap of such a run, minutes |
 | `PA_CLAUDE_CREDENTIALS` | `~/.claude/.credentials.json` | The Claude Code credentials file whose login the subscription-usage readout queries |
 | `PA_USAGE_CACHE` | `<data dir>/usage-last.json` | Where the last subscription-usage reading is kept |
-| `OPENCODE_BIN` | `~/.opencode/bin/opencode` when present, else `opencode` on PATH | The opencode CLI for opencode runs |
+| `OPENCODE_BIN` | `~/.opencode/bin/opencode` when present, else `opencode` on PATH | The opencode CLI for opencode runs. termhub finds it the same way (`termhub/lib/opencodeBin.ts`) |
 
 **Supervisor, runtime and updates**
 

@@ -286,7 +286,8 @@ function launch(m: { model: string; variant: string | null; maxTokens: number | 
 
 // ---- tracking: opencode's own store ----
 
-/** opencode's CLI: OPENCODE_BIN (environment or .env), else ~/.opencode/bin/opencode when present (a service's PATH often lacks it), else PATH. */
+/** opencode's CLI: OPENCODE_BIN (environment or .env), else ~/.opencode/bin/opencode when present (a service's PATH often lacks it), else PATH.
+ *  termhub/lib/opencodeBin.ts repeats this order: change both. */
 function bin(): string {
   const set = require('../config.ts').env('OPENCODE_BIN');
   if (set) return set;

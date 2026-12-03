@@ -18,7 +18,7 @@ type Json = import('./types.ts').Json;
 const path = require('path');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
-const { findOnPath } = require('./shell.ts');
+const { opencodeBin } = require('./opencodeBin.ts');
 
 const execFileP = promisify(execFile);
 
@@ -31,19 +31,19 @@ function normPath(p: any) {
   return path.normalize(String(p)).replace(/[\\/]+$/, '');
 }
 
-let binPath: any; // resolved once and cached — null means "not found on PATH"
+let binPath: any; // resolved once and cached (lib/opencodeBin.ts) — null means "no opencode found"
 function resolveBin() {
-  if (binPath === undefined) binPath = findOnPath(['opencode']);
+  if (binPath === undefined) binPath = opencodeBin();
   return binPath;
 }
 
-// The Windows install is a `.cmd` shim; CreateProcess can't launch that
+// The Windows npm install is a `.cmd` shim; CreateProcess can't launch that
 // directly (confirmed: throws EINVAL without a shell), so route through a
-// shell only where that's actually necessary.
+// shell only where that's actually necessary: not for an .exe (~/.opencode/bin).
 function run(args: any, cwd: any) {
   const bin = resolveBin();
-  if (!bin) return Promise.reject(new Error('opencode not found on PATH'));
-  return execFileP(bin, args, { cwd, shell: process.platform === 'win32', timeout: 10000, windowsHide: true });
+  if (!bin) return Promise.reject(new Error('opencode not found (OPENCODE_BIN, ~/.opencode/bin, PATH)'));
+  return execFileP(bin, args, { cwd, shell: process.platform === 'win32' && !/\.exe$/i.test(bin), timeout: 10000, windowsHide: true });
 }
 
 async function listSessions(cwd: any) {

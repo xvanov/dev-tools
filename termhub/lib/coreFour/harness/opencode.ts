@@ -71,12 +71,13 @@ function portOf(session: Json | null | undefined): number | null {
 
 const registryCache = new Map<number, { at: number; models: Map<string, Json> }>();
 
-/** opencode's CLI (OPENCODE_BIN, else on PATH), for what must work with no opencode session running. */
+/** opencode's CLI (lib/opencodeBin.ts: OPENCODE_BIN, else ~/.opencode/bin, else PATH), for what must work with no opencode session running. */
 function cli(args: string[], timeoutMs = 30_000): Promise<string> {
   const { execFile } = require('child_process');
   const env = { ...process.env, ...providerEnv({}) };
+  const bin = require('../../opencodeBin.ts').opencodeBin() || 'opencode';
   return new Promise((resolve, reject) => {
-    execFile(process.env.OPENCODE_BIN || 'opencode', args, { env, timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024, windowsHide: true }, (err: Error | null, out: string) => (err ? reject(err) : resolve(String(out))));
+    execFile(bin, args, { env, timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024, windowsHide: true }, (err: Error | null, out: string) => (err ? reject(err) : resolve(String(out))));
   });
 }
 

@@ -645,7 +645,7 @@ All optional environment variables:
 | `TERMHUB_WATCHDOG_SERVICE` | `termhub` | Linux: the systemd unit `watchdog/watchdog.sh` checks and restarts |
 | `PA_DISPATCH_URL` | `http://127.0.0.1:<PA_DISPATCH_PORT>` | With `PA_PASSKEYS=on`: the PA dashboard the Keys API asks whether this browser has a passkey session (`lib/secretsApi.ts`) |
 | `PA_DISPATCH_PORT` | `7300` | The port in that default URL. This and `PA_DISPATCH_URL` are also read from the same three `.env` files as `PA_PASSKEYS` |
-| `OPENCODE_BIN` | `opencode` on PATH | The opencode CLI termhub runs to read opencode's model list |
+| `OPENCODE_BIN` | `~/.opencode/bin/opencode` when present, else `opencode` on PATH | The opencode CLI termhub runs to read opencode's model list and an opencode session's model, found as the PA finds it (`lib/opencodeBin.ts`). Also read from `termhub/.env`, `personal-assistant/.env` or the repo's `.env` |
 | `PASSWORD_STORE_DIR` | `~/.password-store` | Linux: the `pass` store the Keys page keeps its secrets in (under `termhub/`) |
 
 Set by termhub for its own children, not by you: `JARVIS_CF_URL` (an opencode session's capture
@@ -678,6 +678,7 @@ On Linux set these with `systemctl --user edit termhub`; on Windows via `setx` +
 | `lib/claudeModel.ts` | Locates a Claude session's transcript and tails it for the model label (`modelLabel` in `/api/sessions`; no longer shown in the sidebar) |
 | `lib/opencodeApi.ts` | Talks to an opencode TUI's own HTTP API (termhub launches each with `--port`): model, turns, and its event stream |
 | `lib/opencodeModel.ts` | Fallback for an opencode session with no API port — reads the model via `opencode export` |
+| `lib/opencodeBin.ts` | Which opencode CLI to run: `OPENCODE_BIN`, else `~/.opencode/bin/opencode`, else PATH (the PA's order) |
 | `lib/exec.ts` | `POST /api/exec`: runs one argv (no shell) with a cwd, timeout and output cap and returns `{code, stdout, stderr}` — how the personal assistant makes another machine do something without typing at a shell |
 | `lib/machinePower.ts` | `GET/POST /api/machine/power`: the ⏻ button in the sidebar footer restarts this machine. *Restart* asks systemd (then `sudo -n systemctl`), and forces it if that hangs or the machine is still up 2 min later; *Force restart* types Alt+SysRq+S/U/B into the keyboard's evdev node (the termhub user must be in the `input` group; needs `kernel.sysrq` 1 or bit 128), then tries `sudo -n` on `/proc/sysrq-trigger`. Confirmed by typing the machine name. Windows: `shutdown /r` |
 | `lib/sessionEnv.ts` | `POST /api/sessions {env?, unsetEnv?}`: variables set/removed on top of termhub's own environment for that session (and kept for its restore), answered with `envApplied: true` — how the personal assistant starts a run that may not push without push credentials |
