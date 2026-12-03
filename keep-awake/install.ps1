@@ -20,11 +20,14 @@ $ScriptSrc  = Join-Path $PSScriptRoot 'KeepAwake.ps1'
 $ScriptDest = Join-Path $InstallDir 'KeepAwake.ps1'
 
 if ($Uninstall) {
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue |
         Unregister-ScheduledTask -Confirm:$false
-    Get-Process powershell -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and ($_.CommandLine -match 'KeepAwake.ps1') } |
-        Stop-Process -Force -ErrorAction SilentlyContinue
+    # Get-Process has no CommandLine on Windows PowerShell 5.1 (and StrictMode
+    # makes reading it an error that aborted the uninstall); CIM has it on all.
+    Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe' OR Name = 'pwsh.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and ($_.CommandLine -match 'KeepAwake\.ps1') } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force }
     Write-Host "KeepAwake uninstalled."
     return
