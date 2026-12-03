@@ -642,6 +642,16 @@ All optional environment variables:
 | `TERMHUB_CLAUDE_BIN` | — | A `claude` binary to try first |
 | `TERMHUB_NO_WATCHDOG_SETUP` | — | `1`: termhub does not install or re-assert the watchdog when it starts (Linux) |
 | `TERMHUB_SERVICE` | `termhub` | Linux: the systemd unit `linux/update.sh` restarts |
+| `TERMHUB_WATCHDOG_SERVICE` | `termhub` | Linux: the systemd unit `watchdog/watchdog.sh` checks and restarts |
+| `PA_DISPATCH_URL` | `http://127.0.0.1:<PA_DISPATCH_PORT>` | With `PA_PASSKEYS=on`: the PA dashboard the Keys API asks whether this browser has a passkey session (`lib/secretsApi.ts`) |
+| `PA_DISPATCH_PORT` | `7300` | The port in that default URL |
+| `OPENCODE_BIN` | `opencode` on PATH | The opencode CLI termhub runs to read opencode's model list |
+| `PASSWORD_STORE_DIR` | `~/.password-store` | Linux: the `pass` store the Keys page keeps its secrets in (under `termhub/`) |
+
+Set by termhub for its own children, not by you: `JARVIS_CF_URL` (an opencode session's capture
+endpoint, read by `opencode/jarvis-core-four.js`), `TERMHUB_KOKORO_MODEL` / `TERMHUB_KOKORO_VOICES`
+(the model files `lib/kokoro_helper.py` loads, from `TERMHUB_KOKORO_DIR`), and
+`TERMHUB_WATCHDOG_ESCALATION=1` (put on the escalated Claude Code run; nothing reads it).
 
 On Linux set these with `systemctl --user edit termhub`; on Windows via `setx` + restart the task.
 
