@@ -65,11 +65,11 @@ import paths
 # the pass that reads these files measures silence rather than counting samples.
 warnings.filterwarnings("ignore", category=sc.SoundcardRuntimeWarning)
 
-SAMPLE_RATE = int(os.environ.get("PA_AUDIO_SAMPLE_RATE", "16000"))
+SAMPLE_RATE = int(paths.setting("PA_AUDIO_SAMPLE_RATE", "16000"))
 BLOCK = 4096
 # Fifteen-minute files: a damaged file or a failed pass costs a quarter of an
 # hour, not a meeting, and a transcript is ready minutes after you stop talking.
-ROLL_MINUTES = int(os.environ.get("PA_AUDIO_ROLL_MINUTES", "15"))
+ROLL_MINUTES = int(paths.setting("PA_AUDIO_ROLL_MINUTES", "15"))
 
 
 def log(msg: str) -> None:
@@ -113,8 +113,12 @@ def paused(pause_file: str) -> bool:
 #
 # A Bluetooth headset's mic only exists while a call holds it open, so the
 # choice is re-made every few seconds (MIC_RECHECK_SECONDS).
-MIC_PREFER = os.environ.get("PA_AUDIO_MIC", r"headset|hands-free")
-SPEAKER_PREFER = os.environ.get("PA_AUDIO_SPEAKER", "")
+#
+# These two, like every PA_AUDIO_* read here, come from the environment, else
+# personal-assistant/.env or the repo's .env (paths.setting): the Linux units
+# set them, the Windows scheduled tasks start capture with no settings at all.
+MIC_PREFER = paths.setting("PA_AUDIO_MIC", r"headset|hands-free")
+SPEAKER_PREFER = paths.setting("PA_AUDIO_SPEAKER", "")
 MIC_RECHECK_SECONDS = 5
 CALL_APPS = ("ms-teams", "teams", "zoom", "webex", "slack", "discord")
 _last_active_speaker_id: str | None = None
@@ -424,9 +428,9 @@ def run(stream: str, spool: str, pause_file: str, roll_file: str) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Always-on audio capture (one process per stream)")
     parser.add_argument("--stream", choices=["mic", "loopback"], required=True)
-    parser.add_argument("--spool", default=os.environ.get("PA_AUDIO_DIR"))
-    parser.add_argument("--pause-file", default=os.environ.get("PA_AUDIO_PAUSE_FILE"))
-    parser.add_argument("--roll-file", default=os.environ.get("PA_AUDIO_ROLL_FILE"))
+    parser.add_argument("--spool", default=paths.setting("PA_AUDIO_DIR"))
+    parser.add_argument("--pause-file", default=paths.setting("PA_AUDIO_PAUSE_FILE"))
+    parser.add_argument("--roll-file", default=paths.setting("PA_AUDIO_ROLL_FILE"))
     args = parser.parse_args()
 
     spool = args.spool or paths.default_spool()

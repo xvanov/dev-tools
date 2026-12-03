@@ -23,13 +23,14 @@ function quote(value) {
 function render(template, values) {
   return template.replace(/__([A-Z_]+)__/g, (m, key) => {
     if (!(key in values)) throw new Error(`units: no value for ${m}`);
-    return key === 'MIC_ENV' ? values[key] : quote(values[key]);
+    return key.endsWith('_ENV') ? values[key] : quote(values[key]);
   });
 }
 
 function values() {
   const { config, env } = require('../src/config.ts');
   const mic = env('PA_AUDIO_MIC');
+  const speaker = env('PA_AUDIO_SPEAKER');
   return {
     DIR: path.resolve(__dirname, '..'),
     NODE: process.execPath,
@@ -40,6 +41,7 @@ function values() {
     ROLL_MINUTES: config.audio.rollMinutes,
     SAMPLE_RATE: config.audio.sampleRate,
     MIC_ENV: mic ? `Environment="PA_AUDIO_MIC=${quote(mic)}"` : '# PA_AUDIO_MIC unset: headset|hands-free',
+    SPEAKER_ENV: speaker ? `Environment="PA_AUDIO_SPEAKER=${quote(speaker)}"` : '# PA_AUDIO_SPEAKER unset: the default output',
     VOICE_PY: config.voice.python,
     VOICE_MODELS: config.voice.models,
   };
@@ -70,4 +72,4 @@ function main(argv) {
 
 if (require.main === module) main(process.argv.slice(2));
 
-module.exports = { render, quote };
+module.exports = { render, quote, values };

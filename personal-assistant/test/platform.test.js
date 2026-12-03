@@ -358,7 +358,7 @@ print(json.dumps({"active": d.active_sources(data["o"], data["s"]), "monitor": d
   const tpl = fs.readFileSync(path.join(__dirname, '..', 'linux', 'pa-capture@.service'), 'utf8');
   const out = units.render(tpl, {
     DIR: '/home/q/dev tools/pa', NODE: '/usr/bin/node', PY: '/d/50%off/venv/bin/python', AUDIO_DIR: '/d/a"b', PAUSE_FILE: '/d/p',
-    ROLL_FILE: '/d/r', ROLL_MINUTES: 15, SAMPLE_RATE: 16000, MIC_ENV: '',
+    ROLL_FILE: '/d/r', ROLL_MINUTES: 15, SAMPLE_RATE: 16000, MIC_ENV: '', SPEAKER_ENV: '',
   });
   assert.ok(out.includes('ExecStart="/d/50%%off/venv/bin/python" "/home/q/dev tools/pa/audio/capture.py" --stream %i'), 'a % in a path is not a systemd specifier; %i is');
   assert.ok(out.includes('Environment="PA_AUDIO_DIR=/d/a\\"b"'), 'quotes cannot end the word');

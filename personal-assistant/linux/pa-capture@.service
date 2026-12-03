@@ -27,6 +27,7 @@ Environment="PA_AUDIO_ROLL_FILE=__ROLL_FILE__"
 Environment="PA_AUDIO_ROLL_MINUTES=__ROLL_MINUTES__"
 Environment="PA_AUDIO_SAMPLE_RATE=__SAMPLE_RATE__"
 __MIC_ENV__
+__SPEAKER_ENV__
 ExecStart="__PY__" "__DIR__/audio/capture.py" --stream %i
 Restart=always
 RestartSec=10

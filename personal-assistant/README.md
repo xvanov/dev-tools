@@ -1310,7 +1310,11 @@ recorded a whole stand-up of your own words as silence. Capture asks Windows whi
 device another app (Teams, Zoom, a browser — anything but Python) is actively recording from
 and records that one; with no call, it takes a mic whose name matches `PA_AUDIO_MIC` (default
 `headset|hands-free`), else the default device. A Bluetooth headset's mic only appears while a
-call holds it open, so capture re-checks every five seconds and switches.
+call holds it open, so capture re-checks every five seconds and switches. `PA_AUDIO_SPEAKER` (a
+regex over output device names) picks the loopback side the same way; unset, the default output.
+Capture reads both, and the other `PA_AUDIO_*` settings, from its environment, else
+`personal-assistant/.env` or the repo's `.env` (`audio/paths.py`), as the worker does: the scheduled
+tasks pass none, and the Linux units carry what `linux/units.js` rendered.
 
 `pa mic pause 30` releases the device handle outright — it stops capture, not merely
 transcription — and the gate never lifts it, meeting or not. `pa mic on` between meetings

@@ -202,7 +202,7 @@ on Linux (`PA_DATA_DIR`).
 | `PA_AUDIO_SAMPLE_RATE` | `16000` | Capture sample rate, Hz |
 | `PA_AUDIO_ROLL_MINUTES` | `15` | Capture starts a new file every this many minutes |
 | `PA_AUDIO_EPISODE_GAP_SECONDS` | `90` | Speech separated by a longer silence than this becomes separate recordings |
-| `PA_AUDIO_SPEAKER` | the system default output | A case-insensitive regex over output device names; the first match is the one recorded as "the other side". Read by `audio/capture.py` from its own environment only (the worker does not pass it on) |
+| `PA_AUDIO_SPEAKER` | the system default output | A case-insensitive regex over output device names; the first match is the one recorded as "the other side". Like `PA_AUDIO_MIC`, the Linux capture unit carries it (re-run `linux/install.sh` after changing it), and `audio/capture.py` also reads it from `personal-assistant/.env` or the repo's `.env`, which is how the Windows capture tasks get it (restart them after changing it) |
 | `PA_AUDIO_PAUSE_FILE` | `<data dir>/audio.paused` | While this file exists capture records nothing. The meeting gate creates and removes it |
 | `PA_AUDIO_GATE_POLL_SECONDS` | `5` | How often the meeting gate checks the calendar and the microphone |
 | `PA_AUDIO_GATE_LEAD_MINUTES` | `2` | The gate opens this many minutes before a calendar meeting starts |
