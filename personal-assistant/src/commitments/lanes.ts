@@ -76,7 +76,7 @@ function lane(v: unknown): Lane | 'auto' | null {
 
 const t = (v: unknown): number => {
   if (v == null || v === '') return NaN;
-  const n = v instanceof Date ? v.getTime() : Date.parse(String(v));
+  const n = typeof v === 'number' ? v : v instanceof Date ? v.getTime() : Date.parse(String(v));
   return Number.isFinite(n) ? n : NaN;
 };
 const newest = (xs: unknown[]): number => { const ok = xs.map(t).filter(Number.isFinite); return ok.length ? Math.max(...ok) : NaN; };
