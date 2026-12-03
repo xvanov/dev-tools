@@ -227,6 +227,11 @@
         {
           "name": "PA_TURN_LOG_DAYS",
           "default": "90"
+        },
+        {
+          "name": "PA_FAST_DECISION_TIMEOUT_MS",
+          "default": "6000",
+          "what": "ms before the fast lane gives up on a routing decision"
         }
       ],
       "code": [
@@ -279,6 +284,11 @@
         {
           "name": "PA_VOICE",
           "default": "bf_isabella"
+        },
+        {
+          "name": "PA_VOICE_PORT",
+          "default": "47830",
+          "what": "voice/server.py's port, from its own environment; the dashboard finds it through PA_VOICE_URL, so change both"
         }
       ],
       "code": [
@@ -493,6 +503,11 @@
         {
           "name": "PA_CHAT_APPROVAL_TIMEOUT_MS",
           "default": 300000
+        },
+        {
+          "name": "PA_CHAT_COMMAND",
+          "default": null,
+          "what": "the chat's whole command line instead of PA_CHAT_AGENT + PA_CHAT_MODEL; one that skips permissions is refused"
         }
       ],
       "code": [
@@ -691,6 +706,33 @@
         "personal-assistant/windows/pa-launch.ps1",
         "personal-assistant/linux/pa-launch.sh",
         "personal-assistant/test/launcher.test.js"
+      ],
+      "env": [
+        {
+          "name": "PA_BUN",
+          "default": null,
+          "what": "PA_RUNTIME=bun: the Bun to run; unset: the pinned one under jarvisd/.bun/"
+        },
+        {
+          "name": "PA_JARVISD_EXE",
+          "default": null,
+          "what": "PA_RUNTIME=jarvisd: the executable; unset: the path in jarvisd/dist/current"
+        },
+        {
+          "name": "PA_SUPERVISOR_CONTROL",
+          "default": null,
+          "what": "the control socket; unset: \\\\.\\pipe\\pa-supervisor-<port> or $XDG_RUNTIME_DIR/pa-supervisor-<port>.sock (process env only)"
+        },
+        {
+          "name": "PA_LEASE_POLL_MS",
+          "default": null,
+          "what": "lease retry interval; unset: 500 supervised, 15000 otherwise (process env only)"
+        },
+        {
+          "name": "PA_ONLY_PASSES",
+          "default": null,
+          "what": "comma-separated passes (wildcards) the worker runs, nothing else; unset: all (process env only)"
+        }
       ]
     },
     {
@@ -748,6 +790,26 @@
         {
           "name": "PA_PASSKEYS",
           "default": "off"
+        },
+        {
+          "name": "PA_PASSKEY_SESSION_MIN",
+          "default": "30",
+          "what": "idle minutes before a passkey session ends (process env only)"
+        },
+        {
+          "name": "PA_PASSKEY_SESSION_MAX_HOURS",
+          "default": "12",
+          "what": "hard ceiling on a passkey session, hours (process env only)"
+        },
+        {
+          "name": "PA_PASSKEY_STEPUP_SEC",
+          "default": "120",
+          "what": "seconds a step-up check stays valid for its approval (process env only)"
+        },
+        {
+          "name": "PA_ARCH_STACK",
+          "default": null,
+          "what": "which stack this page treats as its own; unset: work on Windows, else personal (process env only)"
         }
       ],
       "code": [
@@ -887,6 +949,46 @@
         {
           "name": "PA_SCHEDULED_BUILD_BUDGET_USD",
           "default": "10"
+        },
+        {
+          "name": "PA_MEMORY",
+          "default": "1",
+          "what": "0 stops the memory layer"
+        },
+        {
+          "name": "PA_MEMORY_MIN_INTERACTIONS",
+          "default": "4",
+          "what": "ties to you before a person gets a memory page"
+        },
+        {
+          "name": "PA_MEMORY_DREAM_HOUR",
+          "default": "2",
+          "what": "local hour after which the nightly consolidation may run"
+        },
+        {
+          "name": "PA_RECONCILE_EFFORT",
+          "default": "medium",
+          "what": "reasoning effort for the reconciler"
+        },
+        {
+          "name": "PA_REPLY_CLOSE_EFFORT",
+          "default": "low",
+          "what": "reasoning effort for reply-close"
+        },
+        {
+          "name": "PA_ROUTINES",
+          "default": "1",
+          "what": "0 stops the worker running routines"
+        },
+        {
+          "name": "PA_REPO_PROFILES_PER_SYNC",
+          "default": "60",
+          "what": "repo profiles written per registry sync, at most"
+        },
+        {
+          "name": "PA_BACKUP_EVERY_HOURS",
+          "default": "24",
+          "what": "how often the backup pass dumps"
         }
       ],
       "code": [
@@ -946,6 +1048,56 @@
         {
           "name": "PA_SESSIONS",
           "default": "1"
+        },
+        {
+          "name": "PA_AUDIO_GATE_POLL_SECONDS",
+          "default": "5",
+          "what": "how often the meeting gate checks calendar and mic"
+        },
+        {
+          "name": "PA_AUDIO_GATE_LEAD_MINUTES",
+          "default": "2",
+          "what": "gate opens this long before a calendar meeting"
+        },
+        {
+          "name": "PA_AUDIO_GATE_GRACE_MINUTES",
+          "default": "5",
+          "what": "and stays open this long after it ends"
+        },
+        {
+          "name": "PA_AUDIO_GATE_CALL_GRACE_SECONDS",
+          "default": "180",
+          "what": "gate stays open this long after another app last held the mic"
+        },
+        {
+          "name": "PA_IMPORT_CHUNK_SECONDS",
+          "default": "300",
+          "what": "meeting import: seconds per piece sent to the transcriber (at least 30)"
+        },
+        {
+          "name": "PA_TEAMS_CACHE_DEBOUNCE_MS",
+          "default": "300",
+          "what": "quiet after a Teams cache change before it is read"
+        },
+        {
+          "name": "PA_TEAMS_CACHE_MAX_WAIT_MS",
+          "default": "1500",
+          "what": "but never longer than this after the first change"
+        },
+        {
+          "name": "PA_TEAMS_CACHE_TIMEOUT_MS",
+          "default": "60000",
+          "what": "a Teams cache read slower than this is abandoned"
+        },
+        {
+          "name": "PA_JIRA_CLOUD_ID",
+          "default": null,
+          "what": "pins the Atlassian cloud id; unset: discovered by the connector"
+        },
+        {
+          "name": "PA_JIRA_POLL_SECONDS",
+          "default": "900",
+          "what": "Jira poll interval"
         }
       ]
     },
@@ -981,6 +1133,13 @@
         "personal-assistant/src/memory/prune.ts",
         "personal-assistant/src/ledger",
         "personal-assistant/src/dashboard/board.ts"
+      ],
+      "env": [
+        {
+          "name": "PA_BLOCKS",
+          "default": "1",
+          "what": "0 stops the blocks pass"
+        }
       ]
     },
     {
@@ -1060,6 +1219,11 @@
         {
           "name": "PA_QUIET_HOURS",
           "default": "19-08"
+        },
+        {
+          "name": "PA_TOASTS",
+          "default": "1",
+          "what": "0: no desktop notification; the dashboard feed still gets every message"
         }
       ],
       "code": [
@@ -1348,6 +1512,11 @@
         {
           "name": "PA_SQLITE_SNAPSHOT_MINUTES",
           "default": "60"
+        },
+        {
+          "name": "PA_SQLITE_SLOW_MS",
+          "default": "250",
+          "what": "statements slower than this are logged (process env only)"
         }
       ],
       "code": [
@@ -1528,6 +1697,21 @@
           "name": "PA_PLAN_MATCH",
           "default": "1",
           "what": "0: Run sessions are still listed and matched by the free rules, but no model is called"
+        },
+        {
+          "name": "PA_CLAUDE_CREDENTIALS",
+          "default": null,
+          "what": "credentials file the usage readout uses; unset: ~/.claude/.credentials.json (process env only)"
+        },
+        {
+          "name": "PA_USAGE_CACHE",
+          "default": null,
+          "what": "where the last usage reading is kept; unset: <data dir>/usage-last.json (process env only)"
+        },
+        {
+          "name": "OPENCODE_BIN",
+          "default": null,
+          "what": "the opencode CLI; unset: ~/.opencode/bin/opencode when present, else PATH (process env only)"
         }
       ]
     },
@@ -1781,6 +1965,13 @@
       "code": [
         "personal-assistant/src/llm.ts",
         "termhub/lib/claudeCli.ts"
+      ],
+      "env": [
+        {
+          "name": "PA_CLAUDE_BIN",
+          "default": "claude",
+          "what": "the Claude Code CLI for headless calls"
+        }
       ]
     },
     {
@@ -1813,6 +2004,41 @@
         {
           "name": "PA_RERANK_DEPLOYMENT",
           "default": "cohere-rerank-v4-fast"
+        },
+        {
+          "name": "PA_EMBED_API_VERSION",
+          "default": "2024-05-01-preview",
+          "what": "Azure API version for embeddings"
+        },
+        {
+          "name": "PA_EMBED_CACHE_ENTRIES",
+          "default": "500",
+          "what": "query embeddings kept in memory"
+        },
+        {
+          "name": "PA_EMBED_CACHE_ROWS",
+          "default": "5000",
+          "what": "query embeddings kept in the cache table"
+        },
+        {
+          "name": "PA_RERANK_CANDIDATES",
+          "default": "40",
+          "what": "fused results the reranker reads"
+        },
+        {
+          "name": "PA_RERANK_TIMEOUT_MS",
+          "default": "8000",
+          "what": "a slower rerank is dropped and the fused order kept"
+        },
+        {
+          "name": "PA_AZURE_CHAT_API_VERSION",
+          "default": "v1",
+          "what": "API version for azure/ chat models"
+        },
+        {
+          "name": "AZURE_FOUNDRY_ENDPOINT",
+          "default": null,
+          "what": "read when AZURE_OPENAI_ENDPOINT is unset"
         }
       ],
       "code": [
@@ -1833,6 +2059,13 @@
       },
       "code": [
         "personal-assistant/src/llm.ts"
+      ],
+      "env": [
+        {
+          "name": "DEEPSEEK_BASE_URL",
+          "default": "https://api.deepseek.com",
+          "what": "where deepseek/ models are called"
+        }
       ]
     },
     {
@@ -1881,6 +2114,23 @@
       "code": [
         "personal-assistant/src/ingest/github.ts",
         "personal-assistant/src/distill/githubGate.ts"
+      ],
+      "env": [
+        {
+          "name": "PA_GH_BIN",
+          "default": "gh",
+          "what": "the GitHub CLI to run"
+        },
+        {
+          "name": "PA_GITHUB_ORGS",
+          "default": "",
+          "what": "orgs whose boards are read; empty: every org you belong to"
+        },
+        {
+          "name": "PA_GITHUB_POLL_SECONDS",
+          "default": "300",
+          "what": "GitHub poll interval"
+        }
       ]
     },
     {
@@ -1901,6 +2151,13 @@
       "code": [
         "personal-assistant/src/ingest/m365.ts",
         "personal-assistant/src/draft/deliver.ts"
+      ],
+      "env": [
+        {
+          "name": "PA_M365_OFF_HOURS_POLL_SECONDS",
+          "default": "1800",
+          "what": "connector poll interval evenings and weekends"
+        }
       ]
     }
   ],

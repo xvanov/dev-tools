@@ -170,6 +170,155 @@ These have working defaults and need no accounts:
 | `PA_IMPORT_MAX_MB` | `512` | the dashboard's import upload limit; `pa meeting import <file>` has none |
 | `PA_RETENTION_RAW_DAYS` | `180` | you want raw mail and chat bodies kept for longer or shorter |
 
+### The rest, by area
+
+Settings the sections above and the README do not cover. Each is read by `src/config.ts` from the
+environment, then `personal-assistant/.env`, then the repo's `.env`, unless the row says
+**env only**: those are read from the process environment alone, so a line in `.env` does nothing.
+A *secret* goes in the OS keychain with `pa secret set <NAME>` (the `.env` files still work).
+`<data dir>` is `%LOCALAPPDATA%\personal-assistant` on Windows, `~/.local/share/personal-assistant`
+on Linux (`PA_DATA_DIR`).
+
+**Store and backups**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PA_WORKTREES_ROOT` | `<data dir>/worktrees` | Where dispatched and Build runs get their git worktrees |
+| `PA_SQLITE_PATH` | `<data dir>/pa.sqlite` | The store file when `PA_DB=sqlite` |
+| `PA_SQLITE_KEY` | empty (not encrypted) | With `PA_DB=sqlite`: set, the file is encrypted (SQLCipher) with this key. Keep it in the keychain or the gitignored `.env`, never in a commit |
+| `PA_SQLITE_SNAPSHOT_MINUTES` | `60` | With `PA_DB=sqlite`: the backup pass refreshes the rolling snapshot `pa-latest.sqlite` once it is older than this |
+| `PA_SQLITE_SLOW_MS` | `250` | **env only.** SQLite statements slower than this are logged (a slow one stalls the whole process) |
+| `PA_BACKUP_EVERY_HOURS` | `24` | How often the backup pass takes a dump |
+| `PA_WSL_DISTRO` | `Ubuntu` | Windows: the WSL distro that hosts Postgres; `pg_dump` runs inside it, and `PA_PG_TOOLS` defaults to `wsl:<this>` |
+
+**Audio capture and the meeting gate**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PA_AUDIO_DIR` | `<data dir>/audio` | The spool capture writes into and processing reads from |
+| `PA_AUDIO_PYTHON` | the venv at `<data dir>/venv` | The Python that runs `audio/capture.py` and `audio/process.py` |
+| `PA_AUDIO_SAMPLE_RATE` | `16000` | Capture sample rate, Hz |
+| `PA_AUDIO_ROLL_MINUTES` | `15` | Capture starts a new file every this many minutes |
+| `PA_AUDIO_EPISODE_GAP_SECONDS` | `90` | Speech separated by a longer silence than this becomes separate recordings |
+| `PA_AUDIO_SPEAKER` | the system default output | A case-insensitive regex over output device names; the first match is the one recorded as "the other side". Read by `audio/capture.py` from its own environment only (the worker does not pass it on) |
+| `PA_AUDIO_PAUSE_FILE` | `<data dir>/audio.paused` | While this file exists capture records nothing. The meeting gate creates and removes it |
+| `PA_AUDIO_GATE_POLL_SECONDS` | `5` | How often the meeting gate checks the calendar and the microphone |
+| `PA_AUDIO_GATE_LEAD_MINUTES` | `2` | The gate opens this many minutes before a calendar meeting starts |
+| `PA_AUDIO_GATE_GRACE_MINUTES` | `5` | ...and stays open this many minutes after it ends |
+| `PA_AUDIO_GATE_CALL_GRACE_SECONDS` | `180` | The gate stays open this long after another app last held the microphone |
+| `PA_RETENTION_RAW_AUDIO_HOURS` | `6` | Raw capture files older than this are deleted once processed |
+| `PA_IMPORT_CHUNK_SECONDS` | `300` (at least 30) | `pa meeting import`: length of each piece a recording is cut into for the transcriber |
+
+**Teams, Microsoft 365, GitHub, Jira**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PA_TEAMS_PYTHON` | the venv at `<data dir>/teams-venv` | The Python that reads the Teams cache (its own venv, so it cannot break capture) |
+| `PA_TEAMS_CACHE_DEBOUNCE_MS` | `300` | After a change in the Teams cache, wait for this much quiet before reading it |
+| `PA_TEAMS_CACHE_MAX_WAIT_MS` | `1500` | ...but never longer than this after the first change |
+| `PA_TEAMS_CACHE_TIMEOUT_MS` | `60000` | A Teams cache read taking longer than this is abandoned |
+| `PA_M365_OFF_HOURS_POLL_SECONDS` | `1800` | Microsoft 365 connector poll interval on evenings and weekends (`PA_M365_POLL_SECONDS` the rest of the time) |
+| `PA_GH_BIN` | `gh` | The GitHub CLI to run |
+| `PA_GITHUB_ORGS` | empty (every org you belong to) | Orgs whose project boards are read, comma- or space-separated |
+| `PA_GITHUB_POLL_SECONDS` | `300` | GitHub poll interval |
+| `PA_JIRA_CLOUD_ID` | discovered on the first connector pass | Pins the Atlassian cloud id instead |
+| `PA_JIRA_POLL_SECONDS` | `900` | Jira poll interval |
+
+**Models and providers**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PA_CLAUDE_BIN` | `claude` | The Claude Code CLI used for headless `claude -p` calls |
+| `PA_AZURE_CHAT_API_VERSION` | `v1` | API version for `azure/` chat models. `v1` is the version-less API; a dated version uses the per-deployment route |
+| `AZURE_FOUNDRY_ENDPOINT` | — | Read when `AZURE_OPENAI_ENDPOINT` is unset, for chat and embeddings alike |
+| `AZURE_FOUNDRY_API_KEY` | — | *Secret.* Read when `AZURE_OPENAI_API_KEY` is unset |
+| `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | Where `openrouter/` models are called |
+| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | Where `deepseek/` models are called |
+| `PA_LOCAL_LLM_API_KEY` | none | *Secret.* Sent to the `PA_LOCAL_LLM_URL` server, for one that wants a key |
+| `PA_BLOCKS_MODEL` | `azure/pa` (or `PA_MODEL`) | The model that judges whether what someone owes you blocks one of your tasks |
+
+**Search and recall**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PA_EMBED_API_VERSION` | `2024-05-01-preview` | Azure API version for embeddings |
+| `PA_EMBED_USD_PER_MTOK` | `0.02` | Embedding price per million tokens, as recorded in `llm_spend` |
+| `PA_EMBED_CACHE_ENTRIES` | `500` | Query embeddings kept in memory |
+| `PA_EMBED_CACHE_ROWS` | `5000` | Query embeddings kept in the cache table |
+| `PA_RERANK_CANDIDATES` | `40` | How many fused results the reranker reads |
+| `PA_RERANK_TIMEOUT_MS` | `8000` | A rerank call slower than this is dropped and the fused order kept |
+| `PA_RECALL_ABSTAIN` | `0.6` | **env only.** Recall says it found nothing relevant when its best score is below this |
+
+**Worker passes**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PA_BLOCKS` | `1` | `0` stops the "does this block one of my tasks" pass |
+| `PA_MEMORY` | `1` | `0` stops the memory layer (claims, people and project pages) |
+| `PA_MEMORY_MIN_INTERACTIONS` | `4` | A person gets a memory page once this many items, commitments or claims tie them to you |
+| `PA_MEMORY_DREAM_HOUR` | `2` | Local hour after which the nightly memory consolidation may run |
+| `PA_RECONCILE_EFFORT` | `medium` | Reasoning effort for the reconciler |
+| `PA_REPLY_CLOSE_EFFORT` | `low` | Reasoning effort for closing a commitment from your own later reply |
+| `PA_REPO_PROFILES_PER_SYNC` | `60` | At most this many repo profiles written per repo-registry sync |
+| `PA_ROUTINES` | `1` | `0` stops the worker running routines; `pa routine run` still works |
+| `PA_LOG_LEVEL` | `info` | **env only.** `error`, `warn`, `info` or `debug` |
+
+**Chat, voice and notifications**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PA_CHAT_COMMAND` | unset | The PA chat's whole command line, instead of `PA_CHAT_AGENT` + `PA_CHAT_MODEL`. A command that skips permissions is refused |
+| `PA_TURN_LOG_DAYS` | `90` | Days the turn log (everything said to Jarvis) is kept |
+| `PA_FAST_DECISION_TIMEOUT_MS` | `6000` | The fast lane gives up on a routing decision after this long |
+| `PA_DECISION_ENDPOINT` | the Azure chat endpoint | `PA_FAST_ROUTER=decision`: the Azure AI resource hosting Microsoft-Decision-1 |
+| `PA_DECISION_DEPLOYMENT` | `decision-1` | ...its deployment name |
+| `PA_DECISION_API_KEY` | the Azure key (when no `PA_DECISION_ENDPOINT`) | *Secret.* ...its key; with neither, Entra ID sign-in is used |
+| `PA_DECISION_ANSWER_THRESHOLD` | `0.85` | ...the probability above which the fast lane answers a turn itself |
+| `PA_VOICE_PYTHON` | the venv at `<data dir>/voice-venv` | The Python that runs `voice/server.py` |
+| `PA_VOICE_PORT` | `47830` | The port `voice/server.py` listens on, read from that process's own environment. The dashboard finds it through `PA_VOICE_URL`, so change both together |
+| `PA_TOASTS` | `1` | `0`: no desktop notification (Windows toast, `notify-send`); the dashboard feed still gets every message |
+
+**Dashboard and passkeys**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PA_DISPATCH_HOST` | `127.0.0.1` | The dashboard's bind address. Keep it on loopback: this process starts agents |
+| `PA_PASSKEY_SESSION_MIN` | `30` | **env only.** With `PA_PASSKEYS=on`: a passkey session ends after this many idle minutes |
+| `PA_PASSKEY_SESSION_MAX_HOURS` | `12` | **env only.** ...and after this many hours regardless |
+| `PA_PASSKEY_STEPUP_SEC` | `120` | **env only.** How long a step-up passkey check stays valid for the approval it was asked for |
+| `PA_ARCH_STACK` | `work` on Windows, else `personal` | **env only.** Which stack `/architecture` treats as this one (its health dots apply to it only) |
+
+**Build**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PA_BUILD_COST_CAP_USD` | `5` | **env only.** Cost cap of a Build run whose request and profile set none, in notional subscription dollars |
+| `PA_BUILD_WALL_CAP_MIN` | `120` | **env only.** Wall-clock cap of such a run, minutes |
+| `PA_CLAUDE_CREDENTIALS` | `~/.claude/.credentials.json` | **env only.** The Claude Code credentials file whose login the subscription-usage readout queries |
+| `PA_USAGE_CACHE` | `<data dir>/usage-last.json` | **env only.** Where the last subscription-usage reading is kept |
+| `OPENCODE_BIN` | `~/.opencode/bin/opencode` when present, else `opencode` on PATH | **env only.** The opencode CLI for opencode runs |
+
+**Supervisor, runtime and updates**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PA_BUN` | the pinned Bun under `jarvisd/.bun/`, else `jarvisd/node_modules` | `PA_RUNTIME=bun`: the Bun executable generations run under |
+| `PA_JARVISD_EXE` | the path in `jarvisd/dist/current` | `PA_RUNTIME=jarvisd`: the compiled jarvisd a new generation runs |
+| `PA_SUPERVISOR_CONTROL` | `\\.\pipe\pa-supervisor-<port>` (Windows), `$XDG_RUNTIME_DIR/pa-supervisor-<port>.sock` | **env only.** The supervisor's control socket |
+| `PA_LEASE_POLL_MS` | `500` supervised, `15000` otherwise | **env only.** How often a waiting worker retries the single-owner lease |
+| `PA_ONLY_PASSES` | unset (all) | **env only.** Comma-separated pass names (`memory-*` wildcards) the worker runs, and nothing else: for rehearsals on a copy of the store |
+| `PA_ALLOWED_SIGNERS` | `<data dir>/allowed_signers` | **env only.** The trusted-signers file a self-update checks pulled commits against; when it exists, unsigned commits are refused |
+| `PA_REQUIRE_SIGNED` | unset | **env only.** `1`: refuse unsigned commits even when there is no signers file |
+| `PA_E2E_BROWSER` | the newest Playwright Chromium | **env only.** A Chromium the e2e screenshots try first |
+
+**Set by pa itself.** Not settings; listed so a reader knows what they are. `PA_CHAT_SESSION=1`
+(the PA chat's session: `pa` stops prompting), `PA_SUPERVISOR_GENERATION` (a generation's number,
+logged), `PA_JARVISD_SELF` and `PA_GENERATION_MODULE` (jarvisd: which executable it is; a test's
+stand-in worker), `PA_SUPERVISOR_SOURCE_BUILT` and `PA_BUILT_COMMIT` (baked into a compiled
+jarvisd by `scripts/build.js`), `PA_NODE` (the Node the Linux unit was installed with),
+`PA_LAUNCH_ROOT` (the launchers' repo root; set by `test/launcher.test.js`), `PA_TESTING` (the test
+runner: `.env` files are not read).
+
 ---
 
 ## 5. Check it
