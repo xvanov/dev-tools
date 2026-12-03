@@ -174,7 +174,9 @@ These have working defaults and need no accounts:
 
 Settings the sections above and the README do not cover. Each is read by `src/config.ts` from the
 environment, then `personal-assistant/.env`, then the repo's `.env`, unless the row says
-**env only**: those are read from the process environment alone, so a line in `.env` does nothing.
+**env only**: those are read from the process environment alone, on purpose (the row says why), so a
+line in `.env` does nothing. The supervisor, which does not load `src/config.ts`, reads its own
+settings from the same three places.
 A *secret* goes in the OS keychain with `pa secret set <NAME>` (the `.env` files still work).
 `<data dir>` is `%LOCALAPPDATA%\personal-assistant` on Windows, `~/.local/share/personal-assistant`
 on Linux (`PA_DATA_DIR`).
@@ -187,7 +189,7 @@ on Linux (`PA_DATA_DIR`).
 | `PA_SQLITE_PATH` | `<data dir>/pa.sqlite` | The store file when `PA_DB=sqlite` |
 | `PA_SQLITE_KEY` | empty (not encrypted) | With `PA_DB=sqlite`: set, the file is encrypted (SQLCipher) with this key. Keep it in the keychain or the gitignored `.env`, never in a commit |
 | `PA_SQLITE_SNAPSHOT_MINUTES` | `60` | With `PA_DB=sqlite`: the backup pass refreshes the rolling snapshot `pa-latest.sqlite` once it is older than this |
-| `PA_SQLITE_SLOW_MS` | `250` | **env only.** SQLite statements slower than this are logged (a slow one stalls the whole process) |
+| `PA_SQLITE_SLOW_MS` | `250` | SQLite statements slower than this are logged (a slow one stalls the whole process) |
 | `PA_BACKUP_EVERY_HOURS` | `24` | How often the backup pass takes a dump |
 | `PA_WSL_DISTRO` | `Ubuntu` | Windows: the WSL distro that hosts Postgres; `pg_dump` runs inside it, and `PA_PG_TOOLS` defaults to `wsl:<this>` |
 
@@ -247,7 +249,7 @@ on Linux (`PA_DATA_DIR`).
 | `PA_EMBED_CACHE_ROWS` | `5000` | Query embeddings kept in the cache table |
 | `PA_RERANK_CANDIDATES` | `40` | How many fused results the reranker reads |
 | `PA_RERANK_TIMEOUT_MS` | `8000` | A rerank call slower than this is dropped and the fused order kept |
-| `PA_RECALL_ABSTAIN` | `0.6` | **env only.** Recall says it found nothing relevant when its best score is below this |
+| `PA_RECALL_ABSTAIN` | `0.6` | Recall says it found nothing relevant when its best score is below this |
 
 **Worker passes**
 
@@ -261,7 +263,7 @@ on Linux (`PA_DATA_DIR`).
 | `PA_REPLY_CLOSE_EFFORT` | `low` | Reasoning effort for closing a commitment from your own later reply |
 | `PA_REPO_PROFILES_PER_SYNC` | `60` | At most this many repo profiles written per repo-registry sync |
 | `PA_ROUTINES` | `1` | `0` stops the worker running routines; `pa routine run` still works |
-| `PA_LOG_LEVEL` | `info` | **env only.** `error`, `warn`, `info` or `debug` |
+| `PA_LOG_LEVEL` | `info` | `error`, `warn`, `info` or `debug` |
 
 **Chat, voice and notifications**
 
@@ -283,20 +285,20 @@ on Linux (`PA_DATA_DIR`).
 | Variable | Default | What it does |
 |---|---|---|
 | `PA_DISPATCH_HOST` | `127.0.0.1` | The dashboard's bind address. Keep it on loopback: this process starts agents |
-| `PA_PASSKEY_SESSION_MIN` | `30` | **env only.** With `PA_PASSKEYS=on`: a passkey session ends after this many idle minutes |
-| `PA_PASSKEY_SESSION_MAX_HOURS` | `12` | **env only.** ...and after this many hours regardless |
-| `PA_PASSKEY_STEPUP_SEC` | `120` | **env only.** How long a step-up passkey check stays valid for the approval it was asked for |
-| `PA_ARCH_STACK` | `work` on Windows, else `personal` | **env only.** Which stack `/architecture` treats as this one (its health dots apply to it only) |
+| `PA_PASSKEY_SESSION_MIN` | `30` | With `PA_PASSKEYS=on` (environment or `.env` like the rest; termhub reads it from `personal-assistant/.env` too): a passkey session ends after this many idle minutes |
+| `PA_PASSKEY_SESSION_MAX_HOURS` | `12` | ...and after this many hours regardless |
+| `PA_PASSKEY_STEPUP_SEC` | `120` | How long a step-up passkey check stays valid for the approval it was asked for |
+| `PA_ARCH_STACK` | `work` on Windows, else `personal` | Which stack `/architecture` treats as this one (its health dots apply to it only) |
 
 **Build**
 
 | Variable | Default | What it does |
 |---|---|---|
-| `PA_BUILD_COST_CAP_USD` | `5` | **env only.** Cost cap of a Build run whose request and profile set none, in notional subscription dollars |
-| `PA_BUILD_WALL_CAP_MIN` | `120` | **env only.** Wall-clock cap of such a run, minutes |
-| `PA_CLAUDE_CREDENTIALS` | `~/.claude/.credentials.json` | **env only.** The Claude Code credentials file whose login the subscription-usage readout queries |
-| `PA_USAGE_CACHE` | `<data dir>/usage-last.json` | **env only.** Where the last subscription-usage reading is kept |
-| `OPENCODE_BIN` | `~/.opencode/bin/opencode` when present, else `opencode` on PATH | **env only.** The opencode CLI for opencode runs |
+| `PA_BUILD_COST_CAP_USD` | `5` | Cost cap of a Build run whose request and profile set none, in notional subscription dollars |
+| `PA_BUILD_WALL_CAP_MIN` | `120` | Wall-clock cap of such a run, minutes |
+| `PA_CLAUDE_CREDENTIALS` | `~/.claude/.credentials.json` | The Claude Code credentials file whose login the subscription-usage readout queries |
+| `PA_USAGE_CACHE` | `<data dir>/usage-last.json` | Where the last subscription-usage reading is kept |
+| `OPENCODE_BIN` | `~/.opencode/bin/opencode` when present, else `opencode` on PATH | The opencode CLI for opencode runs |
 
 **Supervisor, runtime and updates**
 
@@ -304,12 +306,12 @@ on Linux (`PA_DATA_DIR`).
 |---|---|---|
 | `PA_BUN` | the pinned Bun under `jarvisd/.bun/`, else `jarvisd/node_modules` | `PA_RUNTIME=bun`: the Bun executable generations run under |
 | `PA_JARVISD_EXE` | the path in `jarvisd/dist/current` | `PA_RUNTIME=jarvisd`: the compiled jarvisd a new generation runs |
-| `PA_SUPERVISOR_CONTROL` | `\\.\pipe\pa-supervisor-<port>` (Windows), `$XDG_RUNTIME_DIR/pa-supervisor-<port>.sock` | **env only.** The supervisor's control socket |
-| `PA_LEASE_POLL_MS` | `500` supervised, `15000` otherwise | **env only.** How often a waiting worker retries the single-owner lease |
-| `PA_ONLY_PASSES` | unset (all) | **env only.** Comma-separated pass names (`memory-*` wildcards) the worker runs, and nothing else: for rehearsals on a copy of the store |
-| `PA_ALLOWED_SIGNERS` | `<data dir>/allowed_signers` | **env only.** The trusted-signers file a self-update checks pulled commits against; when it exists, unsigned commits are refused |
-| `PA_REQUIRE_SIGNED` | unset | **env only.** `1`: refuse unsigned commits even when there is no signers file |
-| `PA_E2E_BROWSER` | the newest Playwright Chromium | **env only.** A Chromium the e2e screenshots try first |
+| `PA_SUPERVISOR_CONTROL` | `\\.\pipe\pa-supervisor-<port>` (Windows), `$XDG_RUNTIME_DIR/pa-supervisor-<port>.sock` | The supervisor's control socket |
+| `PA_LEASE_POLL_MS` | `500` supervised, `15000` otherwise | How often a waiting worker retries the single-owner lease |
+| `PA_ONLY_PASSES` | unset (all) | **env only.** Comma-separated pass names (`memory-*` wildcards) the worker runs, and nothing else: for rehearsals on a copy of the store. Environment only because it is meant for one run: a line left in `.env` would stop every other pass of the real worker |
+| `PA_ALLOWED_SIGNERS` | `<data dir>/allowed_signers` | The trusted-signers file a self-update checks pulled commits against; when it exists, unsigned commits are refused |
+| `PA_REQUIRE_SIGNED` | unset | `1`: refuse unsigned commits even when there is no signers file |
+| `PA_E2E_BROWSER` | the newest Playwright Chromium | A Chromium the e2e screenshots try first |
 
 **Set by pa itself.** Not settings; listed so a reader knows what they are. `PA_CHAT_SESSION=1`
 (the PA chat's session: `pa` stops prompting), `PA_SUPERVISOR_GENERATION` (a generation's number,

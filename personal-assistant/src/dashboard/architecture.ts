@@ -35,7 +35,7 @@ const net = require('net');
 const http = require('http');
 const https = require('https');
 const path = require('path');
-const { config } = require('../config.ts');
+const { config, env } = require('../config.ts');
 const platform = require('../platform');
 
 const PAGE = path.join(__dirname, 'architecture.html');
@@ -159,7 +159,7 @@ function liveConfig(cfg: Row = config) {
     // Which stack this dashboard belongs to (health dots apply to it only).
     // PA_ARCH_STACK overrides; today the PA is installed only on the Windows
     // work laptop, so Windows means work.
-    stack: process.env.PA_ARCH_STACK || (platform.id === 'windows' ? 'work' : 'personal'),
+    stack: env('PA_ARCH_STACK') || (platform.id === 'windows' ? 'work' : 'personal'),
     machine: require('os').hostname(),
     platform: platform.id,
     chatAgent: pick(cfg, 'chat.agent') || 'claude',

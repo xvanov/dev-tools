@@ -638,13 +638,13 @@ All optional environment variables:
 | `TERMHUB_TRANSCRIBE` | on | `off` turns server-side transcription off; 🎤 then uses the browser's speech recognition |
 | `TERMHUB_SECRETS_PORT` | `7040` | The Keys popup page's loopback port |
 | `TERMHUB_SECRETS_SPEC` / `TERMHUB_SECRETS_AUDIT` | `~/.config/termhub/secrets.json` / `secrets-audit.log` | The secrets spec (names, never values) and the audit log |
-| `PA_PASSKEYS` | off | `on`: every remote `/api/*` and `/ws/*` request needs the PA's passkey session (`lib/passkeyGate.ts`; the local console is let through) |
+| `PA_PASSKEYS` | off | `on`: every remote `/api/*` and `/ws/*` request needs the PA's passkey session (`lib/passkeyGate.ts`; the local console is let through). Also read from `termhub/.env`, `personal-assistant/.env` or the repo's `.env`, in that order, so the line the PA reads turns it on here too |
 | `TERMHUB_CLAUDE_BIN` | — | A `claude` binary to try first |
 | `TERMHUB_NO_WATCHDOG_SETUP` | — | `1`: termhub does not install or re-assert the watchdog when it starts (Linux) |
 | `TERMHUB_SERVICE` | `termhub` | Linux: the systemd unit `linux/update.sh` restarts |
 | `TERMHUB_WATCHDOG_SERVICE` | `termhub` | Linux: the systemd unit `watchdog/watchdog.sh` checks and restarts |
 | `PA_DISPATCH_URL` | `http://127.0.0.1:<PA_DISPATCH_PORT>` | With `PA_PASSKEYS=on`: the PA dashboard the Keys API asks whether this browser has a passkey session (`lib/secretsApi.ts`) |
-| `PA_DISPATCH_PORT` | `7300` | The port in that default URL |
+| `PA_DISPATCH_PORT` | `7300` | The port in that default URL. This and `PA_DISPATCH_URL` are also read from the same three `.env` files as `PA_PASSKEYS` |
 | `OPENCODE_BIN` | `opencode` on PATH | The opencode CLI termhub runs to read opencode's model list |
 | `PASSWORD_STORE_DIR` | `~/.password-store` | Linux: the `pass` store the Keys page keeps its secrets in (under `termhub/`) |
 

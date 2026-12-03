@@ -74,8 +74,11 @@ function httpCheck(target: any, cookie: any) {
  * @param {{env?: object, paUrl?: URL|null, check?: (cookie:string)=>Promise<'ok'|'no'|'down'>, now?: ()=>number}} [opts]
  * @returns {{enabled: boolean, verdict: (req: object, pathname: string) => Promise<{ok: true}|{ok: false, status: number, error: string}>}}
  */
-function createPasskeyGate({ env = process.env, paUrl = null, check, now = Date.now }: { env?: Record<string, string | undefined>; paUrl?: any | null | undefined; check?: any; now?: any } = {}) {
-  const enabled = String(env.PA_PASSKEYS || 'off').trim().toLowerCase() === 'on';
+function createPasskeyGate({ env = process.env, files = [], paUrl = null, check, now = Date.now }: { env?: Record<string, string | undefined>; files?: string[]; paUrl?: any | null | undefined; check?: any; now?: any } = {}) {
+  // The environment, else `files` (front.ts passes termhub/.env, personal-assistant/.env and the repo's .env: lib/dotenv.ts PA_FILES),
+  // so PA_PASSKEYS=on in the repo's .env turns it on here as it does in the PA.
+  const setting = env.PA_PASSKEYS || (require('./dotenv.ts').lookup('PA_PASSKEYS', files) || {}).value;
+  const enabled = String(setting || 'off').trim().toLowerCase() === 'on';
   const ask = check || ((cookie: any) => (paUrl ? httpCheck(paUrl, cookie) : Promise.resolve('down')));
   const cache = new Map(); // sha256(cookie) -> expires (positive answers only)
 

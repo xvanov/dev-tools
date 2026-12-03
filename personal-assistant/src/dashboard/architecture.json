@@ -721,17 +721,17 @@
         {
           "name": "PA_SUPERVISOR_CONTROL",
           "default": null,
-          "what": "the control socket; unset: \\\\.\\pipe\\pa-supervisor-<port> or $XDG_RUNTIME_DIR/pa-supervisor-<port>.sock (process env only)"
+          "what": "the control socket; unset: \\\\.\\pipe\\pa-supervisor-<port> or $XDG_RUNTIME_DIR/pa-supervisor-<port>.sock"
         },
         {
           "name": "PA_LEASE_POLL_MS",
           "default": null,
-          "what": "lease retry interval; unset: 500 supervised, 15000 otherwise (process env only)"
+          "what": "lease retry interval; unset: 500 supervised, 15000 otherwise"
         },
         {
           "name": "PA_ONLY_PASSES",
           "default": null,
-          "what": "comma-separated passes (wildcards) the worker runs, nothing else; unset: all (process env only)"
+          "what": "comma-separated passes (wildcards) the worker runs, nothing else; unset: all (process env only, on purpose: meant for one run, a stray .env line would stop the real worker's other passes)"
         }
       ]
     },
@@ -794,22 +794,22 @@
         {
           "name": "PA_PASSKEY_SESSION_MIN",
           "default": "30",
-          "what": "idle minutes before a passkey session ends (process env only)"
+          "what": "idle minutes before a passkey session ends"
         },
         {
           "name": "PA_PASSKEY_SESSION_MAX_HOURS",
           "default": "12",
-          "what": "hard ceiling on a passkey session, hours (process env only)"
+          "what": "hard ceiling on a passkey session, hours"
         },
         {
           "name": "PA_PASSKEY_STEPUP_SEC",
           "default": "120",
-          "what": "seconds a step-up check stays valid for its approval (process env only)"
+          "what": "seconds a step-up check stays valid for its approval"
         },
         {
           "name": "PA_ARCH_STACK",
           "default": null,
-          "what": "which stack this page treats as its own; unset: work on Windows, else personal (process env only)"
+          "what": "which stack this page treats as its own; unset: work on Windows, else personal"
         }
       ],
       "code": [
@@ -1516,7 +1516,7 @@
         {
           "name": "PA_SQLITE_SLOW_MS",
           "default": "250",
-          "what": "statements slower than this are logged (process env only)"
+          "what": "statements slower than this are logged"
         }
       ],
       "code": [
@@ -1701,17 +1701,17 @@
         {
           "name": "PA_CLAUDE_CREDENTIALS",
           "default": null,
-          "what": "credentials file the usage readout uses; unset: ~/.claude/.credentials.json (process env only)"
+          "what": "credentials file the usage readout uses; unset: ~/.claude/.credentials.json"
         },
         {
           "name": "PA_USAGE_CACHE",
           "default": null,
-          "what": "where the last usage reading is kept; unset: <data dir>/usage-last.json (process env only)"
+          "what": "where the last usage reading is kept; unset: <data dir>/usage-last.json"
         },
         {
           "name": "OPENCODE_BIN",
           "default": null,
-          "what": "the opencode CLI; unset: ~/.opencode/bin/opencode when present, else PATH (process env only)"
+          "what": "the opencode CLI; unset: ~/.opencode/bin/opencode when present, else PATH"
         }
       ]
     },

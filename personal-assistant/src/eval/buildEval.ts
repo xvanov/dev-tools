@@ -28,7 +28,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
-const { config } = require('../config.ts');
+const { config, env } = require('../config.ts');
 const { logger } = require('../log.ts');
 
 const log = logger('build-eval');
@@ -574,7 +574,7 @@ async function launch(o: LaunchOpts, d: Deps = defaults()): Promise<Json> {
   const specs = parseProfiles(o.profiles);
   const rs = await resolveSpecs(specs);
   const p = await plan({ runs: o.runs, since: o.since, last: o.last }, d);
-  const budget = o.budgetUsd != null ? Number(o.budgetUsd) : num(process.env.PA_BUILD_EVAL_BUDGET_USD) ?? DEFAULT_BUDGET_USD;
+  const budget = o.budgetUsd != null ? Number(o.budgetUsd) : num(env('PA_BUILD_EVAL_BUDGET_USD')) ?? DEFAULT_BUDGET_USD;
   if (!(budget > 0)) throw bad('--budget-usd must be a positive number');
   const est = estimate(p, rs, budget);
   const dry = !o.yes || Boolean(o.dryRun);

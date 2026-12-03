@@ -17,10 +17,27 @@ type Fields = Record<string, unknown> | null | undefined;
 const util = require('util');
 
 const LEVELS: Record<string, number> = { error: 0, warn: 1, info: 2, debug: 3 };
-const threshold = LEVELS[process.env.PA_LOG_LEVEL ?? ''] ?? 2;
+// PA_LOG_LEVEL through the config loader (so a .env line counts), read on the
+// first line logged: config.ts is not loaded here at require time, so a module
+// config.ts itself loads may log. While config.ts is still loading, only the
+// environment is read.
+let settledThreshold: number | null = null;
+function threshold(): number {
+  if (settledThreshold !== null) return settledThreshold;
+  let name = process.env.PA_LOG_LEVEL;
+  let settled = true;
+  if (!name) {
+    const env = require('./config.ts').env;
+    if (typeof env === 'function') name = env('PA_LOG_LEVEL') ?? undefined;
+    else settled = false;
+  }
+  const n = LEVELS[name ?? ''] ?? 2;
+  if (settled) settledThreshold = n;
+  return n;
+}
 
 function emit(level: Level, scope: string, message: string, fields: Fields) {
-  if ((LEVELS[level] as number) > threshold) return;
+  if ((LEVELS[level] as number) > threshold()) return;
   const parts = [new Date().toISOString(), level.toUpperCase().padEnd(5), `[${scope}]`, message];
   if (fields && Object.keys(fields).length) {
     parts.push(util.inspect(fields, { depth: 3, breakLength: Infinity, colors: false }));

@@ -70,10 +70,23 @@ function parseEnvFile(file: unknown) {
 function isTestProcess() {
   return Boolean(process.env.PA_TESTING) || /\.test\.js$/i.test(process.argv[1] || '');
 }
-const fileEnv: Record<string, string> = isTestProcess() ? {} : {
-  ...parseEnvFile(path.join(REPO_ROOT, '.env')),
-  ...parseEnvFile(path.join(TOOL_DIR, '.env')),
-};
+// Earlier files win: the tool's .env over the repo's.
+function readEnvFiles(files: string[]) {
+  const out: Record<string, string> = {};
+  for (const file of [...files].reverse()) Object.assign(out, parseEnvFile(file));
+  return out;
+}
+let fileEnv: Record<string, string> = isTestProcess() ? {} : readEnvFiles([path.join(TOOL_DIR, '.env'), path.join(REPO_ROOT, '.env')]);
+
+// Test seam: read settings from these files (earlier wins) as a running stack
+// reads its two, so a test can show that a .env line reaches a setting read
+// through env(). Values `config` already resolved at load stay as they were.
+// Returns the function that puts the previous files back.
+function useEnvFiles(files: string[]) {
+  const prev = fileEnv;
+  fileEnv = readEnvFiles(files);
+  return () => { fileEnv = prev; };
+}
 
 // `~` and %VAR% so the same `.env` line works typed by hand.
 function expandHome(p: unknown) {
@@ -906,4 +919,4 @@ function claudeBinary(bin: string = config.claudeBin, { env: e = process.env, pl
 // then .env), at use: `pa secret set PA_SQLITE_KEY` keeps it out of files.
 Object.defineProperty(config, 'sqliteKey', { enumerable: true, configurable: true, get: () => secret('PA_SQLITE_KEY') || '' });
 
-module.exports = { config, env, envInt, parseEnvFile, parseMachines, MACHINE_OS, secret, secretSource, forgetSecret, claudeBinary };
+module.exports = { config, env, envInt, useEnvFiles, parseEnvFile, parseMachines, MACHINE_OS, secret, secretSource, forgetSecret, claudeBinary };

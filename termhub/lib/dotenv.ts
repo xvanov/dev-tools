@@ -2,8 +2,9 @@
 
 // termhub's own settings file: `KEY=value` lines in termhub/.env, then the
 // repo's .env (the personal-assistant's convention). Only the deploy switches
-// live here (TERMHUB_FRONT, TERMHUB_PTYD, lib/launch.ts): the process
-// environment wins over both files, and nothing here is exported into it.
+// live here (TERMHUB_FRONT, TERMHUB_PTYD, lib/launch.ts), plus the PA settings termhub
+// shares (PA_FILES): the process environment wins over the files, and nothing here
+// is exported into it.
 //
 // Strict TypeScript (plan 4.1): erasable syntax, CommonJS (docs/native/JARVISD.md).
 
@@ -12,6 +13,9 @@ const path = require('path');
 
 const TERMHUB = path.join(__dirname, '..');
 const FILES = [path.join(TERMHUB, '.env'), path.join(TERMHUB, '..', '.env')];
+// For the personal assistant's own settings termhub shares (PA_PASSKEYS, PA_DISPATCH_*):
+// personal-assistant/.env too, between the two, so one line there reaches both tools.
+const PA_FILES = [FILES[0] as string, path.join(TERMHUB, '..', 'personal-assistant', '.env'), FILES[1] as string];
 
 /** Pure. `KEY=value` lines; `#` comments, `export `, and matching quotes allowed. */
 function parse(text: string): Record<string, string> {
@@ -39,4 +43,4 @@ function lookup(name: string, files: string[] = FILES): { value: string; file: s
   return undefined;
 }
 
-module.exports = { parse, lookup, FILES };
+module.exports = { parse, lookup, FILES, PA_FILES };

@@ -1,7 +1,8 @@
 'use strict';
 
-// Passkey settings (plan 7.1), read from the environment at CALL time so a
-// test (or `pa passkeys status`) sees what it just set. The flag is off by
+// Passkey settings (plan 7.1), read through the config loader (environment,
+// then personal-assistant/.env, then the repo's .env) at CALL time so a test
+// (or `pa passkeys status`) sees what it just set. The flag is off by
 // default: with PA_PASSKEYS unset or anything but "on", the dashboard behaves
 // exactly as it did before this existed (loopback + Host + X-PA + page token)
 // and no passkey table is read.
@@ -17,10 +18,10 @@
 //
 // Strict TypeScript (plan 4.1): erasable syntax, CommonJS (docs/native/JARVISD.md).
 
+const { env } = require('../config.ts');
 
 function str<T>(name: string, fallback: T): string | T {
-  const v = process.env[name];
-  return v === undefined || v === '' ? fallback : v;
+  return env(name, fallback);
 }
 
 function num<T>(name: string, fallback: T): number | T {
@@ -29,11 +30,11 @@ function num<T>(name: string, fallback: T): number | T {
 }
 
 function enabled() {
-  return String(process.env.PA_PASSKEYS || 'off').trim().toLowerCase() === 'on';
+  return String(str('PA_PASSKEYS', 'off')).trim().toLowerCase() === 'on';
 }
 
 function settings() {
-  const port = Number(process.env.PA_DISPATCH_PORT) || 7300;
+  const port = Number(str('PA_DISPATCH_PORT', '')) || 7300;
   const origins = String(str('PA_PASSKEY_ORIGINS', ''))
     .split(',')
     .map((s: string) => s.trim().replace(/\/+$/, ''))

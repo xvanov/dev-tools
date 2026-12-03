@@ -1696,7 +1696,7 @@ async function main(argv: string[]) {
   } catch (err: any) {
     if (err.name === 'NeedsLogin') fail(`${err.message}`);
     else fail(err.message);
-    if (process.env.PA_LOG_LEVEL === 'debug') process.stderr.write(err.stack + '\n');
+    if (require('../config.ts').env('PA_LOG_LEVEL') === 'debug') process.stderr.write(err.stack + '\n');
   } finally {
     await db.close().catch(() => {});
   }

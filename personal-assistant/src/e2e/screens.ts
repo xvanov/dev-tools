@@ -95,7 +95,9 @@ function candidates(env: NodeJS.ProcessEnv = process.env, platform: string = pro
 }
 
 function browser(): string | null {
-  return candidates().find((p) => {
+  // PA_E2E_BROWSER through the config loader, so a .env line counts.
+  const set = require('../config.ts').env('PA_E2E_BROWSER');
+  return candidates(set ? { ...process.env, PA_E2E_BROWSER: set } : process.env).find((p) => {
     try { return fs.statSync(p).isFile(); } catch { return false; }
   }) || null;
 }

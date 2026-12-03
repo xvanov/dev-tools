@@ -286,9 +286,10 @@ function launch(m: { model: string; variant: string | null; maxTokens: number | 
 
 // ---- tracking: opencode's own store ----
 
-/** opencode's CLI: OPENCODE_BIN, else ~/.opencode/bin/opencode when present (a service's PATH often lacks it), else PATH. */
+/** opencode's CLI: OPENCODE_BIN (environment or .env), else ~/.opencode/bin/opencode when present (a service's PATH often lacks it), else PATH. */
 function bin(): string {
-  if (process.env.OPENCODE_BIN) return process.env.OPENCODE_BIN;
+  const set = require('../config.ts').env('OPENCODE_BIN');
+  if (set) return set;
   const home = path.join(os.homedir(), '.opencode', 'bin', process.platform === 'win32' ? 'opencode.exe' : 'opencode');
   return fs.existsSync(home) ? home : 'opencode';
 }

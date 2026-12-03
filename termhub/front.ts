@@ -134,7 +134,7 @@ function createFront({ sessiondPort, port: serverPort = DEFAULT_FRONT_PORT, paUr
   const clientLog = createClientLog(clientLogDir ? { dir: clientLogDir } : {});
   const transcriber = createTranscriber(transcribe || {});
   // Passkey sessions (plan 7.1): off unless PA_PASSKEYS=on; see lib/passkeyGate.js.
-  const gate = createPasskeyGate({ paUrl: resolvePaUrl(process.env) });
+  const gate = createPasskeyGate({ paUrl: resolvePaUrl(process.env), files: require('./lib/dotenv.ts').PA_FILES });
   const handleRequest = (req: any, res: any) => {
     const url = new URL(req.url, 'http://localhost');
     const { pathname } = url;

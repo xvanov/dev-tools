@@ -69,9 +69,15 @@ function listView(): any[] {
   }));
 }
 
+/** The PA dashboard: PA_DISPATCH_URL, else PA_DISPATCH_PORT on loopback; each from the environment, else termhub/.env, personal-assistant/.env or the repo's .env (lib/dotenv.ts PA_FILES). */
+function dashboardUrl(env: Record<string, string | undefined> = process.env, files: string[] = require('./dotenv.ts').PA_FILES): string {
+  const get = (name: string) => env[name] || (require('./dotenv.ts').lookup(name, files) || {}).value || '';
+  return get('PA_DISPATCH_URL') || `http://127.0.0.1:${get('PA_DISPATCH_PORT') || 7300}`;
+}
+
 /** Ask the Jarvis dashboard how many passkeys exist and whether this browser is signed in. */
 async function passkeyStatus(req: any): Promise<{ registered: number; signedIn: boolean }> {
-  const base = process.env.PA_DISPATCH_URL || `http://127.0.0.1:${process.env.PA_DISPATCH_PORT || 7300}`;
+  const base = dashboardUrl();
   const r = await fetch(`${base}/api/auth/status`, { headers: { cookie: String(req.headers.cookie || '') } });
   const j: any = await r.json().catch(() => ({}));
   return { registered: Number(j.registered) || 0, signedIn: Boolean(j.signedIn) };
@@ -160,4 +166,4 @@ function handle(req: any, res: any, url: URL, { sendJson, gate }: { sendJson: (r
   return true;
 }
 
-module.exports = { handle, listView, audit, auditFile };
+module.exports = { handle, listView, audit, auditFile, dashboardUrl };

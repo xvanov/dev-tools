@@ -60,7 +60,7 @@ async function note(runId: number | string, text: unknown): Promise<Row> {
  * wait costs nothing but the agent's patience.
  */
 function askTimeoutMs(): number {
-  const min = Number(process.env.PA_BUILD_ASK_TIMEOUT_MIN);
+  const min = Number(require('../config.ts').env('PA_BUILD_ASK_TIMEOUT_MIN'));
   return (Number.isFinite(min) && min > 0 ? min : DEFAULT_ASK_TIMEOUT_MIN) * 60_000;
 }
 

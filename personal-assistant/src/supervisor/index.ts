@@ -344,7 +344,7 @@
   }
 
   function defaultControlPath(port: number): string {
-    return process.env.PA_SUPERVISOR_CONTROL
+    return envSetting('PA_SUPERVISOR_CONTROL', '')
       || (process.platform === 'win32'
         ? `\\\\.\\pipe\\pa-supervisor-${port}`
         : path.join(process.env.XDG_RUNTIME_DIR || os.tmpdir(), `pa-supervisor-${port}.sock`));
@@ -1025,7 +1025,7 @@
     } catch {
       /* not permitted (Linux without CAP_SYS_NICE): run at the default */
     }
-    logFile = createLogFile(process.env.PA_SUPERVISOR_LOG || defaultLogFile());
+    logFile = createLogFile(envSetting('PA_SUPERVISOR_LOG', '') || defaultLogFile());
     log('info', 'supervisor starting', { pid: process.pid, source: SOURCE, log: logFile.file });
     const sup = createSupervisor();
     const stop = async (signal: string): Promise<void> => {

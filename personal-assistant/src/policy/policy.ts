@@ -107,7 +107,9 @@ function readJson(file: string): PolicyFile {
 
 function overrideFile(env: NodeJS.ProcessEnv = process.env): string {
   if (env.PA_POLICY_FILE) return env.PA_POLICY_FILE;
-  const { config } = require('../config.ts');
+  const { config, env: setting } = require('../config.ts');
+  // The default env is the process's: then a .env line counts too, like every other setting.
+  if (env === process.env && setting('PA_POLICY_FILE')) return setting('PA_POLICY_FILE');
   return path.join(config.dataDir, 'policy.json');
 }
 

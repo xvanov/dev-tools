@@ -25,7 +25,7 @@ const fs = require('fs');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 
-const { config } = require('./config.ts');
+const { config, env } = require('./config.ts');
 const { logger } = require('./log.ts');
 const db = require('./db');
 
@@ -83,7 +83,7 @@ const lease = require('./util/lease.ts').createLease({
   connect: () => db.getPool().connect(),
   // Supervised, the next generation must take over within 2 s of the old one
   // letting go; unsupervised, a second worker only waits for the first to die.
-  pollMs: Number(process.env.PA_LEASE_POLL_MS) || (supervised ? 500 : 15_000),
+  pollMs: Number(env('PA_LEASE_POLL_MS')) || (supervised ? 500 : 15_000),
   log,
   onLost: (err: unknown) => ownership && ownership.lost(err),
 });
@@ -92,6 +92,8 @@ const lease = require('./util/lease.ts').createLease({
 // serving the dashboard.
 // PA_ONLY_PASSES=a,b,memory-*: only those passes and services run (a rehearsal on a
 // copy of the store, docs/native/CUTOVER-SQLITE.md); unset, all of them.
+// Environment only, on purpose: it is meant for one invocation, and a line left in
+// .env would quietly stop every other pass of the real worker.
 const onlyPasses = String(process.env.PA_ONLY_PASSES || '').split(',').map((s) => s.trim()).filter(Boolean);
 const sched = require('./util/scheduler.ts').createScheduler({ passes, lease, log, firstTickMs: () => 2000 + Math.random() * 18_000, only: onlyPasses });
 const every = (seconds: number, name: string, fn: unknown) => sched.every(seconds, name, fn);

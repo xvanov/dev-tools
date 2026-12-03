@@ -29,7 +29,7 @@
 
 type Row = Record<string, any>;
 
-const { config } = require('../config.ts');
+const { config, env } = require('../config.ts');
 const repo = require('../repo');
 const { search, embedQuery } = require('../search');
 const { rerank } = require('../search/rerank.ts');
@@ -43,7 +43,7 @@ const log = logger('recall');
 // search's 0.55: claims and pages lend near-misses a little relevance. Eval
 // run #11: abstention tops 0.20–0.65, answerable bottoms 0.58 — 0.6 keeps 9/10
 // abstentions and drops 2/48 answers. Ten abstention cases; recalibrate.
-const ABSTAIN_BELOW = Number(process.env.PA_RECALL_ABSTAIN || 0.6);
+const ABSTAIN_BELOW = Number(env('PA_RECALL_ABSTAIN') || 0.6);
 
 function toVector(values: unknown[]) {
   return `[${values.map((v) => Number(v).toFixed(6)).join(',')}]`;

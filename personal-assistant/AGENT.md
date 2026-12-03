@@ -573,7 +573,7 @@ straight into the OS vault — Windows Credential Manager (through PowerShell), 
 on Linux (through `secret-tool`) — or the gitignored `.env`, and the reply says only where. Every
 vault backend gets the value on **stdin, never argv** (`src/secrets/vault.ts` is the one facade;
 the backends are in `src/platform/`). Entries are **labelled by stack** (`work` on Windows,
-`personal` on Linux; `PA_STACK` overrides): Credential Manager resource `dev-tools/<stack>`, Secret
+`personal` on Linux; `PA_STACK`, from the environment only, overrides: the platform layer sits below the config loader): Credential Manager resource `dev-tools/<stack>`, Secret
 Service `service=dev-tools stack=<stack> name=<NAME>`; entries from before the label (`personal-assistant`)
 are still read and move on the next write. `pa secrets migrate --from-env` moves `.env` values into
 the keychain: dry run by default, names only, a line is emptied (`NAME=`) only after the keychain

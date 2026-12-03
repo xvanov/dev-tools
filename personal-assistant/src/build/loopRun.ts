@@ -33,7 +33,7 @@ type Row = import('../repo/types.ts').Row;
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
-const { config } = require('../config.ts');
+const { config, env } = require('../config.ts');
 const { logger } = require('../log.ts');
 
 const log = logger('build-loop');
@@ -41,11 +41,11 @@ const repo = () => require('../repo').buildRuns;
 const L = () => require('./loop.ts');
 const B = () => require('./index.ts');
 
-const envNum = (k: string, d: number): number => (Number(process.env[k]) > 0 ? Number(process.env[k]) : d);
+const envNum = (k: string, d: number): number => (Number(env(k)) > 0 ? Number(env(k)) : d);
 const TESTS_TIMEOUT_MS = () => envNum('PA_LOOP_TESTS_TIMEOUT_MIN', 20) * 60_000;
 const CI_LIMIT_MS = () => envNum('PA_LOOP_CI_LIMIT_MIN', 45) * 60_000;
 const CI_POLL_MS = () => envNum('PA_LOOP_CI_POLL_S', 60) * 1000;
-const CI_SETTLE_MS = () => (process.env.PA_LOOP_CI_SETTLE_S != null && Number(process.env.PA_LOOP_CI_SETTLE_S) >= 0 ? Number(process.env.PA_LOOP_CI_SETTLE_S) * 1000 : 3 * 60_000);
+const CI_SETTLE_MS = () => { const v = env('PA_LOOP_CI_SETTLE_S'); return v !== null && Number(v) >= 0 ? Number(v) * 1000 : 3 * 60_000; };
 const CI_MAX_ERRORS = 5;
 /** The error a blocked attempt ends with when a fresh one continues it (loop.ts counts these). */
 const BLOCKED_CONTINUED = 'blocked: continued by a fresh attempt with your answer';

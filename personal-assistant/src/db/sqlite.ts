@@ -347,7 +347,10 @@ function cachedStatement(conn: Conn, sql: string) {
 
 // A statement runs on the event loop (better-sqlite3 is synchronous), so a
 // slow one stalls the whole process, the dashboard included: say which one.
-const SLOW_MS = Number(process.env.PA_SQLITE_SLOW_MS) || 250;
+// PA_SQLITE_SLOW_MS through the config loader, read at the first statement
+// (config.ts is not loaded at require time here).
+let slowMs: number | null = null;
+const SLOW_MS = (): number => (slowMs ??= Number(require('../config.ts').env('PA_SQLITE_SLOW_MS')) || 250);
 let slowLog: { warn(message: string, fields: object): void } | null = null;
 function noteSlow(ms: number, sql: string) {
   const log = (slowLog ||= require('../log.ts').logger('sqlite') as NonNullable<typeof slowLog>);
@@ -371,7 +374,7 @@ function runOn(conn: Conn, text: string, params?: unknown[] | null): Result {
     return { rows: [], rowCount: info.changes };
   } finally {
     const ms = performance.now() - t0;
-    if (ms > SLOW_MS) noteSlow(ms, sql);
+    if (ms > SLOW_MS()) noteSlow(ms, sql);
   }
 }
 

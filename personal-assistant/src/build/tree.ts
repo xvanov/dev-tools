@@ -34,7 +34,8 @@ const repo = () => require('../repo').buildRuns;
 
 const LIVE = ['starting', 'running', 'waiting', 'idle'];
 const OPEN = [...LIVE, 'verifying', 'blocked'];
-const envNum = (k: string, d: number, min = 0): number => (Number.isFinite(Number(process.env[k])) && process.env[k] !== '' && Number(process.env[k]) >= min ? Number(process.env[k]) : d);
+const { env } = require('../config.ts');
+const envNum = (k: string, d: number, min = 0): number => { const v = env(k); return v !== null && Number.isFinite(Number(v)) && Number(v) >= min ? Number(v) : d; };
 const MAX_DEPTH = (): number => Math.min(5, envNum('PA_BUILD_MAX_DEPTH', 2));
 const MAX_CHILDREN = (): number => envNum('PA_BUILD_MAX_CHILDREN', 4, 1);
 const MIN_CHILD_USD = (): number => envNum('PA_BUILD_MIN_CHILD_USD', 0.25);

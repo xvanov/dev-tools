@@ -2264,7 +2264,8 @@ user actually meant to paste.
 ## Security notes
 
 - By default there is **no authentication** — anyone who can reach the port on your tailnet can open
-  terminals on that machine. With `PA_PASSKEYS=on` in the front's environment every remote `/api/*`
+  terminals on that machine. With `PA_PASSKEYS=on` in the front's environment (or in `termhub/.env`, `personal-assistant/.env` or the
+  repo's `.env`, `lib/dotenv.ts` `PA_FILES`) every remote `/api/*`
   and `/ws/*` request needs the PA's passkey session (`lib/passkeyGate.ts`; the local console is
   always let through). Keep your tailnet ACLs tight.
 - termhub binds only the Tailscale interface by default. Do **not** set `TERMHUB_BIND=0.0.0.0`

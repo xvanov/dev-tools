@@ -48,6 +48,18 @@ const { execFileSync, spawnSync } = require('child_process');
 const sup = require('./index');
 const signed = require('./signing.ts');
 
+// The signing settings as the rest of the PA sees them: the environment, then
+// personal-assistant/.env, then the repo's .env (sup.envSetting; config.ts is
+// not loaded by a deploy). PA_DATA_DIR places the default signers file.
+function signingEnv(): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const name of ['PA_ALLOWED_SIGNERS', 'PA_REQUIRE_SIGNED', 'PA_DATA_DIR']) {
+    const v = sup.envSetting(name, '');
+    if (v) env[name] = v;
+  }
+  return env;
+}
+
 const PA_DIR = path.join(__dirname, '..', '..');
 const WATCH_SECONDS = 60;
 const PROBE_EVERY_MS = 2000;
@@ -364,7 +376,7 @@ async function deployUnlocked(argv: string[], { say }: { say?: ((line: string) =
         /* no upstream: the merge below fails the way pull would */
       }
       if (upstream && upstream !== from) {
-        signing = signed.verifyPulled({ range: `${from}..${upstream}`, git: (a: string[]) => git(a), say, require: o.requireSigned || undefined });
+        signing = signed.verifyPulled({ range: `${from}..${upstream}`, git: (a: string[]) => git(a), say, env: signingEnv(), require: o.requireSigned || undefined });
         if (signing.state === 'refused') return { code: 1, result: { head: from, from, signing } };
       }
       say('git merge --ff-only');
@@ -375,7 +387,7 @@ async function deployUnlocked(argv: string[], { say }: { say?: ((line: string) =
   // Pulled by someone else (termhub's updater, `--from`): the checkout has
   // already moved, so the most this can do is refuse to roll to it.
   if (!signing && head !== from) {
-    signing = signed.verifyPulled({ range: from && resolves(from) ? `${from}..${head}` : `${head}^!`, git: (a: string[]) => git(a), say, require: o.requireSigned || undefined });
+    signing = signed.verifyPulled({ range: from && resolves(from) ? `${from}..${head}` : `${head}^!`, git: (a: string[]) => git(a), say, env: signingEnv(), require: o.requireSigned || undefined });
     if (signing.state === 'refused') {
       say(`the checkout is at ${head.slice(0, 7)} and was not deployed; nothing was rolled`);
       return { code: 1, result: { head, from: from || null, signing } };

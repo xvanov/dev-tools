@@ -31,7 +31,7 @@ const TTL_MS = 60_000;
 const BACKOFF_MS = 120_000;
 const BACKOFF_MAX_MS = 30 * 60_000;
 let strikes = 0;
-const lastFile = () => process.env.PA_USAGE_CACHE || path.join(require('../config.ts').config.dataDir, 'usage-last.json');
+const lastFile = () => require('../config.ts').env('PA_USAGE_CACHE') || path.join(require('../config.ts').config.dataDir, 'usage-last.json');
 function readLast(): Json | null {
   try {
     const v = JSON.parse(fs.readFileSync(lastFile(), 'utf8'));
@@ -108,7 +108,7 @@ function parseUsage(raw: unknown): { meters: Json[]; extra: Json | null } {
 /** The OAuth token from Claude Code's credentials file, or null. Never logged. */
 function token(): string | null {
   try {
-    const file = process.env.PA_CLAUDE_CREDENTIALS || path.join(os.homedir(), '.claude', '.credentials.json');
+    const file = require('../config.ts').env('PA_CLAUDE_CREDENTIALS') || path.join(os.homedir(), '.claude', '.credentials.json');
     const t = JSON.parse(fs.readFileSync(file, 'utf8'))?.claudeAiOauth?.accessToken;
     return typeof t === 'string' && t ? t : null;
   } catch {

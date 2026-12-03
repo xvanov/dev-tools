@@ -24,7 +24,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-const { config } = require('../config.ts');
+const { config, env } = require('../config.ts');
 const { logger } = require('../log.ts');
 const termhub = require('../dispatch/termhub.ts');
 
@@ -42,9 +42,9 @@ const OPEN = [...LIVE, 'verifying', 'blocked'];
 const num = (v: unknown, d: number): number => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
 const DEFAULTS = () => ({
   model: DEFAULT_MODEL,
-  costCapUsd: num(process.env.PA_BUILD_COST_CAP_USD, 5),
-  wallCapMin: num(process.env.PA_BUILD_WALL_CAP_MIN, 120),
-  idleAfterS: num(process.env.PA_BUILD_IDLE_AFTER_S, 240),
+  costCapUsd: num(env('PA_BUILD_COST_CAP_USD'), 5),
+  wallCapMin: num(env('PA_BUILD_WALL_CAP_MIN'), 120),
+  idleAfterS: num(env('PA_BUILD_IDLE_AFTER_S'), 240),
 });
 
 const sh = (cwd: string, cmd: string, args: string[]): Promise<string> =>

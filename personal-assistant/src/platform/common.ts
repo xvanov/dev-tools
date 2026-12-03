@@ -195,6 +195,9 @@ function statfsFree(dir: string): number {
 // Which stack this machine runs: 'work' (the Windows laptop) or 'personal'
 // (Linux). Secrets in the OS keychain are labelled with it, so Credential
 // Manager / Seahorse show whose each entry is. PA_STACK overrides the guess.
+// Environment only, on purpose: the platform layer sits below the config
+// loader (config.ts requires it), and the keychain lookups config.secret()
+// makes come through here, so this cannot ask the loader.
 function stack({ env = process.env, platform = process.platform }: { env?: Env; platform?: string } = {}): 'work' | 'personal' {
   const v = String(env.PA_STACK || '').trim().toLowerCase();
   if (v === 'work' || v === 'personal') return v;
