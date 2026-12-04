@@ -313,7 +313,7 @@ a header with its title and count, and every open card in exactly one (`src/comm
 the column, `src/dashboard/board.ts` builds the cards, `kanban.client.js` draws the board; tested in
 `test/lanes.test.js`, `test/board.test.js` and `test/kanban.test.js`):
 
-- **Inbox** — captured, not ready yet: where a card lands unless the system knows more.
+- **Backlog** (key `inbox`) — captured, not ready yet, or for later: where a card lands unless the system knows more.
 - **Next** — ready to work on: due within two days, a session prepared to start (*ready to start*,
   **Start it** / **Don't start**), or a blocker just delivered.
 - **In progress** — a Build run works on it (or the Loop is checking what it reported), or a Run session
@@ -336,7 +336,7 @@ moving it out reopens it. A move is stored per card (table `card_lane`) and reco
 (`pa ledger <id>`), like an edit. **Automatic vs by hand:** the system places every card from what it
 knows; a card you moved stays where you put it until something *newer* than your move says another
 column — a Build run starts, asks or ends, a question or a looks-done arrives, a blocker is judged — and
-then the card says it was moved back and why. The guesses (Next for a due date, Inbox) never override you.
+then the card says it was moved back and why. The guesses (Next for a due date, Backlog) never override you.
 **Let Jarvis place it** in the Move menu drops your placement. The same from a terminal:
 `pa card move <id> inbox|next|doing|on-me|waiting|done|auto [--waiting-on "<who>"] [--follow-up <when>]
 [--need "<what>"]`, `pa card block <id> --on-me ["<what>"] | --waiting "<who>" [--follow-up <when>]`,
