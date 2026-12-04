@@ -1933,7 +1933,7 @@ not in the Map is not done, and a new one gets added there first.
   - [x] **8.7.13 A critical path tab on pages (D44)** (60dd8f5): `src/pages/cpm.ts` (estimate, after + Blocked lane, start, deadline,
     hoursPerDay; ES/EF/LS/LF, total and free float, critical path, loops), `/pages/<slug>/cpm` (network diagram, timeline,
     summary; owner filter, hide done), the export's `#cpm` tab, `pa page cpm`.
-  - [ ] **8.7.14 The critical path as a Plan view (D45)**: Kanban | Critical path on Plan over the board's filtered cards
+  - [x] **8.7.14 The critical path as a Plan view (D45)** (5436720): Kanban | Critical path on Plan over the board's filtered cards
     (`src/commitments/schedule.ts`, GET `/api/plan/cpm`), card `estimate` / `after_cards` (sql/057, sql-sqlite/029; `pa card
     edit --estimate --after`, `card_edit`, the Move menu and a node's Edit), per-project deadline and hours per day (POST
     `/api/plan/cpm/settings`, `pa plan cpm`), card values win over a page's (`cpm.effective`), `pa page cards`, live refresh and
