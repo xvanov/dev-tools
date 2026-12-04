@@ -1929,7 +1929,7 @@ not in the Map is not done, and a new one gets added there first.
   - [x] **8.7.12 Backlog absorbs Next; a Blocked column for cards that wait on cards (D43)** (5210404): `blocked_by` (sql/056,
     sql-sqlite/028), `pa card move <id> blocked --by …` / `pa card block <id> --by …`, `card_move` with `by`, the
     dashboard's picker, auto-release to Backlog (on close and the worker's `unblock` pass), pages follow the column.
-  - [ ] **8.7.13 A critical path tab on pages (D44)**: `src/pages/cpm.ts` (estimate, after + Blocked lane, start, deadline,
+  - [x] **8.7.13 A critical path tab on pages (D44)** (60dd8f5): `src/pages/cpm.ts` (estimate, after + Blocked lane, start, deadline,
     hoursPerDay; ES/EF/LS/LF, total and free float, critical path, loops), `/pages/<slug>/cpm` (network diagram, timeline,
     summary; owner filter, hide done), the export's `#cpm` tab, `pa page cpm`.
 - [ ] **8.6 Every PA dispatch through the factory (D28).**
