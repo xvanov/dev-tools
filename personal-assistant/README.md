@@ -353,7 +353,41 @@ then the card says it was moved back and why. The guesses (ready for a due date,
 shows each card's column and, for Blocked, `waits_on`). The worker's `unblock` pass (every 5 minutes)
 releases any Blocked card a close did not.
 Above the board: **Search cards** (title, id, who, project, who it waits on) and a project picker filter
-every column, and the **+ task** box adds one. A card on the board shows its title, id, source,
+every column, and the **+ task** box adds one.
+
+**Kanban | Critical path.** A switch next to the project picker turns the board into its **critical path**
+(PLAN.md D45; `src/commitments/schedule.ts` gathers the inputs, `src/pages/cpm.ts` computes, the same
+`cpm.client.js` as a page's tab draws: summary, network diagram, timeline). The choice is remembered in
+this browser (`pa.plan.view`) and can be linked: `/?view=cpm` (through termhub: `/pa/?view=cpm`). It covers
+exactly the cards the board shows after its search and project filter (open cards and Done), and is
+recomputed whenever the board refreshes: a move, a close, a changed blocker or estimate. Each card:
+
+- **estimate** — working hours on the card: `4`, `4h`, `90m`, `1.5d` (a day is the view's hours per day);
+  none counts 4h and is flagged *estimate missing*.
+- **after** — the cards it comes after, finish-to-start, `12, 15:2h` (card:lag; `15:-2h` is a lead), plus
+  the cards its **Blocked** lane waits on (`card_lane.blocked_by`, lag 0). A closed predecessor that is not
+  on the board joins as done context (its finish and lag still hold the card back); an open one that is
+  filtered out is left out and listed. Loops are reported and their closing link ignored.
+- **Precedence** (one source of truth with pages): the card's own estimate and `after` win; a page task's
+  `estimate` / `after` is the fallback for a card on that page (the first page by slug), and a page's own
+  Critical path tab reads the card's values the same way. Clearing the card's value (`--no-estimate`,
+  `--no-after`) falls back to the page's.
+- Done cards finish at their close time; open ones start no earlier than now with their whole estimate.
+
+Edit them from a card's **Move** menu (*Estimate and after…*), by clicking a node in the Critical path view
+(*Edit estimate and after*), `pa card edit <id> --estimate 4h --after 12,15:2h` (`--no-estimate`,
+`--no-after`), or the chat's `card_edit` (`estimate`, `after`). Each change is a ledger row like any edit.
+A kanban card shows *est 4h · after #12* and, once the Critical path view has been opened with the same
+search and project, a red *critical path* mark.
+
+**Deadline and working day live on the project** (`project.cpm_deadline`, `project.cpm_hours_per_day`;
+sql/057, sql-sqlite/029): with one project picked, the view shows and saves them (**Deadline**, **Hours
+per day**, **Save**); `pa plan cpm --project <name> --deadline 2026-12-11T17:00 --hours-per-day 24`
+(`--no-deadline`) does the same. Defaults: no deadline, 24 working hours per calendar day. With every
+project (or *No project*) shown there is no deadline and a 24-hour day. `pa plan cpm [--project <name>]
+[--q "words"] [--json]` prints the same schedule in a terminal. `pa page cards <slug> --apply` copies a
+page's task estimates and `after` onto their cards (through `editCard`) and the page's deadline and
+`hoursPerDay` onto its project; a card or project with its own value keeps it unless `--force`. A card on the board shows its title, id, source,
 project, due date and age, why it is in its column, its Build run's line, any Run session, what needs an
 answer, and **Move** / **Do** / **Done**; its story, links and the other buttons (**Reply**, **Edit**,
 **This blocks me**, **Dismiss**, **Context**) are under **More**. Two commitments from the same message
@@ -612,6 +646,7 @@ pa who Sam                      identities, threads, open commitments
 
 pa done 42 [--dismiss|--reopen] close a commitment yourself
 pa card edit 42 --title "…" --due friday --note "…"   change a card in place (also --details, --project, --no-due, --reason); recorded in `pa ledger 42`
+pa card edit 42 --estimate 4h --after 12,15:2h          the critical path's fields (--no-estimate, --no-after): Plan's Critical path view
 pa turns [show 12] [--voice] [--grep "mail"] [--eval]   the turn log: what you said to Jarvis, how it was routed (p, signals), what it said and the chat's answer; also at the dashboard's /turns
 pa cardplan list|show 3|apply 3 [--skip 1,3]|discard 3   card changes proposed together (close, edit, create), approved once; also on the dashboard as "Proposed card changes"
 pa task add "Send the deck" --due friday --for Sam   a task because you asked for it
@@ -1046,7 +1081,7 @@ without a prompt: `board` (today's to-dos grouped todo / blocked / unblocked / l
 who, due, repo, blockers, live run), `card <id>` (one card's full context: source excerpt, links,
 blockers, runs, offers), `sessions` (termhub), `build_runs` and `build_run <run>`. Routine actions run
 without a prompt too (D33: prompts for them blocked work), each call audited (`pa audit tail`): `build_start`, `build_reply`, `build_send`, `build_stop`, `build_set_idle`, `build_session_match` (which Plan card a Run session works on), `session_start`, `card_build_settings` (a card's profile, model, effort and caps for its next run), `card_move` (put a card in a Plan kanban column: inbox (Backlog; next means the same), doing, blocked with `by` (the card ids it waits on), on_me, waiting with who it waits on, done, or auto), `card_edit` (change a
-card's title, details, due date, project or add a note in place, instead of dismissing and recreating it),
+card's title, details, due date, project, estimate or `after` (Plan's critical path), or add a note in place, instead of dismissing and recreating it),
 `card_plan_propose` (no prompt: stores a whole set of card changes, close / edit / create, for you to untick and approve
 once on the dashboard) with `card_plan_apply` (one call for the set), `profile_set` and `agent_settings_set`.
 `profile_delete` and `profile_reset` still ask, and so does any call that would merge, push to main or
@@ -1116,6 +1151,7 @@ pa page export <slug> [--out f]     # <pages dir>/<slug>.html
 pa page doing <slug> <card> [--off] # mark the task being worked on
 pa page publish <slug>              # export, then publish with the claude CLI (Artifact tool)
 pa page cpm <slug> [--json]         # the critical path: finish vs deadline, the path, each task's slack
+pa page cards <slug> [--apply] [--force]  # copy the tasks' estimate/after onto their cards, deadline/hoursPerDay onto the project
 ```
 
 The format (version 1; `src/pages/core.ts` validates it and reports every problem at once):
@@ -1169,6 +1205,10 @@ computes, `src/dashboard/cpm.client.js` draws). The critical path method over th
 
 - A task's `estimate` is working hours: `4`, `"4h"`, `"90m"` or `"1.5d"` (a day is the page's
   `hoursPerDay`, default 8). No estimate counts as 4h and is listed as *estimate missing*.
+- **The card's own values win.** A card's estimate and `after` (`pa card edit --estimate --after`, the
+  board's Critical path view) override the task's; the task's `estimate` / `after` are the fallback. So the
+  page and Plan's Critical path view read one source; a card's `after` may name cards not on the page
+  (those links are ignored here and listed).
 - `after` lists predecessors on the same page, `[12]` or `[{"card": 12, "lag": "2h"}]`. Every link is
   finish-to-start: a positive lag waits after the predecessor finishes, a negative one (`"-2h"`) is a
   lead. A card in Plan's **Blocked** column also waits on its blocker cards (`card_lane.blocked_by`, kept

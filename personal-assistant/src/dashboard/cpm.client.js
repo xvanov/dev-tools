@@ -1,6 +1,11 @@
-/* Jarvis pages: the critical-path tab (src/pages/cpm.ts computes the schedule into `page.cpm`; this only
- * draws it). page.client.js calls window.PlanCpm.render(container, page, state) for /pages/<slug>/cpm and
- * for the export's #cpm tab, so this file is loaded (and inlined, comments stripped) before it.
+/* The critical-path view (src/pages/cpm.ts computes the schedule into `page.cpm`; this only draws it).
+ * page.client.js calls window.PlanCpm.render(container, page, state) for /pages/<slug>/cpm and for the
+ * export's #cpm tab, so this file is loaded (and inlined, comments stripped) before it. The dashboard's
+ * Plan tab calls it too, for its Critical path view over the board's cards (index.html, `{cpm}` from GET
+ * api/plan/cpm), with `opts`:
+ *   opts.edit(task)     the task's detail gets an "Edit estimate and after" button that calls it
+ *   opts.open(task)     …and a "Show on the board" link
+ *   opts.note(task)     a line of text under the detail's title (where the estimate comes from)
  *
  *   summary    projected finish against the deadline, the critical path's length and its tasks, tasks
  *              with no estimate, loops and links that were ignored
@@ -24,7 +29,7 @@
   var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var DAY_MS = 86400000;
-  var STATUS_LABEL = { doing: 'In progress', next: 'Next', blocked: 'Blocked', todo: 'Backlog', done: 'Done' };
+  var STATUS_LABEL = { doing: 'In progress', next: 'Next', blocked: 'Blocked', todo: 'Backlog', done: 'Done', inbox: 'Backlog', on_me: 'Blocked — on me', waiting: 'Blocked — waiting on others', open: 'Open' };
 
   var NODE_W = 220, NODE_H = 104, GAP_X = 72, GAP_Y = 24, PAD = 24, TOP = 52, ROW_T = 22, ROW_B = 22;
   var ROW_H = 26, AXIS_H = 38, LABEL_W = 300;
@@ -135,6 +140,9 @@
     '.cpm .det dt{color:var(--pg-muted);}.cpm .det dd{margin:0;}',
     '.cpm .det ul{margin:4px 0;padding-left:18px;font-size:13px;}',
     '.cpm .det a{cursor:pointer;}',
+    '.cpm .det .acts{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 4px;}',
+    '.cpm .det .acts button{border:1px solid var(--pg-line);background:var(--pg-panel);color:var(--pg-ink);border-radius:6px;font:inherit;font-size:13px;padding:3px 10px;cursor:pointer;}',
+    '.cpm .det .acts button:hover{border-color:var(--pg-accent);}',
     '.cpm .empty{padding:24px;color:var(--pg-muted);text-align:center;}',
     '@media (max-width:640px){.cpm .det dl{grid-template-columns:max-content 1fr;}.cpm .zoom{margin-left:0;}.cpm .tl .lab{width:170px;}}',
   ].join('');
@@ -267,8 +275,9 @@
   }
 
   // ------------------------------------------------------------- render ----
-  function render(container, page, state) {
+  function render(container, page, state, opts) {
     state = state || {};
+    opts = opts || {};
     if (!document.getElementById('cpm-style')) {
       var st = el('style');
       st.id = 'cpm-style';
@@ -426,6 +435,24 @@
       det.appendChild(x);
       det.appendChild(el('h3', null, '#' + t.card + ' ' + t.title));
       det.appendChild(el('div', 'muted', [t.owner, statusWord(t), t.critical ? 'on the critical path' : null, t.inCycle ? 'in a loop' : null].filter(Boolean).join(' · ')));
+      var note = opts.note ? opts.note(t) : null;
+      if (note) det.appendChild(el('div', 'muted', note));
+      if (opts.edit || opts.open) {
+        var acts = el('div', 'acts');
+        if (opts.edit && !t.done) {
+          var eb = el('button', null, 'Edit estimate and after');
+          eb.type = 'button';
+          eb.addEventListener('click', function () { opts.edit(t); });
+          acts.appendChild(eb);
+        }
+        if (opts.open) {
+          var ob = el('button', null, 'Show on the board');
+          ob.type = 'button';
+          ob.addEventListener('click', function () { opts.open(t); });
+          acts.appendChild(ob);
+        }
+        det.appendChild(acts);
+      }
       var dl = el('dl');
       function row(k, v) { dl.appendChild(el('dt', null, k)); dl.appendChild(el('dd', null, v)); }
       row('Duration', fmtH(t.duration, hpd) + (t.estimateMissing ? ' (estimate missing: assumed)' : ''));

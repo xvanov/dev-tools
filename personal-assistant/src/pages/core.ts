@@ -18,7 +18,9 @@
 //   parsePublishUrl(text)             the claude.ai artifact link in the CLI's answer
 //
 // The critical path (src/pages/cpm.ts): a task may carry `estimate` (working hours: 4, "4h", "1.5d")
-// and `after` ([12] or [{card: 12, lag: "2h"}], finish-to-start; a negative lag is a lead); its card's
+// and `after` ([12] or [{card: 12, lag: "2h"}], finish-to-start; a negative lag is a lead). The card's own
+// values (commitment.estimate / after_cards, `pa card edit --estimate --after`) win over the task's, which
+// are the fallback: one source of truth with Plan's Critical path view. Its card's
 // Blocked lane (card_lane.blocked_by, `blockedBy` here) adds more predecessors. The page may set `start`,
 // `deadline` and `hoursPerDay`. resolve() puts the schedule in `cpm`; snapshotHash leaves `cpm` out
 // (its times move with the clock), but each task's estimate and predecessors are in the hash.
@@ -367,7 +369,9 @@ function resolve(page: Row, cards: Row[], { runningCards = [], lanes = new Map()
     const block = status === 'blocked' && !t.blockedOn ? laneBlock(lane) : { waitsOn: [], blockedWhy: null };
     // Predecessors for the critical path: `after`, then the Blocked lane's cards (stored, else the column's).
     const laneWaits = lane && Array.isArray(lane.waits_on) ? lane.waits_on.map((w: Row) => Number(w.id)) : [];
-    const after = cpm.dependencies(t, blockedBy.get(Number(t.card)) || laneWaits, p.hoursPerDay);
+    // The card's own estimate and `after` (sql/057, `pa card edit`) win; the page task's are the fallback.
+    const eff = cpm.effective(card, t);
+    const after = cpm.dependencies({ card: t.card, after: eff.after }, blockedBy.get(Number(t.card)) || laneWaits, p.hoursPerDay);
     return {
       card: t.card,
       group: t.group || 'Tasks',
@@ -385,7 +389,9 @@ function resolve(page: Row, cards: Row[], { runningCards = [], lanes = new Map()
       counted: state !== 'dropped' && state !== 'missing',
       foldedInto: card && card.superseded_by != null ? Number(card.superseded_by) : null,
       due: card && card.due_at ? new Date(card.due_at).toISOString().slice(0, 10) : null,
-      estimate: t.estimate ?? null,
+      estimate: eff.estimate ?? null,
+      estimateFrom: eff.estimateFrom,
+      afterFrom: eff.afterFrom,
       after,
       closedAt: card && card.closed_at ? new Date(card.closed_at).toISOString() : null,
     };

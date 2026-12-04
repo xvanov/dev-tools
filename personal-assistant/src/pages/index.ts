@@ -11,6 +11,10 @@
 //   importFile(file)                       validate a JSON file and store it under its slug
 //   exportPage(slug, {out})                write the HTML; returns its path and hash
 //   setDoing(slug, card, on)               mark what is being worked on
+//   taskDefaults()                         card id → a page task's estimate, after and owner: the fallback
+//                                          for Plan's critical path (src/commitments/schedule.ts)
+//   copyToCards(slug, {apply, force})      copy a page's estimates and `after` onto its cards (editCard) and
+//                                          its deadline and hoursPerDay onto its project (`pa page cards`)
 //   publish(slug)                          export, then publish through the claude CLI
 //   pass()                                 the worker's `pages` pass: re-export what changed,
 //                                          republish published pages (PA_PAGES_REPUBLISH)
@@ -186,6 +190,82 @@ function setDoing(slug: string, card: number, on: boolean): Row {
   return write(page);
 }
 
+/**
+ * Card id → the first page task (pages in slug order) that names it: its estimate, after and owner, and the
+ * page's slug and hoursPerDay. Plan's critical path reads a card's own values first and these second. A page
+ * that does not read is skipped.
+ */
+function taskDefaults(): Map<number, Row> {
+  const out = new Map<number, Row>();
+  for (const s of slugs()) {
+    let page: Row;
+    try {
+      page = read(s);
+    } catch {
+      continue;
+    }
+    for (const t of Array.isArray(page.tasks) ? page.tasks : []) {
+      const card = Number(t && t.card);
+      if (!Number.isInteger(card) || card <= 0 || out.has(card)) continue;
+      out.set(card, { slug: s, project: page.project || null, estimate: t.estimate ?? null, after: Array.isArray(t.after) ? t.after : null, owner: t.owner || null, hoursPerDay: page.hoursPerDay ?? null });
+    }
+  }
+  return out;
+}
+
+/**
+ * Copies a page's critical-path data to where Plan's board reads it: each task's `estimate` and `after` onto
+ * its card (commitments.editCard, so each is a ledger row), and the page's `deadline` and `hoursPerDay` onto
+ * the page's project (schedule.setSettings). A card or project that already has its own value keeps it unless
+ * `force`. Without `apply` it changes nothing and says what it would do. The page file is not changed: it
+ * keeps working, and the card's value now wins over it.
+ */
+async function copyToCards(slug: string, { apply = false, force = false }: { apply?: boolean; force?: boolean } = {}): Promise<Row> {
+  const page = read(slug);
+  const repo = require('../repo');
+  const cpm = require('./cpm.ts');
+  const { editCard } = require('../commitments.ts');
+  const tasks = (page.tasks || []).filter((t: Row) => t.estimate != null || Array.isArray(t.after));
+  const rows = new Map<number, Row>((await repo.commitments.forSchedule(tasks.map((t: Row) => t.card))).map((r: Row) => [Number(r.id), r]));
+  const cards: Row[] = [];
+  for (const t of tasks) {
+    const card = Number(t.card);
+    const row = rows.get(card);
+    if (!row) { cards.push({ card, skipped: 'card not found' }); continue; }
+    const edit: Row = {};
+    const kept: string[] = [];
+    if (t.estimate != null) {
+      const want = cpm.normalizeEstimate(t.estimate);
+      if (row.estimate != null && !force) { if (row.estimate !== want) kept.push(`estimate ${row.estimate}`); }
+      else if (row.estimate !== want) edit.estimate = want;
+    }
+    if (Array.isArray(t.after) && t.after.length) {
+      const want = JSON.stringify(cpm.parseAfter(t.after, card));
+      if (row.after_cards != null && !force) { if (row.after_cards !== want) kept.push(`after ${cpm.formatAfter(cpm.storedAfter(row))}`); }
+      else if (row.after_cards !== want) edit.after = t.after;
+    }
+    if (!Object.keys(edit).length) { cards.push({ card, skipped: kept.length ? `has its own ${kept.join(', ')}` : 'already the same', kept }); continue; }
+    if (apply) {
+      const r = await editCard(card, { ...edit, reason: `copied from page ${slug}` });
+      cards.push({ card, changed: r.changed, after: r.after, kept });
+    } else cards.push({ card, would: Object.keys(edit), edit, kept });
+  }
+  let project: Row | null = null;
+  if (page.project && (page.deadline != null || page.hoursPerDay != null)) {
+    const S = require('../commitments/schedule.ts');
+    const cur = await S.settings(page.project).catch(() => null);
+    if (!cur || !cur.found) project = { name: page.project, skipped: 'no such project' };
+    else {
+      const want: Row = {};
+      if (page.deadline != null && (force || cur.storedDeadline == null) && cur.storedDeadline !== page.deadline) want.deadline = page.deadline;
+      if (page.hoursPerDay != null && (force || cur.storedHoursPerDay == null) && cur.storedHoursPerDay !== page.hoursPerDay) want.hoursPerDay = page.hoursPerDay;
+      if (!Object.keys(want).length) project = { name: page.project, skipped: 'already set', settings: cur };
+      else project = apply ? { name: page.project, settings: await S.setSettings(page.project, want), set: want } : { name: page.project, would: want };
+    }
+  }
+  return { slug, apply, cards, project };
+}
+
 /** The prompt the headless claude gets: publish this file as-is, print the link. */
 function publishPrompt(file: string, url: string | null, title: string): string {
   const base = path.basename(file);
@@ -277,4 +357,4 @@ async function pass({ now = Date.now(), republish = config.pages.republish, doPu
   return report;
 }
 
-module.exports = { dir, read, write, slugs, list, resolved, clientJs, importFile, exportPage, setDoing, publish, publishPrompt, publishArgs, pass, PageError, REPUBLISH_MIN_MS };
+module.exports = { dir, read, write, slugs, list, resolved, clientJs, importFile, exportPage, setDoing, taskDefaults, copyToCards, publish, publishPrompt, publishArgs, pass, PageError, REPUBLISH_MIN_MS };

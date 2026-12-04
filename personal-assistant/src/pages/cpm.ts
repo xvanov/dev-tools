@@ -1,13 +1,16 @@
 'use strict';
 
-// Jarvis pages: the critical path method (CPM) over a page's tasks. Pure: no disk, database or
-// network; src/pages/core.ts calls schedule() from resolve(), and the renderer
-// (src/dashboard/cpm.client.js) and `pa page cpm` only draw what it returns.
+// The critical path method (CPM) over a page's tasks or the Plan board's cards. Pure: no disk, database or
+// network; src/pages/core.ts calls schedule() from resolve() (a page), src/commitments/schedule.ts from the
+// board's Critical path view, and the renderer (src/dashboard/cpm.client.js), `pa page cpm` and `pa plan cpm`
+// only draw what it returns.
 //
 //   parseDuration(v, hoursPerDay)   4 | "4h" | "90m" | "1.5d" | "-2h" → hours (a day is hoursPerDay), else null
 //   parseTime(v)                    "2026-12-11T17:00" (local time) or an ISO time → Date, else null
 //   dependencies(task, blockedBy)   a task's predecessors: its `after`, then its card's Blocked lane, once each
 //   schedule(input)                 forward and backward pass, floats, critical path(s), finish vs deadline
+//   normalizeEstimate(v) / parseAfter(v, self) / formatAfter(list)   a card's own estimate and `after`, as stored
+//   storedAfter(row) / effective(card, pageTask)                     the card's value wins, the page's is the fallback
 //
 // The model, kept simple on purpose (the owner's brief):
 //
@@ -142,6 +145,8 @@ type Input = {
   deadline?: Date | null;
   now: Date;
   defaultEstimate?: number;
+  /** What the tasks are: a page's (default) or the Plan board's; only the words of `ignored` change. */
+  scope?: 'page' | 'board';
 };
 
 const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
@@ -182,7 +187,7 @@ function schedule(input: Input): Row {
     for (const d of nodes.get(c)!.deps as Row[]) {
       const on = Number(d.card);
       if (!nodes.has(on)) {
-        ignored.push({ card: c, on, why: leftWhy.get(on) || 'not on this page' });
+        ignored.push({ card: c, on, why: leftWhy.get(on) || (input.scope === 'board' ? 'card not found' : 'not on this page') });
         continue;
       }
       preds.get(c)!.push({ card: on, lag: Number(d.lag) || 0, from: d.from || 'after' });
@@ -350,6 +355,93 @@ function schedule(input: Input): Row {
   };
 }
 
+// ---- a card's own schedule fields (commitment.estimate, commitment.after_cards: sql/057) ----------------
+//
+// The card stores what was typed: `estimate` as text ("4h", "1.5d"; a day is the schedule's hoursPerDay, read
+// when the schedule is computed) and `after` in the page format, as JSON ([12, {"card": 15, "lag": "2h"}]).
+// Precedence (effective): the card's value wins; a page task's `estimate` / `after` is the fallback for a card
+// on that page; then 4h (flagged) and no links. The card's Blocked lane is added to `after` either way.
+
+/** A card's estimate as it is stored: "4h" for a bare number, the text otherwise; null to clear. Throws on nonsense. */
+function normalizeEstimate(v: unknown): string | null {
+  if (v == null || (typeof v === 'string' && !v.trim())) return null;
+  const h = parseDuration(v, DEFAULT_HOURS_PER_DAY);
+  if (h == null || h < 0) throw new Error(`cannot read the estimate "${String(v).slice(0, 40)}": working hours like 4, "4h", "90m" or "1.5d" (a day is the schedule's hours per day), not negative`);
+  const t = String(v).trim();
+  return /^\d+(\.\d+)?$/.test(t) ? `${t}h` : t.replace(/\s+/g, '');
+}
+
+/**
+ * A card's `after` from what a person typed or a tool sent: "12, 15:2h, 18:-1h" (card:lag, a negative lag is
+ * a lead), or a list [12, {card: 15, lag: "2h"}]. Returns the page format (a bare id when there is no lag),
+ * each card once, or [] for none. Throws on nonsense; `self` (the card's own id) is refused.
+ */
+function parseAfter(v: unknown, self?: number): Array<number | { card: number; lag: string }> {
+  if (v == null) return [];
+  const items: unknown[] = Array.isArray(v) ? v : String(v).split(/[\s,;]+/).filter(Boolean);
+  const out: Array<number | { card: number; lag: string }> = [];
+  const seen = new Set<number>();
+  for (const it of items) {
+    let card: number;
+    let lag: unknown = null;
+    if (typeof it === 'number') card = it;
+    else if (typeof it === 'string') {
+      const m = /^#?(\d+)(?::(.+))?$/.exec(it.trim());
+      if (!m) throw new Error(`cannot read "${it.slice(0, 40)}" in after: card ids, each optionally with a lag: 12,15:2h,18:-1h`);
+      card = Number(m[1]);
+      lag = m[2] ?? null;
+    } else if (it && typeof it === 'object' && !Array.isArray(it)) {
+      card = Number((it as Row).card);
+      lag = (it as Row).lag ?? null;
+    } else throw new Error('after: card ids, or {card, lag}');
+    if (!Number.isInteger(card) || card <= 0) throw new Error(`after: "${String(card)}" is not a card id`);
+    if (self != null && card === Number(self)) throw new Error(`card #${card} cannot come after itself`);
+    if (seen.has(card)) continue;
+    seen.add(card);
+    if (lag != null && String(lag).trim() !== '') {
+      const h = parseDuration(lag, DEFAULT_HOURS_PER_DAY);
+      if (h == null) throw new Error(`after #${card}: cannot read the lag "${String(lag).slice(0, 20)}": "2h", "-1h" (a lead), "0.5d" or a number of hours`);
+      const text = typeof lag === 'number' ? `${lag}h` : String(lag).trim().replace(/\s+/g, '');
+      out.push(h === 0 ? card : { card, lag: text });
+    } else out.push(card);
+  }
+  return out;
+}
+
+/** The page format back to the words `pa card edit --after` takes: "12, 15:2h". */
+function formatAfter(list: unknown): string {
+  if (!Array.isArray(list) || !list.length) return '';
+  return list.map((a) => (typeof a === 'number' ? String(a) : a && typeof a === 'object' ? (a.lag != null ? `${a.card}:${a.lag}` : String(a.card)) : '')).filter(Boolean).join(', ');
+}
+
+/** A card row's stored `after` (after_cards, JSON text) as a list, or null when it has none set (or it does not parse). */
+function storedAfter(row: Row | null | undefined): Row[] | null {
+  const v = row?.after_cards;
+  if (v == null || v === '') return null;
+  try {
+    const list = typeof v === 'string' ? JSON.parse(v) : v;
+    return Array.isArray(list) ? list : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A task's effective estimate and `after`: the card's own (`card.estimate`, `card.after_cards`) when set, else
+ * the page task's (`fallback.estimate`, `fallback.after`). `from` says which, for the views.
+ */
+function effective(card: Row | null | undefined, fallback: Row | null | undefined): { estimate: unknown; after: Row[]; estimateFrom: string | null; afterFrom: string | null } {
+  const own = card?.estimate != null && card.estimate !== '' ? card.estimate : null;
+  const ownAfter = storedAfter(card);
+  const fbAfter = Array.isArray(fallback?.after) ? fallback!.after : null;
+  return {
+    estimate: own ?? fallback?.estimate ?? null,
+    estimateFrom: own != null ? 'card' : fallback?.estimate != null ? 'page' : null,
+    after: ownAfter ?? fbAfter ?? [],
+    afterFrom: ownAfter ? 'card' : fbAfter ? 'page' : null,
+  };
+}
+
 /** "4h", "1.5d (12h)", "30m", "-2h": a duration for people, days when it is at least one. */
 function formatHours(h: number | null | undefined, hoursPerDay: number = DEFAULT_HOURS_PER_DAY): string {
   if (h == null || !Number.isFinite(h)) return '—';
@@ -361,4 +453,4 @@ function formatHours(h: number | null | undefined, hoursPerDay: number = DEFAULT
   return `${sign}${trim(a)}h`;
 }
 
-module.exports = { DEFAULT_HOURS_PER_DAY, DEFAULT_ESTIMATE_H, parseDuration, parseTime, validateTask, validatePage, dependencies, schedule, formatHours };
+module.exports = { DEFAULT_HOURS_PER_DAY, DEFAULT_ESTIMATE_H, parseDuration, parseTime, validateTask, validatePage, dependencies, schedule, formatHours, normalizeEstimate, parseAfter, formatAfter, storedAfter, effective };

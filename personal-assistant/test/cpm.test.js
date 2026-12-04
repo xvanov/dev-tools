@@ -296,6 +296,26 @@ test('the export carries the critical-path tab and it draws: boxes, arrows, time
   assert.ok(dom.all((n) => n.tag === 'h2' && n.text() === 'Tasks').length === 1, 'back to the overview');
 });
 
+test('the Plan board draws the same view with its own hooks: a node opens Edit, Show on the board and a note', () => {
+  const cpm = require('../src/pages/cpm.ts');
+  const now = new Date('2026-03-02T09:00:00Z');
+  const c = cpm.schedule({ tasks: [{ card: 1, title: 'one', status: 'open', estimate: 2 }, { card: 2, title: 'two', status: 'on_me', estimate: 3, deps: [{ card: 1, lag: 0 }] }], hoursPerDay: 24, start: now, now, scope: 'board' });
+  const dom = fakeDom({});
+  vm.runInNewContext(fs.readFileSync(path.join(PA, 'src', 'dashboard', 'cpm.client.js'), 'utf8'), dom.globals);
+  const edited = [];
+  const opened = [];
+  dom.globals.window.PlanCpm.render(dom.root, { cpm: c }, {}, { edit: (t) => edited.push(t.card), open: (t) => opened.push(t.card), note: (t) => `note for #${t.card}` });
+  dom.frame();
+  const node = dom.all((n) => n.tag === 'g' && n.classList.contains('nd') && n.attrs['data-card'] === '2')[0];
+  assert.match(node.text(), /Blocked — on me/, "a board column is said in the board's words");
+  node.fire('click');
+  assert.match(dom.root.text(), /note for #2/);
+  const btn = (label) => dom.all((n) => n.tag === 'button' && n.text() === label)[0];
+  btn('Edit estimate and after').fire('click');
+  btn('Show on the board').fire('click');
+  assert.deepStrictEqual([edited, opened], [[2], [2]]);
+});
+
 test('the client follows the page rules: no HTML sink, nothing from elsewhere', () => {
   const src = fs.readFileSync(path.join(PA, 'src', 'dashboard', 'cpm.client.js'), 'utf8');
   for (const sink of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'eval(', 'new Function']) assert.ok(!src.includes(sink), `cpm.client.js uses ${sink}`);

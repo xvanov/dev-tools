@@ -25,6 +25,14 @@ const HELP = `
                                          pa ledger <id> (before, who, why) and pins the card against re-distillation
                                          --due: friday, tomorrow 3pm, 2d, 2026-11-20 (not a past date)
                                          --note: appended to the details as a dated line
+                      [--estimate 4h|--no-estimate] [--after 12,15:2h|--no-after]
+                                         the critical path on Plan (and on any page the card is on):
+                                         --estimate: working hours, 4, 4h, 90m or 1.5d (a day is the
+                                         view's hours per day); none counts 4h and is flagged
+                                         --after: the cards it comes after, finish-to-start; card:lag
+                                         waits that long after it, a negative lag (15:-2h) is a lead.
+                                         The card's value wins over a page task's estimate/after; its
+                                         Blocked lane (pa card block --by) adds links either way
     pa card settings <id> [--profile <name>] [--model m] [--effort e] [--cost-cap usd] [--wall-cap min] [--idle-after s]
                           [--second-opinion <profile>|off]
                                          what the card's next Build run starts with (the Do menu's settings); --no-<field>
@@ -69,7 +77,7 @@ function addOptions(args: any, flags: any) {
   return { text: words.join(' '), due: str('due'), for: str('for'), owedToMe, project: str('project'), via: 'cli' };
 }
 
-const CARD_USAGE = 'usage: pa card edit <id> [--title "…"] [--details "…"] [--due <when>|--no-due] [--project <name>|--no-project] [--note "…"] [--reason "…"]';
+const CARD_USAGE = 'usage: pa card edit <id> [--title "…"] [--details "…"] [--due <when>|--no-due] [--project <name>|--no-project] [--note "…"] [--estimate 4h|--no-estimate] [--after 12,15:2h|--no-after] [--reason "…"]';
 
 /**
  * Pure. `pa card edit <id> …` flags → editCard's edit, or an error string.
@@ -91,6 +99,13 @@ function editOptions(flags: any): { edit: Json } | { error: string } {
   if (flags.project === false) edit.project = null;
   else if (flags.project === true) return { error: `--project needs a name. ${CARD_USAGE}` };
   else if (text('project') !== undefined) edit.project = text('project');
+  // --estimate 4 and --after 12 may arrive as numbers.
+  if (flags.estimate === false) edit.estimate = null;
+  else if (flags.estimate === true) return { error: `--estimate needs working hours: 4, 4h, 90m, 1.5d. ${CARD_USAGE}` };
+  else if (flags.estimate !== undefined) edit.estimate = String(flags.estimate);
+  if (flags.after === false) edit.after = null;
+  else if (flags.after === true) return { error: `--after needs card ids: 12,15:2h. ${CARD_USAGE}` };
+  else if (flags.after !== undefined) edit.after = String(flags.after);
   return { edit };
 }
 

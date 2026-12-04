@@ -24,6 +24,14 @@ module.exports = {
     assert.strictEqual(await repos.projects.byNameCaseless(`${name}-x`), null);
   },
 
+  'setCpm: the critical-path deadline and hours per day (sql/057), and back to none': async ({ repos, seed, assert, uniq }) => {
+    const id = await seed.projectNamed(uniq('cpm'));
+    const r = await repos.projects.setCpm(id, '2026-12-11T17:00', 24);
+    assert.deepStrictEqual([r.cpm_deadline, Number(r.cpm_hours_per_day)], ['2026-12-11T17:00', 24]);
+    const z = await repos.projects.setCpm(id, null, null);
+    assert.deepStrictEqual([z.cpm_deadline, z.cpm_hours_per_day], [null, null]);
+  },
+
   'insert: a project with its paths, active': async ({ repos, assert, uniq }) => {
     const name = uniq('ins');
     const { id } = await repos.projects.insert(name, 'grp/x', '/w/x');

@@ -10,6 +10,7 @@
 <script src="dispatchMenu.js"></script>
 <script src="projectColors.js"></script>
 <script src="kanban.js"></script>
+<script src="cpm.client.js"></script>
 <style>
   /* This page's names for the shared tokens in theme.css (the Jarvis design
      system). Colours are defined there, once, for light and dark. */
@@ -201,6 +202,23 @@
     border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
   .kb-hint { color: var(--ink-3); font-size: 12px; overflow-wrap: anywhere; }
   .kb-err { color: var(--warn); font-size: 12px; }
+  /* Plan's two views (Kanban | Critical path) and the critical-path view, drawn by cpm.client.js with the
+     page renderer's tokens mapped onto the dashboard's. */
+  .kb-views { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius-sm, 6px); overflow: hidden; }
+  .kb-views button { border: 0; border-radius: 0; background: var(--surface-1); color: var(--ink-2); font-size: 13px; padding: 4px 12px; }
+  .kb-views button + button { border-left: 1px solid var(--line); }
+  .kb-views button.on { background: var(--accent); color: var(--on-signal, #fff); }
+  .kb-cpm { --pg-bg: var(--surface-1); --pg-panel: var(--surface-0); --pg-ink: var(--ink); --pg-muted: var(--muted); --pg-line: var(--line);
+    --pg-band: var(--surface-2); --pg-accent: var(--accent); --pg-ok: var(--ok); --pg-warn: var(--warn); --pg-bad: var(--bad);
+    --pg-plan: var(--ink-3); --pg-chip: var(--chip); color: var(--ink); margin-top: 10px; }
+  .kb-cpm .muted { color: var(--muted); font-size: 13px; }
+  .kb-cpm .cpm-set { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 10px; font-size: 13px; color: var(--ink-2); }
+  .kb-cpm .cpm-set label { display: inline-flex; align-items: center; gap: 6px; }
+  .kb-cpm .cpm-set input[type=number] { width: 5em; }
+  .kb-cpm .cpm-set .kb-hint { flex: 1 1 100%; }
+  .kb-sched { margin-top: 4px; font-size: 12px; color: var(--ink-3); }
+  .kb-sched .crit { color: var(--bad); font-weight: 600; }
+  .kb-cards > .item.kb-crit { box-shadow: inset 3px 0 0 var(--bad); }
   @media (max-width: 760px) {
     .kb { grid-auto-columns: 86%; scroll-snap-type: x mandatory; }
     .kb-bar input[type=search], .kb-bar select { max-width: none; }
@@ -393,9 +411,11 @@
       <h2 id="kb-title" title="Every open card once, in the column that says what it waits for. Drag a card by its title to move it, or use its Move button. A card you move stays there until something newer happens to it (a Build run starts, asks or ends; a question arrives; a blocker is judged).">Plan</h2><span class="n"></span>
       <input type="search" id="kb-q" placeholder="Search cards" aria-label="Search cards" autocomplete="off">
       <select id="kb-proj" aria-label="Project"><option value="">All projects</option></select>
+      <span class="kb-views" role="group" aria-label="Plan view"><button type="button" data-view="kanban" class="on" aria-pressed="true" title="The board: one column per state">Kanban</button><button type="button" data-view="cpm" aria-pressed="false" title="The critical path over the cards the board shows: estimates, what comes after what, slack, and the chain that sets the finish">Critical path</button></span>
       <form class="row" id="addtask" title="A task because you say so. Others come from what people say in Teams, mail and meetings."><input type="text" name="text" maxlength="500" placeholder="+ task — what?" aria-label="New task"><input type="text" name="due" maxlength="60" placeholder="due (friday, tomorrow 3pm)" aria-label="Due" style="flex:0 1 13em"><button type="submit">Add</button></form>
     </div>
     <div class="kb" id="kb" data-menu-fixed></div>
+    <div class="kb-cpm" id="kb-cpm" hidden></div>
   </section>
   <section id="runs" class="psec" hidden><details data-fold="runs" data-open><summary><h2 title="Older runs the assistant dispatched as Claude sessions in a worktree. Build agents are on Build.">Agent runs</h2><span class="n"></span></summary><div class="psec-body"><div class="list"></div></div></details></section>
   <section id="waiting" class="psec"><details data-fold="waiting"><summary><h2 title="People&#39;s own to-dos you heard about. Off your list because nothing of yours waits on them. If one does, press &quot;This blocks me&quot;.">Others' work, not blocking you</h2><span class="n"></span></summary><div class="psec-body"><div class="list"></div></div></details></section>
@@ -958,10 +978,12 @@ function commitmentCard(c) {
   // On the kanban: what it is, why it is in its column, its run, what needs an answer, and Move / Do /
   // Done; the story, links, the rest of the buttons and the context fold under More.
   const move = JarvisKanban.moveMenu(c, (lane) => moveCard(c.id, lane));
-  const card = el('div', { class: (settledOnly ? 'item settled' : 'item') + projectClass(c.project), id: `card-${c.id}`, 'data-card': String(c.id) },
+  const crit = cpmCritical(c.id);
+  const card = el('div', { class: (settledOnly ? 'item settled' : 'item') + projectClass(c.project) + (crit ? ' kb-crit' : ''), id: `card-${c.id}`, 'data-card': String(c.id) },
     head,
     el('div', { class: 'sub' }, ...sub),
     laneLine(c),
+    schedLine(c, crit),
     buildLine(c),
     runSessionLine(c),
     c.settled ? settledBlock(c) : null,
@@ -986,6 +1008,16 @@ function moreBox(id, kids) {
   d.open = openMore.has(String(id));
   d.addEventListener('toggle', () => (d.open ? openMore.add(String(id)) : openMore.delete(String(id))));
   return d;
+}
+
+// The critical path's fields on a kanban card: its own estimate and the cards it comes after, and a red
+// "critical path" when the last Critical path view (same search and project) put it there.
+function schedLine(c, crit) {
+  const parts = [];
+  if (crit) parts.push(el('span', { class: 'crit', title: 'On the critical path in the Critical path view: a delay here delays the finish' }, 'critical path'));
+  if (c.estimate) parts.push(`est ${c.estimate}`);
+  if (c.after) parts.push(`after ${String(c.after).split(/,\s*/).map((a) => `#${a}`).join(', ')}`);
+  return parts.length ? el('div', { class: 'kb-sched' }, ...joinParts(parts)) : null;
 }
 
 const shortDay = (iso) => new Date(iso).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
@@ -1495,6 +1527,8 @@ function boardCard(c) {
 // column is the server's (board.ts `lane`, src/commitments/lanes.ts); Done is what closed in the last
 // three days. Search and the project picker filter every column without a refetch.
 const kbFilter = { q: '', project: '' };
+// A link may pick the project (?project=rental-management), with ?view=cpm for its critical path.
+try { kbFilter.project = new URLSearchParams(location.search).get('project') || ''; } catch { /* no URL */ }
 let kbLast = { list: [], closed: [] };
 let kbDoneAll = false;
 const KB_EMPTY = { inbox: 'Nothing new.', next: 'Nothing queued.', doing: 'Nothing in progress.', on_me: 'Nothing waits on you.', waiting: 'Not waiting on anyone.', done: 'Nothing closed in the last three days.' };
@@ -1529,12 +1563,152 @@ function renderBoard(list, closed) {
     JarvisKanban.dropZone(box, col.key, (id, lane) => moveCard(id, lane));
     return box;
   }));
+  // The Critical path view covers the same cards: a refresh, a move, a close or a filter recomputes it.
+  if (planView === 'cpm') queueCpm();
+}
+
+// ---- Plan's Critical path view (src/commitments/schedule.ts computes, cpm.client.js draws) ----------------
+// Kanban | Critical path: remembered in this browser (pa.plan.view) and linkable (?view=cpm). The view
+// covers exactly the cards the board shows after its search and project filter (GET api/plan/cpm?ids=…),
+// with the picked project's deadline and hours per day (POST api/plan/cpm/settings).
+let planView = 'kanban';
+try { planView = JarvisKanban.viewFrom(location.search, localStorage.getItem('pa.plan.view')); } catch { planView = JarvisKanban.viewFrom(location.search, null); }
+const kbCpm = { state: {}, data: null, key: null, seq: 0, timer: null, pending: false };
+const cpmKey = () => JSON.stringify([kbFilter.project || '', kbFilter.q.trim()]);
+const cpmCritical = (id) => kbCpm.data && kbCpm.key === cpmKey() && (kbCpm.data.cpm?.critical || []).includes(Number(id));
+
+// The address says the view (?view=cpm) and, in it, the project (?project=…), so the view can be linked.
+function planUrl() {
+  try {
+    const u = new URL(location.href);
+    if (planView === 'cpm') u.searchParams.set('view', 'cpm');
+    else u.searchParams.delete('view');
+    if (planView === 'cpm' && kbFilter.project) u.searchParams.set('project', kbFilter.project);
+    else u.searchParams.delete('project');
+    history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+  } catch { /* a file: URL may refuse */ }
+}
+
+function setPlanView(v, { push = true } = {}) {
+  planView = JarvisKanban.VIEWS.includes(v) ? v : 'kanban';
+  try { localStorage.setItem('pa.plan.view', planView); } catch { /* storage off */ }
+  if (push) planUrl();
+  document.querySelectorAll('.kb-views button').forEach((b) => { const on = b.dataset.view === planView; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  document.getElementById('kb').hidden = planView === 'cpm';
+  document.getElementById('kb-cpm').hidden = planView !== 'cpm';
+  if (planView === 'cpm') {
+    if (kbLast.list.length || kbLast.closed.length) loadCpm();
+    else if (!kbCpm.data) document.getElementById('kb-cpm').replaceChildren(el('p', { class: 'muted' }, 'Loading the critical path…'));
+  } else renderBoard(kbLast.list, kbLast.closed);
+}
+document.querySelectorAll('.kb-views button').forEach((b) => b.addEventListener('click', () => setPlanView(b.dataset.view)));
+if (planView === 'cpm') setPlanView('cpm', { push: false });
+
+function queueCpm() {
+  clearTimeout(kbCpm.timer);
+  kbCpm.timer = setTimeout(loadCpm, 250);
+}
+
+/** The ids the board shows now: every column after the search and project filter, Done included. */
+function shownIds() {
+  return JarvisKanban.group(kbLast.list, kbLast.closed, kbFilter).flatMap((col) => col.cards).filter((c) => !c.standalone).map((c) => Number(c.id));
+}
+
+async function loadCpm() {
+  const box = document.getElementById('kb-cpm');
+  const key = cpmKey();
+  const seq = ++kbCpm.seq;
+  const proj = kbFilter.project || '';
+  try {
+    const r = await getJson(`api/plan/cpm?ids=${shownIds().join(',')}${proj ? `&project=${encodeURIComponent(proj)}` : ''}`);
+    if (seq !== kbCpm.seq) return;
+    // Another set of cards: fit it again and forget the pick, keep network or timeline.
+    if (key !== kbCpm.key) kbCpm.state = { view: kbCpm.state.view };
+    kbCpm.key = key;
+    kbCpm.data = r;
+    drawCpm();
+  } catch (err) {
+    if (seq !== kbCpm.seq) return;
+    box.replaceChildren(el('p', { class: 'muted' }, `The critical path could not be loaded: ${err.message}`));
+  }
+}
+
+function drawCpm() {
+  const box = document.getElementById('kb-cpm');
+  const r = kbCpm.data;
+  if (!r || planView !== 'cpm') return;
+  // Typing in the settings: draw when the field is left, not under the cursor.
+  if (box.querySelector('.cpm-set')?.contains(document.activeElement)) { kbCpm.pending = true; return; }
+  kbCpm.pending = false;
+  const byId = new Map(kbLast.list.map((c) => [Number(c.id), c]));
+  for (const t of r.cpm?.tasks || []) if (!t.done && byId.get(t.card)?.lane) t.status = byId.get(t.card).lane;
+  box.replaceChildren(cpmSettings(r.settings), ...(r.shown ? [] : [el('p', { class: 'muted' }, 'No cards match the board\'s search and project filter.')]));
+  if (!r.shown) return;
+  window.PlanCpm.render(box, { cpm: r.cpm }, kbCpm.state, {
+    edit: (t) => editSchedule(t.card),
+    open: (t) => { setPlanView('kanban'); requestAnimationFrame(() => document.getElementById(`card-${t.card}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })); },
+    note: (t) => {
+      const i = r.inputs?.[t.card] || {};
+      const est = i.estimateFrom === 'card' ? `estimate ${i.estimate} on the card` : i.estimateFrom === 'page' ? `estimate ${i.page?.estimate} from page ${i.page?.slug}` : 'no estimate (4h assumed)';
+      const aft = i.afterFrom === 'card' ? `after ${i.after} on the card` : i.afterFrom === 'page' ? `after ${i.page?.after} from page ${i.page?.slug}` : null;
+      return [est, aft, (i.blockedBy || []).length ? `Blocked lane: ${i.blockedBy.map((n) => `#${n}`).join(', ')}` : null, t.context ? 'closed, not on the board: shown because a card comes after it' : null].filter(Boolean).join(' · ');
+    },
+  });
+}
+
+// The picked project's deadline and working day, edited here; every project or "No project": the defaults.
+function cpmSettings(set) {
+  const wrap = el('div', { class: 'cpm-set' });
+  if (!set || !set.found) {
+    wrap.append(el('span', { class: 'kb-hint' }, `${kbFilter.project && kbFilter.project !== '-' ? `Project ${kbFilter.project} is not in the project table: ` : ''}No deadline, ${set?.hoursPerDay ?? 24} working hours per calendar day. Pick a project to set its own deadline and day.`));
+    return wrap;
+  }
+  const dl = el('input', { type: 'datetime-local', 'aria-label': 'Deadline' });
+  dl.value = set.deadline ? String(set.deadline).slice(0, 16) : '';
+  const hpd = el('input', { type: 'number', min: '1', max: '24', step: '0.5', 'aria-label': 'Working hours per day' });
+  hpd.value = String(set.hoursPerDay);
+  const save = el('button', { type: 'button' }, 'Save');
+  save.addEventListener('click', act(save, async () => {
+    const n = await post('api/plan/cpm/settings', { project: set.project, deadline: dl.value || null, hoursPerDay: hpd.value ? Number(hpd.value) : null });
+    toast(`${n.project}: deadline ${n.deadline || 'none'} · ${n.hoursPerDay}h per day`);
+    document.activeElement?.blur?.();
+    loadCpm();
+  }));
+  wrap.append(el('strong', {}, set.project), el('label', {}, 'Deadline', dl), el('label', {}, 'Hours per day', hpd), save);
+  wrap.addEventListener('focusout', () => setTimeout(() => { if (kbCpm.pending && !wrap.contains(document.activeElement)) drawCpm(); }, 0));
+  return wrap;
+}
+
+// A card's estimate and the cards it comes after: from its Move menu, or a node in the Critical path view.
+async function editSchedule(id) {
+  const card = kbLast.list.find((c) => String(c.id) === String(id));
+  let info = kbCpm.data?.inputs?.[id];
+  try {
+    if (!info) info = (await getJson(`api/plan/cpm?ids=${Number(id)}`)).inputs?.[id] || {};
+  } catch { info = {}; }
+  const title = card?.summary || kbCpm.data?.cpm?.tasks?.find((t) => t.card === Number(id))?.title || '';
+  editing = true;
+  let v = null;
+  try {
+    v = await JarvisKanban.askSchedule({ id, summary: title, estimate: info.estimate, after: info.after }, kbLast.list, info);
+  } finally {
+    editing = false;
+  }
+  if (!v) return refreshMissed ? refresh() : null;
+  try {
+    const r = await post(`api/commitments/${id}/edit`, { estimate: v.estimate, after: v.after, reason: 'estimate and after (Plan)' });
+    toast(r.changed.length ? `#${id} ${r.changed.map((k) => `${k} ${r.after[k] ?? '(none)'}`).join(' · ')}` : `#${id} unchanged`);
+  } catch (err) {
+    toast(`Not saved: ${err.message}`);
+  }
+  refresh();
 }
 
 // A move, by drag or by the Move menu: Blocked columns ask first (who it waits on and when to follow
 // up; what is needed from you), then POST api/commitments/<id>/lane. Done closes the card; out of
 // Done reopens it.
 async function moveCard(id, lane) {
+  if (lane === 'schedule') return editSchedule(id);
   const card = kbLast.list.find((c) => String(c.id) === String(id)) || kbLast.closed.find((c) => String(c.id) === String(id));
   if (!card || card.standalone) return;
   const from = card.closed ? 'done' : card.lane;
@@ -1557,7 +1731,7 @@ async function moveCard(id, lane) {
 }
 
 document.getElementById('kb-q').addEventListener('input', (e) => { kbFilter.q = e.target.value; renderBoard(kbLast.list, kbLast.closed); });
-document.getElementById('kb-proj').addEventListener('change', (e) => { kbFilter.project = e.target.value; renderBoard(kbLast.list, kbLast.closed); });
+document.getElementById('kb-proj').addEventListener('change', (e) => { kbFilter.project = e.target.value; if (planView === 'cpm') planUrl(); renderBoard(kbLast.list, kbLast.closed); });
 
 // The folded sections (notes, code, closed, the assistant's feed) remember
 // whether you opened them — in this browser only, and only as a convenience.

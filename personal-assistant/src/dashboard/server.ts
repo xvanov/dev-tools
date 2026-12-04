@@ -99,12 +99,29 @@ async function state() {
   out.blockerCards = await require('../commitments/lanes.ts').blockerCards(out.lanes).catch(() => undefined);
   // The Today board's columns, one card per commitment (dashboard/board.js), each with its kanban column.
   out.board = require('./board.ts').build(out);
+  // Each card's own critical-path fields (sql/057): its estimate and the cards it comes after, for the Edit box.
+  await attachSchedule(out.board.onMe).catch((err: Error) => log.warn('card estimates failed', { message: err.message }));
   // Inputs the page no longer draws: a note from your own work reaches it only
   // through the board (when it needs you), and the open GitHub/Jira items are
   // on the Repos view (GET api/repos, dashboard/repos.js).
   delete out.selfNotes;
   delete out.reviews;
   return out;
+}
+
+/** Puts `estimate` and `after` ("12, 15:2h") on board cards that have their own (Plan's critical path). */
+async function attachSchedule(cards: Row[]) {
+  const ids = (cards || []).filter((c) => !c.standalone).map((c) => Number(c.id));
+  if (!ids.length) return;
+  const cpm = require('../pages/cpm.ts');
+  const rows = new Map((await repo.commitments.forSchedule(ids)).map((r: Row) => [String(r.id), r]));
+  for (const c of cards) {
+    const r = rows.get(String(c.id)) as Row | undefined;
+    if (!r) continue;
+    if (r.estimate != null) c.estimate = r.estimate;
+    const after = cpm.formatAfter(cpm.storedAfter(r));
+    if (after) c.after = after;
+  }
 }
 
 function send(res: Res, status: number, body: unknown, type: string = 'application/json') {
@@ -554,14 +571,42 @@ const ROUTES: Route[] = [
       }
     },
   },
-  // A card edited in place (title, due date, a note, details, project): src/commitments.ts editCard.
+  // Plan's Critical path view (src/commitments/schedule.ts over src/pages/cpm.ts): the schedule of the cards the
+  // board shows (`ids`, after its search and project filter) with the picked `project`'s deadline and hours per day.
+  {
+    method: 'GET',
+    path: '/api/plan/cpm',
+    handle: async (c) => {
+      const q = c.url.searchParams;
+      const ids = String(q.get('ids') || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
+      return c.send(c.res, 200, await require('../commitments/schedule.ts').forCards(ids, { project: q.get('project') || null }));
+    },
+  },
+  // A project's critical-path settings, edited in the view: {project, deadline?, hoursPerDay?} (null clears one).
+  {
+    method: 'POST',
+    path: '/api/plan/cpm/settings',
+    handle: async (c) => {
+      const body = await c.body();
+      const patch: Row = {};
+      if (body.deadline !== undefined) patch.deadline = body.deadline;
+      if (body.hoursPerDay !== undefined) patch.hoursPerDay = body.hoursPerDay;
+      try {
+        return c.send(c.res, 200, await require('../commitments/schedule.ts').setSettings(String(body.project || ''), patch));
+      } catch (e) {
+        const err = e as Error & { status?: number };
+        return c.send(c.res, err.status || 500, { error: err.message });
+      }
+    },
+  },
+  // A card edited in place (title, due date, a note, details, project, estimate, after): src/commitments.ts editCard.
   {
     method: 'POST',
     path: /^\/api\/commitments\/(\d+)\/edit$/,
     handle: async (c) => {
       const body = await c.body();
       const edit: Row = {};
-      for (const k of ['title', 'details', 'due', 'project', 'note', 'reason']) if (body[k] !== undefined) edit[k] = body[k];
+      for (const k of ['title', 'details', 'due', 'project', 'note', 'estimate', 'after', 'reason']) if (body[k] !== undefined) edit[k] = body[k];
       try {
         return c.send(c.res, 200, await require('../commitments.ts').editCard(Number(c.m?.[1]), edit));
       } catch (e) {

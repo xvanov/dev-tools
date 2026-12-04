@@ -56,12 +56,16 @@ const HELP = `pa — your context layer
     pa cardplan list|show <id>|apply <id> [--skip 1,3]|discard <id>
                                      card changes proposed together, approved once (pa help task)
     pa card edit <id> [--title "…"] [--details "…"] [--due when|--no-due] [--project name] [--note "…"] [--reason "…"]
+                      [--estimate 4h|--no-estimate] [--after 12,15:2h|--no-after]  (the critical path)
                                      change a card in place (keeps its id, source and history; pa help task)
     pa card settings <id> [--profile p] [--model m] [--effort e] [--cost-cap usd] …  what the card's next Build run starts with
     pa card move <id> inbox|next|doing|on-me|waiting|done|auto [--waiting-on "<who>"] [--follow-up <when>]
                                      put a card in a Plan kanban column; block|unblock are shortcuts (pa help task)
-    pa page list|show|import|export|doing|publish|cpm  a plan with a map and tasks, one JSON file; on the
+    pa page list|show|import|export|doing|publish|cpm|cards  a plan with a map and tasks, one JSON file; on the
                                      dashboard at /pages/<slug>, publishable to claude.ai (pa help page)
+    pa plan cpm [--project name] [--deadline <time>|--no-deadline] [--hours-per-day n] [--json]
+                                     the critical path over Plan's cards (the board's Critical path view);
+                                     the flags set the project's deadline and day (pa help plan)
     pa policy [close [--teams] [--apply]]  which sources create tasks; close cards the policy would not have made
     pa ledger <id>                   every status change of a commitment, and why
     pa ledger reconcile [--dry-run] [--id N,..] [--limit N]
@@ -1655,6 +1659,7 @@ Object.assign(commands, require('./task.ts').make(out, fail));
 Object.assign(commands, require('./e2e.ts').make(out, fail));
 Object.assign(commands, require('./audit.ts').make(out, fail));
 Object.assign(commands, require('./page.ts').make(out, fail));
+Object.assign(commands, require('./plan.ts').make(out, fail));
 Object.assign(commands, require('./turns.ts').make(out, fail));
 Object.assign(commands, require('./agents.ts').make(out, fail));
 
@@ -1663,7 +1668,7 @@ Object.assign(commands, require('./agents.ts').make(out, fail));
 // only literal requires, and Node never adds `.ts`).
 const HELP_TOPICS: Record<string, string> = {
   memory: './memory.ts', secret: './secret.ts', secrets: './secret.ts', passkeys: './passkeys.ts',
-  run: './run.ts', routine: './routine.ts', routines: './routine.ts', task: './task.ts', card: './task.ts', cardplan: './task.ts', policy: './task.ts', e2e: './e2e.ts', audit: './audit.ts', page: './page.ts', pages: './page.ts', turns: './turns.ts',
+  run: './run.ts', routine: './routine.ts', routines: './routine.ts', task: './task.ts', card: './task.ts', cardplan: './task.ts', policy: './task.ts', e2e: './e2e.ts', audit: './audit.ts', page: './page.ts', pages: './page.ts', plan: './plan.ts', turns: './turns.ts',
   profile: './agents.ts', profiles: './agents.ts', agents: './agents.ts',
 };
 

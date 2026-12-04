@@ -295,6 +295,22 @@ module.exports = {
     assert.deepStrictEqual(await repos.commitments.forPage([]), []);
   },
 
+  'forSchedule: (with setCard and forPage) the card estimate and after (sql/057), with its project name': async ({ repos, seed, assert, uniq }) => {
+    const proj = uniq('sched');
+    const pid = await seed.projectNamed(proj);
+    const a = await seed.commitment({ summary: 'sched a' });
+    const b = await seed.commitment({ summary: 'sched b', status: 'done' });
+    await seed.commitmentSet(a, { project_id: pid });
+    await repos.commitments.setCard(a, { estimate: '1.5d', after_cards: JSON.stringify([b, { card: 7, lag: '-2h' }]) }, false);
+    const page = await repos.commitments.forPage([a]);
+    assert.deepStrictEqual([page[0].estimate, JSON.parse(page[0].after_cards)], ['1.5d', [b, { card: 7, lag: '-2h' }]]);
+    const rows = await repos.commitments.forSchedule([b, a, a, 'x']);
+    assert.deepStrictEqual(rows.map((r) => [Number(r.id), r.status, r.estimate, r.project]), [[a, 'open', '1.5d', proj], [b, 'done', null, null]]);
+    await repos.commitments.setCard(a, { estimate: null, after_cards: null }, false);
+    assert.deepStrictEqual([(await repos.commitments.forSchedule([a]))[0].estimate, (await repos.commitments.forSchedule([a]))[0].after_cards], [null, null]);
+    assert.deepStrictEqual(await repos.commitments.forSchedule([]), []);
+  },
+
   'openDuplicatesOf: the open rest of the duplicate group, closed ones left out': async ({ repos, seed, assert }) => {
     const a = await seed.commitment();
     const b = await seed.commitment();

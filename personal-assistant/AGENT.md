@@ -483,8 +483,12 @@ README "Pages") lives in `<PA_PAGES_DIR>/<slug>.json`, outside the repo (pages h
 public, so tests and fixtures use made-up data). The dashboard's `/pages/<slug>` and the exported `<slug>.html`
 are drawn by the same `page.client.js` (textContent only, nothing loaded from elsewhere: `test/pages.test.js`);
 the claude.ai Artifact is a copy of the export, never edited there. Task status is read from the cards (and, with no flag on the task, the card's Plan column: `lanes.ofCards`) at
-render time and never written back into the page. The critical path (`/pages/<slug>/cpm`) is computed
-in one place, `src/pages/cpm.ts` (pure, `test/cpm.test.js`); `cpm.client.js` only draws `page.cpm`. Pages change no card: the routes are read-only, and
+render time and never written back into the page. The critical path (`/pages/<slug>/cpm`, and Plan's Critical path view over the board's cards) is computed
+in one place, `src/pages/cpm.ts` (pure, `test/cpm.test.js`); `src/commitments/schedule.ts` only gathers the board's
+inputs and `cpm.client.js` only draws. A card's own `estimate` / `after_cards` (sql/057, written only by `editCard`) win over a
+page task's, which are the fallback (`cpm.effective`, used by both): do not add a second place that decides a task's
+estimate or links. Pages change no card by themselves: the routes are read-only, the only path from a page to a card is
+`pa page cards <slug> --apply` (the owner runs it; it calls `editCard`), and
 `pa page publish` / the `pages` pass reach the network only through `claude -p` with only the Artifact tool (and Read, which it needs).
 
 **Durable tasks act through checkpointed steps and re-read before acting.** Work that waits (a

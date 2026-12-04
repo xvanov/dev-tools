@@ -36,6 +36,7 @@ module.exports = {
     'server.ts /api/commitments/:id/status': { verb: 'done' },
     'server.ts /api/commitments/:id/edit': { tool: 'card_edit', verb: 'card edit' },
     'server.ts /api/commitments/:id/lane': { tool: 'card_move', verb: 'card move' },
+    'server.ts /api/plan/cpm/settings': { verb: 'plan cpm' },
     'server.ts /api/commitments/:id/block': { gap: 'whether what someone owes you blocks a task of yours: no chat tool or pa verb' },
     'server.ts /api/commitments/:id/reply': { verb: 'reply' },
     'server.ts /api/cardplans/:id/{apply|discard}': { tool: 'card_plan_apply', verb: 'cardplan apply' },

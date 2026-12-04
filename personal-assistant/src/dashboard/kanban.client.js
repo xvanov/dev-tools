@@ -18,6 +18,12 @@
 //   JarvisKanban.blockerIds(text, picked)  pure: the ids typed ("12, #15") and picked, once each.
 //   JarvisKanban.moveMenu(card, onPick)  the non-drag way: a Move button and its menu of columns
 //                                 (and "Let Jarvis place it" for a card placed by hand). Phones and keyboards.
+//                                 Its last item, "Estimate and after…", picks `schedule`.
+//   JarvisKanban.askSchedule(card, cards, info)  the critical path's fields of a card, as a dialog: its
+//                                 estimate (4, 4h, 90m, 1.5d) and the cards it comes after (12, 15:2h; a
+//                                 negative lag is a lead). `info.page`: the page task's values (the
+//                                 fallback, shown as a hint). Resolves to {estimate, after} (null clears one), or null.
+//   JarvisKanban.VIEWS / viewFrom(search, saved)  Plan's two views, kanban and cpm; which one to open (pure).
 //
 // Every value from the server goes in as text (textContent), never as markup.
 
@@ -241,6 +247,79 @@
     });
   }
 
+  // ---- the critical path's fields: estimate and after --------------------------------------
+  /** Pure. Which Plan view to open: ?view=cpm|kanban in the address wins, then the remembered one, else kanban. */
+  const VIEWS = ['kanban', 'cpm'];
+  function viewFrom(search, saved) {
+    let v = null;
+    try { v = new URLSearchParams(search || '').get('view'); } catch { v = null; }
+    if (v === 'critical' || v === 'critical-path') v = 'cpm';
+    if (VIEWS.includes(v)) return v;
+    return VIEWS.includes(saved) ? saved : 'kanban';
+  }
+
+  function askSchedule(card, cards = [], info = {}) {
+    return new Promise((resolve) => {
+      const field = (label, input, hint) => el('label', { class: 'kb-field' }, el('span', {}, label), input, hint ? el('span', { class: 'kb-hint' }, hint) : null);
+      const est = el('input', { type: 'text', maxlength: '20', placeholder: info.page?.estimate != null ? `${info.page.estimate} (from page ${info.page.slug})` : '4h', autocomplete: 'off' });
+      est.value = card.estimate == null ? '' : String(card.estimate);
+      const after = el('input', { type: 'text', maxlength: '400', placeholder: info.page?.after ? `${info.page.after} (from page ${info.page.slug})` : '12, 15:2h', autocomplete: 'off' });
+      after.value = card.after == null ? '' : String(card.after);
+      const others = (cards || []).filter((c) => !c.standalone && !c.closed && String(c.id) !== String(card.id));
+      const pick = el('select', { 'aria-label': 'Add a card it comes after' }, el('option', { value: '' }, 'Add a card…'),
+        ...others.map((c) => el('option', { value: String(c.id) }, `#${c.id} ${String(c.summary || '').slice(0, 90)}`)));
+      pick.addEventListener('change', () => {
+        if (!pick.value) return;
+        const have = blockerIds(after.value.replace(/:[^,\s;]*/g, ''));
+        if (!have.includes(Number(pick.value))) after.value = after.value.trim() ? `${after.value.trim().replace(/,\s*$/, '')}, ${pick.value}` : pick.value;
+        pick.value = '';
+      });
+      const blocked = (info.blockedBy || []).length ? `Its Blocked lane adds ${info.blockedBy.map((n) => `#${n}`).join(', ')} either way.` : '';
+      const err = el('div', { class: 'kb-err', role: 'alert', hidden: true });
+      const go = el('button', { type: 'submit', class: 'primary' }, 'Save');
+      const cancel = el('button', { type: 'button' }, 'Cancel');
+      const form = el('form', { method: 'dialog', class: 'kb-ask' },
+        el('h3', {}, 'Estimate and after'),
+        el('div', { class: 'kb-hint' }, `#${card.id} · ${card.summary || card.title || ''}`),
+        field('Estimate (working hours)', est, `4, 4h, 90m or 1.5d (a day is the view's hours per day). Empty: ${info.page?.estimate != null ? `the page's ${info.page.estimate}` : '4h, marked as missing'}.`),
+        field('Comes after (card ids)', after, `Finish-to-start. 15:2h waits 2h after #15; 15:-2h starts 2h before it ends (a lead). Empty: ${info.page?.after ? `the page's ${info.page.after}` : 'none'}. ${blocked}`),
+        others.length ? pick : null,
+        err,
+        el('div', { class: 'actions' }, go, cancel));
+      const dlg = el('dialog', { class: 'kb-dialog', 'aria-label': 'Estimate and after' }, form);
+      let done = false;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        dlg.close();
+        dlg.remove();
+        resolve(v);
+      };
+      cancel.addEventListener('click', () => finish(null));
+      dlg.addEventListener('cancel', () => finish(null));
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const e1 = est.value.trim();
+        if (e1 && !/^\d+(\.\d+)?\s*(h|hr|hrs|hours?|m|min|mins|minutes?|d|days?)?$/i.test(e1)) {
+          err.textContent = 'The estimate is working hours: 4, 4h, 90m or 1.5d.';
+          err.hidden = false;
+          est.focus();
+          return;
+        }
+        if (blockerIds(after.value.replace(/:[^,\s;]*/g, '')).includes(Number(card.id))) {
+          err.textContent = 'A card cannot come after itself.';
+          err.hidden = false;
+          after.focus();
+          return;
+        }
+        finish({ estimate: e1 || null, after: after.value.trim() || null });
+      });
+      document.body.append(dlg);
+      dlg.showModal();
+      est.focus();
+    });
+  }
+
   // ---- the non-drag way: Move ▾ ------------------------------------------------------------
   let openMenu = null;
   function closeMenu() {
@@ -266,6 +345,7 @@
       closeMenu();
       const items = COLUMNS.filter((c) => c.key !== card.lane).map((c) => ({ key: c.key, label: c.title }));
       if (card.lane_by === 'you' && !card.closed) items.push({ key: 'auto', label: 'Let Jarvis place it' });
+      if (!card.closed && !card.standalone) items.push({ key: 'schedule', label: 'Estimate and after…' });
       const menu = el('div', { class: 'kb-menu', role: 'menu' }, ...items.map((it) => {
         const b = el('button', { type: 'button', role: 'menuitem' }, it.label);
         b.addEventListener('click', () => { closeMenu(); onPick(it.key); });
@@ -283,7 +363,7 @@
     return wrap;
   }
 
-  const api = { COLUMNS, TITLE, matches, group, blockerIds, draggable, dropZone, ask, moveMenu, isOpen: () => Boolean(openMenu) || (typeof document !== 'undefined' && Boolean(document.querySelector('dialog.kb-dialog[open]'))) };
+  const api = { COLUMNS, TITLE, VIEWS, matches, group, blockerIds, viewFrom, draggable, dropZone, ask, askSchedule, moveMenu, isOpen: () => Boolean(openMenu) || (typeof document !== 'undefined' && Boolean(document.querySelector('dialog.kb-dialog[open]'))) };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.JarvisKanban = api;
 })();

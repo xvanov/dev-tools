@@ -65,7 +65,7 @@ async function recentlyClosed({ days = 3, limit = 40 }: { days?: number; limit?:
 const MAX_TITLE = 200;
 const MAX_DETAILS = 8000;
 const MAX_NOTE = 2000;
-const EDIT_FIELDS = ['title', 'details', 'due', 'project', 'note'] as const;
+const EDIT_FIELDS = ['title', 'details', 'due', 'project', 'note', 'estimate', 'after'] as const;
 
 const clip = (v: unknown, n: number) => { const t = String(v ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const iso = (v: any) => { if (v == null) return null; const d = v instanceof Date ? v : new Date(v); return Number.isNaN(d.getTime()) ? null : d.toISOString(); };
@@ -81,6 +81,10 @@ type CardEdit = {
   project?: string | null;
   /** Appended to the details as a dated line, never replacing them. */
   note?: string;
+  /** Working hours for the critical path: 4, "4h", "90m", "1.5d" (sql/057, src/pages/cpm.ts); null or '' clears it. */
+  estimate?: string | number | null;
+  /** The cards it comes after: "12, 15:2h" (card:lag; a negative lag is a lead) or [12, {card: 15, lag: "2h"}]; null, '' or [] clears it. */
+  after?: string | Array<number | { card: number; lag?: string | number }> | null;
   /** Why, for the ledger. */
   reason?: string;
 };
@@ -99,7 +103,7 @@ async function editCard(id: number | string, edit: CardEdit = {}, { actor = 'you
   const cur = await repo.commitments.byId(id);
   if (!cur) throw new Error(`no commitment #${id}`);
   const given = EDIT_FIELDS.filter((k) => (edit as any)[k] !== undefined);
-  if (!given.length) throw new Error('nothing to edit: give a title, details, due date, project or note');
+  if (!given.length) throw new Error('nothing to edit: give a title, details, due date, project, note, estimate or after');
 
   const set: Record<string, any> = {};
   const before: Record<string, any> = {};
@@ -151,6 +155,29 @@ async function editCard(id: number | string, edit: CardEdit = {}, { actor = 'you
       await projects.correct(id, name);
       before.project = old?.name ?? null;
       after.project = target?.name ?? null;
+    }
+  }
+
+  // The critical path's fields (src/pages/cpm.ts reads them; src/commitments/schedule.ts on Plan).
+  if (edit.estimate !== undefined) {
+    const est = require('./pages/cpm.ts').normalizeEstimate(edit.estimate);
+    if (est !== (cur.estimate ?? null)) { set.estimate = est; before.estimate = cur.estimate ?? null; after.estimate = est; }
+  }
+  if (edit.after !== undefined) {
+    const cpm = require('./pages/cpm.ts');
+    const list = cpm.parseAfter(edit.after === '' ? null : edit.after, Number(cur.id));
+    if (list.length) {
+      const ids = list.map((a: number | Row) => (typeof a === 'number' ? a : Number(a.card)));
+      const found = new Set((await repo.commitments.forSchedule(ids)).map((r: Row) => Number(r.id)));
+      const gone = ids.filter((n: number) => !found.has(n));
+      if (gone.length) throw new Error(`no card ${gone.map((n: number) => `#${n}`).join(', ')} — after takes card ids`);
+    }
+    const json = list.length ? JSON.stringify(list) : null;
+    const was = cur.after_cards ?? null;
+    if (json !== was) {
+      set.after_cards = json;
+      before.after = cpm.formatAfter(cpm.storedAfter(cur)) || null;
+      after.after = cpm.formatAfter(list) || null;
     }
   }
 

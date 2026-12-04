@@ -149,6 +149,12 @@ function create(db: Db) {
       return db.one('select * from project where id = $1', [id]);
     },
 
+    /** Sets a project's critical-path settings on Plan (sql/057): deadline text or null, hours per day or null. */
+    async setCpm(id: number | string, deadline: string | null, hoursPerDay: number | null) {
+      await db.query('update project set cpm_deadline = $2, cpm_hours_per_day = $3 where id = $1', [id, deadline, hoursPerDay]);
+      return db.one('select id, name, cpm_deadline, cpm_hours_per_day from project where id = $1', [id]);
+    },
+
     /** A project by name or forge path (caseless), or by an alias; null when none. */
     async findLoose(name: string) {
       return db.one(

@@ -300,7 +300,20 @@ function create(db: Db) {
       const list = ids.map(Number).filter((n) => Number.isInteger(n) && n > 0);
       if (!list.length) return [];
       const ph = list.map((_, i) => `$${i + 1}`).join(',');
-      return db.rows(`select id, status, summary, detail, superseded_by, closed_at, due_at from commitment where id in (${ph}) order by id`, list);
+      return db.rows(`select id, status, summary, detail, superseded_by, closed_at, due_at, estimate, after_cards from commitment where id in (${ph}) order by id`, list);
+    },
+
+    /** The critical path's view of these cards (src/commitments/schedule.ts); see the Postgres twin. */
+    async forSchedule(ids: Array<number | string>) {
+      const list = [...new Set(ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+      if (!list.length) return [];
+      const ph = list.map((_, i) => `$${i + 1}`).join(',');
+      return db.rows(
+        `select c.id, c.status, c.summary, c.closed_at, c.superseded_by, c.estimate, c.after_cards, p.name as project
+           from commitment c left join project p on p.id = c.project_id
+          where c.id in (${ph}) order by c.id`,
+        list
+      );
     },
 
     /** The open rest of `id`'s duplicate group, `id` itself excluded. */
@@ -898,12 +911,12 @@ function create(db: Db) {
     },
 
     /**
-     * Writes the fields of a card edit (summary, detail, due_at: only the keys
+     * Writes the fields of a card edit (summary, detail, due_at, estimate, after_cards: only the keys
      * of `set` that are those), stamping touched_at when `touch` (a person's
      * edit pins the card against re-distillation: src/distill/keep.ts).
      */
     async setCard(id: number | string, set: Row, touch = true) {
-      const cols = Object.keys(set).filter((k) => ['summary', 'detail', 'due_at'].includes(k));
+      const cols = Object.keys(set).filter((k) => ['summary', 'detail', 'due_at', 'estimate', 'after_cards'].includes(k));
       const sets = cols.map((c, i) => `${c} = $${i + 2}`);
       if (touch) sets.push(`touched_at = ${NOW}`);
       if (!sets.length) return;

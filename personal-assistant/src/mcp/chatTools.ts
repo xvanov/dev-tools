@@ -289,7 +289,7 @@ const ACTION_TOOLS = [
   {
     name: 'card_edit',
     description:
-      "Edit a board card in place instead of dismissing it and making a new one (the user approves each call). Change any of: `title` (the one-line summary), `details` (the longer description; replaces it), `due` (\"friday\", \"tomorrow 3pm\", \"2d\", \"2026-11-20\"; null clears it; not a date in the past), `project` (a name from `pa projects`; null clears it), `note` (appended to the details as a dated line, keeping what is there). Give only the fields to change. The card keeps its id, source and history; the edit is recorded in its ledger with `reason`, and the card is then left as the user set it. To close a card use `pa done`, not this. Returns what changed (before and after).",
+      "Edit a board card in place instead of dismissing it and making a new one (the user approves each call). Change any of: `title` (the one-line summary), `details` (the longer description; replaces it), `due` (\"friday\", \"tomorrow 3pm\", \"2d\", \"2026-11-20\"; null clears it; not a date in the past), `project` (a name from `pa projects`; null clears it), `note` (appended to the details as a dated line, keeping what is there), `estimate` (working hours for Plan's critical path: 4, \"4h\", \"90m\", \"1.5d\"; null clears it), `after` (the cards it comes after, finish-to-start: \"12, 15:2h\" or [12, {\"card\": 15, \"lag\": \"2h\"}]; a negative lag is a lead; null clears it; the card's value wins over a page task's). Give only the fields to change. The card keeps its id, source and history; the edit is recorded in its ledger with `reason`, and the card is then left as the user set it. To close a card use `pa done`, not this. Returns what changed (before and after).",
     inputSchema: {
       type: 'object',
       properties: {
@@ -299,6 +299,8 @@ const ACTION_TOOLS = [
         due: { type: ['string', 'null'], maxLength: 80, description: 'A date in the words when.ts reads, or null to clear.' },
         project: { type: ['string', 'null'], maxLength: 120 },
         note: { type: 'string', maxLength: 2000 },
+        estimate: { type: ['string', 'number', 'null'], maxLength: 20, description: 'Working hours: 4, "4h", "90m", "1.5d"; null clears it.' },
+        after: { type: ['string', 'array', 'null'], maxLength: 400, maxItems: 40, items: { type: ['integer', 'object'] }, description: 'Card ids it comes after: "12, 15:2h" (card:lag, negative = lead) or [12, {"card": 15, "lag": "2h"}]; null clears it.' },
         reason: { type: 'string', maxLength: 200, description: 'Why, in a few words (the ledger keeps it).' },
       },
       required: ['card'],
@@ -764,7 +766,7 @@ async function handle(name: string, args: Json = {}) {
       if (card.proposal) throw new Error(`p${card.proposal} is an offer, not a card`);
       const { editCard } = require('../commitments.ts');
       const edit: Json = {};
-      for (const k of ['title', 'details', 'due', 'project', 'note', 'reason']) if (args[k] !== undefined) edit[k] = args[k];
+      for (const k of ['title', 'details', 'due', 'project', 'note', 'estimate', 'after', 'reason']) if (args[k] !== undefined) edit[k] = args[k];
       const r = await editCard(card.commitment, edit);
       return { card: r.id, changed: r.changed, before: r.before, after: r.after, summary: r.card?.summary ?? null };
     }
