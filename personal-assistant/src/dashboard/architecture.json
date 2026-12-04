@@ -1148,22 +1148,23 @@
       "id": "pages",
       "layer": "dashboard",
       "name": "Pages",
-      "role": "A plan as one JSON file \u2014 a map of components and flows, short sections, and a task list whose status comes live from the cards \u2014 shown on the dashboard and exported as one self-contained HTML file that can be published to claude.ai.",
+      "role": "A plan as one JSON file \u2014 a map of components and flows, short sections, and a task list whose status comes live from the cards \u2014 shown on the dashboard with a critical-path tab, and exported as one self-contained HTML file that can be published to claude.ai.",
       "stacks": {
         "work": "live",
         "personal": "live"
       },
       "where": {
-        "work": "<data dir>/pages/<slug>.json (PA_PAGES_DIR); dashboard /pages/<slug>",
-        "personal": "<data dir>/pages/<slug>.json (PA_PAGES_DIR); dashboard /pages/<slug>"
+        "work": "<data dir>/pages/<slug>.json (PA_PAGES_DIR); dashboard /pages/<slug>, /pages/<slug>/cpm",
+        "personal": "<data dir>/pages/<slug>.json (PA_PAGES_DIR); dashboard /pages/<slug>, /pages/<slug>/cpm"
       },
       "details": {
-        "Source of truth": "<slug>.json under PA_PAGES_DIR (default <data dir>/pages): version, title, summary, links, map {layers, nodes, edges, flows}, sections, tasks [{card, group, owner, next, blockedOn, nodes, doing, links}], publish {url, publishedAt, hash} (src/pages/core.ts validates it)",
+        "Source of truth": "<slug>.json under PA_PAGES_DIR (default <data dir>/pages): version, title, summary, links, map {layers, nodes, edges, flows}, sections, tasks [{card, group, owner, next, blockedOn, nodes, doing, links, estimate, after}], start, deadline, hoursPerDay, publish {url, publishedAt, hash} (src/pages/core.ts validates it)",
         "Progress": "a task's title and status come from its card: done counts, dropped and missing ones leave the total, an open card folded into another follows that card; a card with a live build run, or doing: true, is 'working on'. Each task shows one status in the board's words (In progress, Next, Blocked, Backlog, Done, Dropped: doing beats blockedOn beats next; with no flag it follows the card's Plan column, lanes.ofCards: In progress is In progress, the three Blocked columns are Blocked with \"waits on #N\", the need or who, Backlog is Backlog) and sorts by it inside its group, its owner, and its links: the page's, then every http(s) URL in the card's title and details (notes), labelled PR #n / Issue #n / owner/repo / Page / host, so a URL noted on a card reaches the page at the next pass",
-        "One renderer": "src/dashboard/page.client.js draws the dashboard page and the export alike: textContent only, its own light/dark tokens, nothing loaded from elsewhere; the export inlines it with its comments stripped (core.stripComments), so the published source names nothing of this repo",
+        "One renderer": "src/dashboard/page.client.js (and cpm.client.js, the critical-path tab) draw the dashboard page and the export alike: textContent only, its own light/dark tokens, nothing loaded from elsewhere; the export inlines both with its comments stripped (core.stripComments), so the published source names nothing of this repo",
         "Map arrows": "an edge's status (live | planned | off | blocked; unset follows style: solid live, dashed planned) sets its look at rest: live solid neutral, planned dashed grey, off dashed amber, blocked dashed red, with an always-visible key; a picked flow repaints its arrows in the flow's colour and dims the rest; node status adds off (built, switched off)",
-        "Routes": "/pages/<slug>, /page.client.js, /pages.list.js (the Plan tab's Pages card), GET /api/pages, GET /api/pages/<slug>; read-only",
-        "Verbs": "pa page list | show | import | export | doing | publish",
+        "Critical path": "src/pages/cpm.ts (pure): estimate (working hours: 4, \"4h\", \"90m\", \"1.5d\"; none counts 4h, 'estimate missing'), after ([12] or [{card, lag}], finish-to-start, a negative lag is a lead) merged with the card's Blocked lane (card_lane.blocked_by), page start (default the earliest due day, else now), deadline and hoursPerDay (default 8, spread over each calendar day: no nights, weekends or resource levelling). Done tasks sit at closed_at, open ones start no earlier than now. Forward and backward pass, total and free float, critical = the smallest total float (latest times run back from the finish, or the deadline when earlier); loops reported, their closing link dropped. resolve() puts it in page.cpm; snapshotHash leaves cpm out. cpm.client.js: summary strip, activity-on-node network (ES|dur|EF / title / LS|slack|LF, depth columns, lag/lead labels, pan and zoom), Gantt timeline (slack tails, deadline, now and finish lines), owner filter, hide done; the export's #cpm tab",
+        "Routes": "/pages/<slug>, /pages/<slug>/cpm (the critical-path tab), /page.client.js, /cpm.client.js, /pages.list.js (the Plan tab's Pages card), GET /api/pages, GET /api/pages/<slug> (with cpm); read-only",
+        "Verbs": "pa page list | show | import | export | doing | publish | cpm",
         "Publish": "pa page publish exports <slug>.html and runs claude -p headless with CLAUDE_CODE_ARTIFACT=1 and only the Artifact and Read tools, on the machine's Claude login; the link is stored in the page and later publishes update it in place",
         "Sync": "the worker's pages pass (PA_PAGES_SYNC_SECONDS) re-exports a page whose snapshot hash changed (card status, title, or a URL noted on a card) and republishes a published one at most every 10 minutes; PA_PAGES_REPUBLISH=off stops the republish"
       },
@@ -1187,8 +1188,10 @@
       "code": [
         "personal-assistant/src/pages/core.ts",
         "personal-assistant/src/pages/index.ts",
+        "personal-assistant/src/pages/cpm.ts",
         "personal-assistant/src/dashboard/pages.ts",
         "personal-assistant/src/dashboard/page.client.js",
+        "personal-assistant/src/dashboard/cpm.client.js",
         "personal-assistant/src/dashboard/pages.list.client.js",
         "personal-assistant/src/cli/page.ts"
       ]

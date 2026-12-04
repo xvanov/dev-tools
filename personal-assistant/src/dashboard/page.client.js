@@ -10,6 +10,10 @@
  *                   published as a claude.ai Artifact. The export strips this file's
  *                   comments (core.stripComments), so notes here stay in the repo.
  *
+ * Two tabs: the page, and its critical path (cpm.client.js, loaded first, draws page.cpm). On the
+ * dashboard they are links (data-tab-page / data-tab-cpm on the root, data-view says which this is);
+ * in the export they switch in place and the address's #cpm keeps the choice.
+ *
  * Map arrows: at rest an arrow shows its status (live solid, planned / switched off /
  * blocked dashed, each its own colour; the key under the flow chips says so); a picked
  * flow repaints its arrows in the flow's colour and dims the rest.
@@ -231,6 +235,27 @@
     return key;
   }
 
+  /** The page's two tabs: links on the dashboard, in-place switches in the export. */
+  function tabs(root, page, view, opts) {
+    var bar = el('div', 'tabs');
+    [['page', 'Overview'], ['cpm', 'Critical path']].forEach(function (t) {
+      var href = root.getAttribute && root.getAttribute('data-tab-' + t[0]);
+      var a = el(href ? 'a' : 'button', 'tab' + (view === t[0] ? ' on' : ''), t[1]);
+      a.setAttribute('data-tab', t[0]);
+      if (href) a.setAttribute('href', href);
+      else {
+        a.type = 'button';
+        a.addEventListener('click', function () {
+          try { history.replaceState(null, '', t[0] === 'cpm' ? '#cpm' : '#'); } catch (e) { /* a file: URL may refuse */ }
+          render(root, page, { live: opts.live, view: t[0] });
+        });
+      }
+      if (view === t[0]) a.setAttribute('aria-current', 'page');
+      bar.appendChild(a);
+    });
+    return bar;
+  }
+
   function render(root, page, opts) {
     opts = opts || {};
     if (!document.getElementById('pg-style')) {
@@ -240,8 +265,10 @@
       document.head.appendChild(st);
     }
     var keep = root.__pg || { flow: null, node: null };
+    var view = opts.view === 'cpm' && window.PlanCpm && page.cpm ? 'cpm' : 'page';
+    root.__pgView = view;
     clear(root);
-    var wrap = el('div', 'pg');
+    var wrap = el('div', 'pg' + (view === 'cpm' ? ' wide' : ''));
     root.appendChild(wrap);
     if (!opts.live) document.title = document.title || page.title;
 
@@ -251,6 +278,16 @@
       var proj = el('div', 'proj pc-' + projectSlot(page.project), page.project);
       proj.title = 'project ' + page.project;
       wrap.appendChild(proj);
+    }
+    if (window.PlanCpm && page.cpm) wrap.appendChild(tabs(root, page, view, opts));
+    var when = page.resolvedAt ? String(page.resolvedAt).replace('T', ' ').slice(0, 16) + ' UTC' : '';
+    if (view === 'cpm') {
+      root.__cpm = root.__cpm || {};
+      window.PlanCpm.render(wrap, page, root.__cpm);
+      wrap.appendChild(el('div', 'foot', opts.live ? 'Live from the board · refreshed ' + when : 'Snapshot ' + when));
+      if (root.__pgResize) window.removeEventListener('resize', root.__pgResize);
+      root.__pgResize = null;
+      return;
     }
     if (page.summary) wrap.appendChild(el('p', 'sum', page.summary));
     if (page.links && page.links.length) {
@@ -544,7 +581,6 @@
       });
     }
 
-    var when = page.resolvedAt ? String(page.resolvedAt).replace('T', ' ').slice(0, 16) + ' UTC' : '';
     wrap.appendChild(el('div', 'foot', opts.live ? 'Live from the board · refreshed ' + when : 'Snapshot ' + when));
 
     root.__pg = keep;
@@ -562,15 +598,19 @@
     if (!root) return;
     var embedded = document.getElementById('page-data');
     if (embedded) {
-      render(root, JSON.parse(embedded.textContent || '{}'), { live: false });
+      var data = JSON.parse(embedded.textContent || '{}');
+      var hashView = function () { return typeof location !== 'undefined' && location.hash === '#cpm' ? 'cpm' : 'page'; };
+      render(root, data, { live: false, view: hashView() });
+      window.addEventListener('hashchange', function () { if (hashView() !== root.__pgView) render(root, data, { live: false, view: hashView() }); });
       return;
     }
     var src = root.getAttribute('data-src');
     if (!src) return;
+    var view = root.getAttribute('data-view') === 'cpm' ? 'cpm' : 'page';
     var load = function () {
       fetch(src, { cache: 'no-store' })
         .then(function (r) { if (r.ok) return r.json(); return r.json().catch(function () { return {}; }).then(function (b) { throw new Error((b && b.error) || ('HTTP ' + r.status)); }); })
-        .then(function (page) { render(root, page, { live: true }); })
+        .then(function (page) { render(root, page, { live: true, view: view }); })
         .catch(function (e) { clear(root); root.appendChild(el('p', 'pg', 'Could not load the page: ' + e.message)); });
     };
     load();

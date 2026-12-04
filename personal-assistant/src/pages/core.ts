@@ -17,6 +17,12 @@
 //                                     the renderer inlined without its comments (stripComments)
 //   parsePublishUrl(text)             the claude.ai artifact link in the CLI's answer
 //
+// The critical path (src/pages/cpm.ts): a task may carry `estimate` (working hours: 4, "4h", "1.5d")
+// and `after` ([12] or [{card: 12, lag: "2h"}], finish-to-start; a negative lag is a lead); its card's
+// Blocked lane (card_lane.blocked_by, `blockedBy` here) adds more predecessors. The page may set `start`,
+// `deadline` and `hoursPerDay`. resolve() puts the schedule in `cpm`; snapshotHash leaves `cpm` out
+// (its times move with the clock), but each task's estimate and predecessors are in the hash.
+//
 // A task's card comes from the board: open/dispatched counts as to do, done as
 // done, dropped leaves the total (it is shown, struck through). An open card
 // folded into another (superseded_by) follows that card. A card that does not
@@ -41,6 +47,7 @@
 type Row = import('../types.ts').Json;
 
 const crypto = require('crypto');
+const cpm = require('./cpm.ts');
 
 const VERSION = 1;
 const KINDS = ['service', 'job', 'data', 'external', 'identity', 'person'];
@@ -134,8 +141,11 @@ function validate(page: unknown): string[] {
     }
   }
 
+  errs.push(...cpm.validatePage(page));
+  const hpd = typeof page.hoursPerDay === 'number' && page.hoursPerDay > 0 ? page.hoursPerDay : cpm.DEFAULT_HOURS_PER_DAY;
   need(Array.isArray(page.tasks), 'tasks: a list (may be empty)');
   const cards = new Set<number>();
+  const onPage = new Set<number>((Array.isArray(page.tasks) ? page.tasks : []).map((t: Row) => (isObj(t) ? Number(t.card) : NaN)).filter((n: number) => Number.isInteger(n) && n > 0));
   for (const [i, t] of (Array.isArray(page.tasks) ? page.tasks : []).entries()) {
     if (!isObj(t) || !Number.isInteger(t.card) || t.card <= 0) {
       errs.push(`tasks[${i}]: {card: <card id>}`);
@@ -154,6 +164,7 @@ function validate(page: unknown): string[] {
         need(isObj(l) && isStr(l.label) && l.label.trim().length > 0 && httpUrl(l.url), `tasks[${i}].links[${j}]: {label, url} with an http(s) url`);
       }
     }
+    errs.push(...cpm.validateTask(t, i, onPage, hpd));
     for (const n of Array.isArray(t.nodes) ? t.nodes : []) need(nodeIds.has(n), `tasks[${i}] (card #${t.card}): unknown node ${n}`);
     if (t.nodes != null) need(Array.isArray(t.nodes), `tasks[${i}]: nodes is a list`);
   }
@@ -179,6 +190,9 @@ function normalize(page: Row): Row {
     map: { layers: map.layers || [], nodes: map.nodes || [], edges: map.edges || [], flows: map.flows || [] },
     sections: page.sections || [],
     tasks: page.tasks || [],
+    start: page.start || null,
+    deadline: page.deadline || null,
+    hoursPerDay: typeof page.hoursPerDay === 'number' && page.hoursPerDay > 0 ? page.hoursPerDay : cpm.DEFAULT_HOURS_PER_DAY,
     publish: { url: null, publishedAt: null, hash: null, ...(page.publish || {}) },
   };
 }
@@ -305,12 +319,43 @@ function progressOf(tasks: Row[]) {
   return { done, total, percent: total ? Math.round((done / total) * 100) : 0 };
 }
 
+/** Local midnight of the earliest due date among these cards, or null. */
+function earliestDueDay(cards: Row[]): Date | null {
+  const ts = cards.map((c) => (c && c.due_at ? new Date(c.due_at).getTime() : NaN)).filter((n) => Number.isFinite(n));
+  if (!ts.length) return null;
+  const d = new Date(Math.min(...ts));
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+/**
+ * The critical-path schedule of resolved tasks (cpm.schedule): the page's `start` (else the earliest due
+ * day of its cards, else now; never later than now), `deadline` and `hoursPerDay`. Never throws: a
+ * failure becomes {error}.
+ */
+function scheduleOf(p: Row, tasks: Row[], byId: Map<number, Row>, now: Date): Row {
+  try {
+    const due = earliestDueDay(tasks.map((t) => byId.get(Number(t.card))).filter(Boolean) as Row[]);
+    const start = cpm.parseTime(p.start) || (due && due.getTime() < now.getTime() ? due : now);
+    return cpm.schedule({
+      tasks: tasks.map((t) => ({ card: Number(t.card), title: t.title, owner: t.owner, status: t.state === 'done' ? 'done' : t.state === 'dropped' || t.state === 'missing' ? t.state : t.status, closedAt: t.closedAt, estimate: t.estimate, deps: t.after })),
+      hoursPerDay: p.hoursPerDay,
+      start,
+      deadline: cpm.parseTime(p.deadline),
+      now,
+    });
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 /**
  * The page as the renderer draws it. `cards` are rows of
  * repo.commitments.forPage; `runningCards` are card ids with a live build run;
- * `lanes`: card id → its kanban column (lanes.ofCards), for tasks the page sets no flag on.
+ * `lanes`: card id → its kanban column (lanes.ofCards), for tasks the page sets no flag on;
+ * `blockedBy`: card id → the card ids its Blocked lane waits on (card_lane.blocked_by), for the critical path.
  */
-function resolve(page: Row, cards: Row[], { runningCards = [], lanes = new Map(), now = new Date() }: { runningCards?: Array<number | string>; lanes?: Map<number, Row>; now?: Date } = {}): Row {
+function resolve(page: Row, cards: Row[], { runningCards = [], lanes = new Map(), blockedBy = new Map(), now = new Date() }: { runningCards?: Array<number | string>; lanes?: Map<number, Row>; blockedBy?: Map<number, number[]>; now?: Date } = {}): Row {
   const p = normalize(page);
   const byId = new Map(cards.map((c) => [Number(c.id), c]));
   const running = new Set(runningCards.map(Number));
@@ -320,6 +365,9 @@ function resolve(page: Row, cards: Row[], { runningCards = [], lanes = new Map()
     const lane = lanes.get(Number(t.card)) || null;
     const status = taskStatus(state, t, lane);
     const block = status === 'blocked' && !t.blockedOn ? laneBlock(lane) : { waitsOn: [], blockedWhy: null };
+    // Predecessors for the critical path: `after`, then the Blocked lane's cards (stored, else the column's).
+    const laneWaits = lane && Array.isArray(lane.waits_on) ? lane.waits_on.map((w: Row) => Number(w.id)) : [];
+    const after = cpm.dependencies(t, blockedBy.get(Number(t.card)) || laneWaits, p.hoursPerDay);
     return {
       card: t.card,
       group: t.group || 'Tasks',
@@ -337,6 +385,9 @@ function resolve(page: Row, cards: Row[], { runningCards = [], lanes = new Map()
       counted: state !== 'dropped' && state !== 'missing',
       foldedInto: card && card.superseded_by != null ? Number(card.superseded_by) : null,
       due: card && card.due_at ? new Date(card.due_at).toISOString().slice(0, 10) : null,
+      estimate: t.estimate ?? null,
+      after,
+      closedAt: card && card.closed_at ? new Date(card.closed_at).toISOString() : null,
     };
   });
   const groups: Row[] = [];
@@ -364,12 +415,13 @@ function resolve(page: Row, cards: Row[], { runningCards = [], lanes = new Map()
       blocked: tasks.filter((t: Row) => t.status === 'blocked').length,
     },
     resolvedAt: now.toISOString(),
+    cpm: scheduleOf(p, tasks, byId, now),
   };
 }
 
 /** A hash of what the page shows, ignoring when it was resolved and where it was published. */
 function snapshotHash(resolved: Row): string {
-  const { resolvedAt: _at, publish: _pub, ...rest } = resolved;
+  const { resolvedAt: _at, publish: _pub, cpm: _cpm, ...rest } = resolved;
   return crypto.createHash('sha256').update(JSON.stringify(rest)).digest('hex').slice(0, 16);
 }
 

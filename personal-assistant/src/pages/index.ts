@@ -4,7 +4,8 @@
 // list, the exported HTML, and publishing that HTML as a claude.ai Artifact.
 //
 //   <dataDir>/pages/<slug>.json   the source of truth (src/pages/core.ts says what is in it)
-//   <dataDir>/pages/<slug>.html   the export: one self-contained file, the same renderer
+//   <dataDir>/pages/<slug>.html   the export: one self-contained file, the same renderer (the page and
+//                                 its critical-path view, #cpm)
 //
 //   list() / read(slug) / resolved(slug)   the pages, raw or with their cards
 //   importFile(file)                       validate a JSON file and store it under its slug
@@ -34,6 +35,7 @@ const { logger } = require('../log.ts');
 
 const log = logger('pages');
 const CLIENT = path.join(__dirname, '..', 'dashboard', 'page.client.js');
+const CPM_CLIENT = path.join(__dirname, '..', 'dashboard', 'cpm.client.js');
 const REPUBLISH_MIN_MS = 10 * 60 * 1000;
 const PUBLISH_TIMEOUT_MS = 6 * 60 * 1000;
 
@@ -78,11 +80,15 @@ function slugs(): string[] {
   return fs.readdirSync(dir()).filter((f: string) => f.endsWith('.json')).map((f: string) => f.slice(0, -5)).filter((s: string) => core.SLUG.test(s)).sort();
 }
 
-/** The cards a page names, which of them have a live build run, and each one's Plan kanban column. */
-async function cardsFor(page: Row): Promise<{ cards: Row[]; running: number[]; lanes: Map<number, Row> }> {
+/**
+ * The cards a page names, which of them have a live build run, each one's Plan kanban column, and the
+ * cards each one's Blocked lane waits on (card_lane.blocked_by, kept after the card is released back
+ * to Backlog), which the critical path reads as predecessors.
+ */
+async function cardsFor(page: Row): Promise<{ cards: Row[]; running: number[]; lanes: Map<number, Row>; blockedBy: Map<number, number[]> }> {
   const repo = require('../repo');
   const ids = (page.tasks || []).map((t: Row) => Number(t.card)).filter((n: number) => Number.isInteger(n) && n > 0);
-  if (!ids.length) return { cards: [], running: [], lanes: new Map() };
+  if (!ids.length) return { cards: [], running: [], lanes: new Map(), blockedBy: new Map() };
   const cards = await repo.commitments.forPage(ids);
   // the cards they were folded into, a few hops deep, so a folded task follows its survivor
   for (let hops = 0; hops < 4; hops++) {
@@ -108,12 +114,22 @@ async function cardsFor(page: Row): Promise<{ cards: Row[]; running: number[]; l
   } catch {
     lanes = new Map();
   }
-  return { cards, running, lanes };
+  let blockedBy = new Map<number, number[]>();
+  try {
+    const { blockedBy: of } = require('../commitments/lanes.ts');
+    for (const row of await repo.cardLanes.forCards(ids)) {
+      const by = of(row);
+      if (by.length) blockedBy.set(Number(row.commitment_id), by);
+    }
+  } catch {
+    blockedBy = new Map(); // no placement rows: the column's waits_on (lanes) is all there is
+  }
+  return { cards, running, lanes, blockedBy };
 }
 
 async function resolved(slug: string, page: Row = read(slug)): Promise<Row> {
-  const { cards, running, lanes } = await cardsFor(page);
-  return core.resolve(page, cards, { runningCards: running, lanes });
+  const { cards, running, lanes, blockedBy } = await cardsFor(page);
+  return core.resolve(page, cards, { runningCards: running, lanes, blockedBy });
 }
 
 /** Every page with its progress, for the dashboard's list and `pa page list`. */
@@ -148,8 +164,9 @@ function importFile(file: string): Row {
   return write(page);
 }
 
+/** The renderer the export inlines: the critical-path view (cpm.client.js), then the page (page.client.js). */
 function clientJs(): string {
-  return fs.readFileSync(CLIENT, 'utf8');
+  return `${fs.readFileSync(CPM_CLIENT, 'utf8')}\n${fs.readFileSync(CLIENT, 'utf8')}`;
 }
 
 /** Writes the self-contained HTML. Returns {file, hash}. */
@@ -260,4 +277,4 @@ async function pass({ now = Date.now(), republish = config.pages.republish, doPu
   return report;
 }
 
-module.exports = { dir, read, write, slugs, list, resolved, importFile, exportPage, setDoing, publish, publishPrompt, publishArgs, pass, PageError, REPUBLISH_MIN_MS };
+module.exports = { dir, read, write, slugs, list, resolved, clientJs, importFile, exportPage, setDoing, publish, publishPrompt, publishArgs, pass, PageError, REPUBLISH_MIN_MS };

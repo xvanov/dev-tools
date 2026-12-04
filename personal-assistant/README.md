@@ -1115,6 +1115,7 @@ pa page show <slug>                 # its tasks, read live from their cards
 pa page export <slug> [--out f]     # <pages dir>/<slug>.html
 pa page doing <slug> <card> [--off] # mark the task being worked on
 pa page publish <slug>              # export, then publish with the claude CLI (Artifact tool)
+pa page cpm <slug> [--json]         # the critical path: finish vs deadline, the path, each task's slack
 ```
 
 The format (version 1; `src/pages/core.ts` validates it and reports every problem at once):
@@ -1128,7 +1129,9 @@ The format (version 1; `src/pages/core.ts` validates it and reports every proble
            "flows": [{ "id": "save", "label": "Save", "color": "#2f6fde", "description": "…" }] },
   "sections": [{ "heading": "Why", "body": "Paragraphs split by blank lines.\n\n- and bullets" }],
   "tasks": [{ "card": 123, "group": "Now", "owner": "Sam", "next": true, "blockedOn": "who or what",
-              "nodes": ["app"], "doing": false, "links": [{ "label": "spec", "url": "https://…" }] }],
+              "nodes": ["app"], "doing": false, "links": [{ "label": "spec", "url": "https://…" }],
+              "estimate": "1.5d", "after": [120, { "card": 121, "lag": "2h" }] }],
+  "start": "2026-12-01T09:00", "deadline": "2026-12-11T17:00", "hoursPerDay": 8,
   "publish": { "url": null, "publishedAt": null, "hash": null } }
 ```
 
@@ -1160,6 +1163,35 @@ and the rest dim. Click a box for its detail and its tasks; its arrows keep thei
 The export inlines the renderer **without its comments** (`stripComments`, a small tokenizer that
 leaves strings, templates and regex literals alone), so the published page's source carries no note
 from this repo; the dashboard serves the file as it is.
+
+**Critical path** (`/pages/<slug>/cpm`, the **Critical path** tab next to the overview; `src/pages/cpm.ts`
+computes, `src/dashboard/cpm.client.js` draws). The critical path method over the page's tasks:
+
+- A task's `estimate` is working hours: `4`, `"4h"`, `"90m"` or `"1.5d"` (a day is the page's
+  `hoursPerDay`, default 8). No estimate counts as 4h and is listed as *estimate missing*.
+- `after` lists predecessors on the same page, `[12]` or `[{"card": 12, "lag": "2h"}]`. Every link is
+  finish-to-start: a positive lag waits after the predecessor finishes, a negative one (`"-2h"`) is a
+  lead. A card in Plan's **Blocked** column also waits on its blocker cards (`card_lane.blocked_by`, kept
+  after the card is released to Backlog), lag 0; the two are merged, each card once. A link to a
+  dropped card or one not on the page is ignored and listed.
+- The page may set `start` (default: the earliest due date among its cards, at local midnight, else
+  now) and `deadline`; `"2026-12-11T17:00"` without a zone is this machine's local time.
+- Time is kept simple: each calendar day holds `hoursPerDay` working hours spread evenly over its 24
+  hours (no nights, weekends or per-owner calendars, no resource levelling). Done tasks sit at their
+  card's close time; open tasks start no earlier than now and take their whole estimate.
+- Forward and backward pass give each task ES/EF/LS/LF, total float (slack) and free float. Latest
+  times run back from the projected finish, or from the deadline when that is earlier (floats then go
+  negative). The critical path is the open tasks with the smallest total float and the links that
+  drive them. Loops are reported and their closing link ignored.
+
+The view has a summary strip (projected finish against the deadline, the critical path's length and
+tasks, missing estimates, loops), a **network** diagram (activity-on-node boxes, ES · duration · EF over
+the title over LS · slack · LF, columns by dependency depth, arrows labelled with lag or lead, the
+critical path in red; drag to pan, Ctrl/⌘ + wheel or the buttons to zoom) and a **timeline** (Gantt
+bars ES→EF with the slack as a faded tail to LF, deadline, now and finish lines). Both filter by owner
+and can hide done tasks. It refreshes with the page; the export carries it as a second tab (`#cpm`), as
+it was when exported. The snapshot hash leaves the schedule out (its times move with the clock) but
+includes each task's estimate and predecessors.
 
 **Publishing** runs `claude -p` headless with `CLAUDE_CODE_ARTIFACT=1` and only the Artifact tool (plus Read,
 which it needs to read the file) allowed, on the machine's Claude login (API keys are dropped, as for the PA chat). The link is

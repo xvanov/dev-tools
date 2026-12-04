@@ -60,7 +60,7 @@ const HELP = `pa — your context layer
     pa card settings <id> [--profile p] [--model m] [--effort e] [--cost-cap usd] …  what the card's next Build run starts with
     pa card move <id> inbox|next|doing|on-me|waiting|done|auto [--waiting-on "<who>"] [--follow-up <when>]
                                      put a card in a Plan kanban column; block|unblock are shortcuts (pa help task)
-    pa page list|show|import|export|doing|publish  a plan with a map and tasks, one JSON file; on the
+    pa page list|show|import|export|doing|publish|cpm  a plan with a map and tasks, one JSON file; on the
                                      dashboard at /pages/<slug>, publishable to claude.ai (pa help page)
     pa policy [close [--teams] [--apply]]  which sources create tasks; close cards the policy would not have made
     pa ledger <id>                   every status change of a commitment, and why
