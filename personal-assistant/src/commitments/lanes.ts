@@ -39,7 +39,7 @@ type Lane = (typeof LANES)[number];
 /** The columns a placement row can hold (Done is the status). */
 const MANUAL = new Set<string>(['inbox', 'next', 'doing', 'on_me', 'waiting']);
 const TITLES: Record<Lane, string> = {
-  inbox: 'Inbox',
+  inbox: 'Backlog',
   next: 'Next',
   doing: 'In progress',
   on_me: 'Blocked — on me',

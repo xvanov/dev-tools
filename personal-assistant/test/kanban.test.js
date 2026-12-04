@@ -9,7 +9,7 @@ const path = require('path');
 const K = require('../src/dashboard/kanban.client.js');
 
 assert.deepStrictEqual(K.COLUMNS.map((c) => c.key), ['inbox', 'next', 'doing', 'on_me', 'waiting', 'done']);
-assert.deepStrictEqual(K.COLUMNS.map((c) => c.title), ['Inbox', 'Next', 'In progress', 'Blocked — on me', 'Blocked — waiting on others', 'Done']);
+assert.deepStrictEqual(K.COLUMNS.map((c) => c.title), ['Backlog', 'Next', 'In progress', 'Blocked — on me', 'Blocked — waiting on others', 'Done']);
 for (const c of K.COLUMNS) assert.ok(c.hint, `${c.key} says what it holds`);
 // The page's columns are the server's (src/commitments/lanes.ts).
 assert.deepStrictEqual(K.COLUMNS.map((c) => c.key), [...require('../src/commitments/lanes.ts').LANES]);

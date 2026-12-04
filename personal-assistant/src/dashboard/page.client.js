@@ -552,7 +552,7 @@
     if (!src) return;
     var load = function () {
       fetch(src, { cache: 'no-store' })
-        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (r) { if (r.ok) return r.json(); return r.json().catch(function () { return {}; }).then(function (b) { throw new Error((b && b.error) || ('HTTP ' + r.status)); }); })
         .then(function (page) { render(root, page, { live: true }); })
         .catch(function (e) { clear(root); root.appendChild(el('p', 'pg', 'Could not load the page: ' + e.message)); });
     };

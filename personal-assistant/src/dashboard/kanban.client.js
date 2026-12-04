@@ -20,7 +20,7 @@
 
 (function () {
   const COLUMNS = [
-    { key: 'inbox', title: 'Inbox', hint: 'Captured, not ready yet. New cards land here unless the system knows more.' },
+    { key: 'inbox', title: 'Backlog', hint: 'Captured, not ready yet, or for later. New cards land here unless the system knows more.' },
     { key: 'next', title: 'Next', hint: 'Ready to work on: due within two days, a session prepared to start, just unblocked, or put here by you.' },
     { key: 'doing', title: 'In progress', hint: 'A Build run or a Run session works on it, or you said you are.' },
     { key: 'on_me', title: 'Blocked — on me', hint: 'Needs you: a Build run asks or waits, a question, "looks done — confirm?", a step only you can do, a finished run to review.' },
