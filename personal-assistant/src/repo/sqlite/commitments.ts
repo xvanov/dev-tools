@@ -303,6 +303,26 @@ function create(db: Db) {
       return db.rows(`select id, status, summary, detail, superseded_by, closed_at, due_at, estimate, after_cards from commitment where id in (${ph}) order by id`, list);
     },
 
+    /**
+     * Plan's Critical path view with a project picked (src/commitments/schedule.ts): every open card of the
+     * project that is mine to do (owed by me, not folded, not a note from my own work), and the ones closed
+     * as done at or after `closedSince`; with who it is with (for the board's search) and when it was made.
+     */
+    async projectForSchedule(projectId: number | string, closedSince: string | Date) {
+      const { SELF_NOTE } = require('../../commitments/selfNotes.ts');
+      return db.rows(
+        `select c.id, c.status, c.summary, c.closed_at, c.extracted_at, per.display_name as who, p.name as project
+           from commitment c
+           join source_item si on si.id = c.source_item_id
+           left join person per on per.id = c.counterparty_person_id
+           left join project p on p.id = c.project_id
+          where c.project_id = $1 and c.superseded_by is null and c.direction = 'owed_by_me' and not ${SELF_NOTE}
+            and (c.status in ('open','dispatched') or (c.status = 'done' and c.closed_at >= $2))
+          order by c.id`,
+        [projectId, new Date(closedSince).toISOString()]
+      );
+    },
+
     /** The critical path's view of these cards (src/commitments/schedule.ts); see the Postgres twin. */
     async forSchedule(ids: Array<number | string>) {
       const list = [...new Set(ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))];

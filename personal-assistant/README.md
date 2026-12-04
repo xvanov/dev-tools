@@ -335,6 +335,11 @@ the column, `src/dashboard/board.ts` builds the cards, `kanban.client.js` draws 
 - **Done** — closed (done or dismissed) in the last three days, by you or the assistant, each with why
   and **Reopen**; the newest eight show, the rest behind **Show N more**.
 
+**What the board holds.** Its open cards are the 60 with the soonest due date (no due date last, newest first
+among equals; `repo.commitments.openForBrief(false, 60)` through `brief.gather`), and Done is the last three
+days' closes, at most 40 (`recentlyClosed`). An open card past the 60th is not on the kanban; the count in the
+header is the number shown. The Critical path view with a project picked is not held to that (above).
+
 **Moving cards.** Drag a card by its title to another column, or use its **Move** button (phones,
 keyboards). Moving into **Blocked** asks which card(s) it waits on (pick them from the board's cards, or
 type ids). Moving into **Waiting on others** asks who or what it waits on (required: someone other than
@@ -358,9 +363,19 @@ every column, and the **+ task** box adds one.
 **Kanban | Critical path.** A switch next to the project picker turns the board into its **critical path**
 (PLAN.md D45; `src/commitments/schedule.ts` gathers the inputs, `src/pages/cpm.ts` computes, the same
 `cpm.client.js` as a page's tab draws: summary, network diagram, timeline). The choice is remembered in
-this browser (`pa.plan.view`) and can be linked: `/?view=cpm` (through termhub: `/pa/?view=cpm`). It covers
-exactly the cards the board shows after its search and project filter (open cards and Done), and is
-recomputed whenever the board refreshes: a move, a close, a changed blocker or estimate. Each card:
+this browser (`pa.plan.view`) and can be linked: `/?view=cpm&project=<name>` (through termhub: `/pa/?view=cpm`).
+Which cards it schedules:
+
+- **With a project picked**: every open card of that project that is yours to do (owed by you, not folded
+  into another, not a note from your own work), whatever the board holds, plus the project's cards closed
+  as done inside its **window**, all filtered by the board's search. The window opens one day before the
+  project's oldest open card was made (the current push started then) and reaches back at most 30 days;
+  with no open card, the last 30 days. A strip above the chart says how many cards came from the board
+  and how many the view added.
+- **With every project (or *No project*)**: exactly the cards the board shows after its search.
+- In both, a done card outside those still joins as a finished node when an included card comes after it.
+
+It is recomputed whenever the board refreshes: a move, a close, a changed blocker or estimate. Each card:
 
 - **estimate** — working hours on the card: `4`, `4h`, `90m`, `1.5d` (a day is the view's hours per day);
   none counts 4h and is flagged *estimate missing*.

@@ -1569,8 +1569,9 @@ function renderBoard(list, closed) {
 
 // ---- Plan's Critical path view (src/commitments/schedule.ts computes, cpm.client.js draws) ----------------
 // Kanban | Critical path: remembered in this browser (pa.plan.view) and linkable (?view=cpm). The view
-// covers exactly the cards the board shows after its search and project filter (GET api/plan/cpm?ids=…),
-// with the picked project's deadline and hours per day (POST api/plan/cpm/settings).
+// covers the cards the board shows after its search and project filter (GET api/plan/cpm?ids=…) and, with a
+// project picked, every open card of the project and its recent done ones (the server adds those, whatever the
+// board's cap), with the picked project's deadline and hours per day (POST api/plan/cpm/settings).
 let planView = 'kanban';
 try { planView = JarvisKanban.viewFrom(location.search, localStorage.getItem('pa.plan.view')); } catch { planView = JarvisKanban.viewFrom(location.search, null); }
 const kbCpm = { state: {}, data: null, key: null, seq: 0, timer: null, pending: false };
@@ -1620,7 +1621,8 @@ async function loadCpm() {
   const seq = ++kbCpm.seq;
   const proj = kbFilter.project || '';
   try {
-    const r = await getJson(`api/plan/cpm?ids=${shownIds().join(',')}${proj ? `&project=${encodeURIComponent(proj)}` : ''}`);
+    const words = kbFilter.q.trim();
+    const r = await getJson(`api/plan/cpm?ids=${shownIds().join(',')}${proj ? `&project=${encodeURIComponent(proj)}` : ''}${words ? `&q=${encodeURIComponent(words)}` : ''}`);
     if (seq !== kbCpm.seq) return;
     // Another set of cards: fit it again and forget the pick, keep network or timeline.
     if (key !== kbCpm.key) kbCpm.state = { view: kbCpm.state.view };
@@ -1642,7 +1644,9 @@ function drawCpm() {
   kbCpm.pending = false;
   const byId = new Map(kbLast.list.map((c) => [Number(c.id), c]));
   for (const t of r.cpm?.tasks || []) if (!t.done && byId.get(t.card)?.lane) t.status = byId.get(t.card).lane;
-  box.replaceChildren(cpmSettings(r.settings), ...(r.shown ? [] : [el('p', { class: 'muted' }, 'No cards match the board\'s search and project filter.')]));
+  const sc = r.scope || {};
+  const scopeLine = sc.kind === 'project' && sc.added ? el('p', { class: 'muted' }, `${r.shown} cards: ${sc.fromBoard} on the board, ${sc.added} more of ${r.settings.project} the board does not hold (it shows the 60 soonest-due open cards and three days of closes); done cards since ${new Date(sc.closedSince).toLocaleDateString([], { day: 'numeric', month: 'short' })}.`) : null;
+  box.replaceChildren(cpmSettings(r.settings), ...(scopeLine ? [scopeLine] : []), ...(r.shown ? [] : [el('p', { class: 'muted' }, 'No cards match the board\'s search and project filter.')]));
   if (!r.shown) return;
   window.PlanCpm.render(box, { cpm: r.cpm }, kbCpm.state, {
     edit: (t) => editSchedule(t.card),

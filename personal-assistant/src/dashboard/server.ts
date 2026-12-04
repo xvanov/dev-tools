@@ -572,14 +572,15 @@ const ROUTES: Route[] = [
     },
   },
   // Plan's Critical path view (src/commitments/schedule.ts over src/pages/cpm.ts): the schedule of the cards the
-  // board shows (`ids`, after its search and project filter) with the picked `project`'s deadline and hours per day.
+  // board shows (`ids`, after its search and project filter) and, with a `project` picked, every open card of it
+  // and its done ones in the project's window that match the search `q`, with its deadline and hours per day.
   {
     method: 'GET',
     path: '/api/plan/cpm',
     handle: async (c) => {
       const q = c.url.searchParams;
       const ids = String(q.get('ids') || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
-      return c.send(c.res, 200, await require('../commitments/schedule.ts').forCards(ids, { project: q.get('project') || null }));
+      return c.send(c.res, 200, await require('../commitments/schedule.ts').forCards(ids, { project: q.get('project') || null, q: q.get('q') || '' }));
     },
   },
   // A project's critical-path settings, edited in the view: {project, deadline?, hoursPerDay?} (null clears one).

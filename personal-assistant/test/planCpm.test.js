@@ -128,16 +128,34 @@ const { available } = require('../src/db/sqlite.ts');
   // the board schedule: a, b, c shown; `old` closed and not shown (context), `hidden` open and not shown (ignored)
   await setStatus(old, 'done');
   const at = new Date();
-  const s1 = await S.forCards([a, b, c], { project: 'harbour-app', now: at });
+  const s1 = await S.forCards([a, b, c], { now: at });
   const byCard = new Map(s1.cpm.tasks.map((t) => [t.card, t]));
   assert.deepStrictEqual([byCard.get(a).duration, byCard.get(b).duration, byCard.get(c).duration], [4, 6, 24], '1d is one 24-hour day');
   assert.strictEqual(byCard.get(b).es, 6, "#b starts after #a's 4h plus its 2h lag");
   assert.deepStrictEqual(s1.cpm.critical, [a, b, c], 'a → b → c is the critical path');
   assert.ok(byCard.get(old) && byCard.get(old).done && byCard.get(old).context, 'a closed predecessor joins as done context');
   assert.deepStrictEqual(s1.cpm.ignored.map((g) => [g.card, g.on, g.why]), [[c, hidden, 'not in this view']]);
-  assert.strictEqual(s1.cpm.deadline, new Date('2026-12-11T17:00').toISOString());
+  assert.strictEqual(s1.cpm.deadline, null, 'no project picked: no deadline');
   assert.deepStrictEqual([s1.inputs[b].estimateFrom, s1.inputs[b].after], ['card', `${a}:2h`]);
-  assert.strictEqual(s1.shown, 3);
+  assert.deepStrictEqual([s1.shown, s1.scope.kind], [3, 'board']);
+
+  // a project picked: every open card of the project (whatever the board holds), its done ones in the window,
+  // the board's search; not what others owe me, not a done card closed before the window
+  const theirs = await card('Ada sends the hull paint');
+  await db.query("update commitment set direction = 'owed_to_me' where id = $1", [theirs]);
+  const ancient = await card('An old finished chore');
+  await setStatus(ancient, 'done');
+  await db.query('update commitment set closed_at = $2 where id = $1', [ancient, new Date(at.getTime() - 40 * 86_400_000).toISOString()]);
+  const sp = await S.forCards([a], { project: 'harbour-app', now: at });
+  const got = new Set(sp.cpm.tasks.map((t) => t.card));
+  for (const id of [a, b, c, hidden, old]) assert.ok(got.has(id), `#${id} is scheduled with the project picked`);
+  assert.ok(!got.has(theirs) && !got.has(ancient), 'not what others owe me, not a done card before the window');
+  assert.ok(!sp.cpm.tasks.find((t) => t.card === old).context, 'a done card in the window is the project\'s own, not context');
+  assert.deepStrictEqual(sp.cpm.ignored, [], 'nothing is left out');
+  assert.deepStrictEqual([sp.scope.kind, sp.scope.fromBoard, sp.scope.added], ['project', 1, 4]);
+  assert.strictEqual(sp.cpm.deadline, new Date('2026-12-11T17:00').toISOString());
+  const sq = await S.forCards([], { project: 'harbour-app', q: 'api', now: at });
+  assert.deepStrictEqual(sq.cpm.tasks.filter((t) => !t.context).map((t) => t.card), [b], "the board's search still filters");
 
   // the Blocked lane adds a link (lag 0), and a loop is reported and broken
   await repo.cardLanes.set(a, { lane: 'blocked', blockedBy: String(c), setBy: 'you' });

@@ -323,6 +323,26 @@ function create(db: Db) {
     },
 
     /**
+     * Plan's Critical path view with a project picked (src/commitments/schedule.ts): every open card of the
+     * project that is mine to do (owed by me, not folded, not a note from my own work), and the ones closed
+     * as done at or after `closedSince`; with who it is with (for the board's search) and when it was made.
+     */
+    async projectForSchedule(projectId: number | string, closedSince: string | Date) {
+      const { SELF_NOTE } = require('../commitments/selfNotes.ts');
+      return db.rows(
+        `select c.id, c.status, c.summary, c.closed_at, c.extracted_at, per.display_name as who, p.name as project
+           from commitment c
+           join source_item si on si.id = c.source_item_id
+           left join person per on per.id = c.counterparty_person_id
+           left join project p on p.id = c.project_id
+          where c.project_id = $1 and c.superseded_by is null and c.direction = 'owed_by_me' and not ${SELF_NOTE}
+            and (c.status in ('open','dispatched') or (c.status = 'done' and c.closed_at >= $2))
+          order by c.id`,
+        [projectId, closedSince instanceof Date ? closedSince : new Date(closedSince)]
+      );
+    },
+
+    /**
      * The critical path's view of these cards (src/commitments/schedule.ts): status, title, close time, project
      * name, and the card's own estimate and `after` (sql/057).
      */

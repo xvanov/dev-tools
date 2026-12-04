@@ -295,6 +295,24 @@ module.exports = {
     assert.deepStrictEqual(await repos.commitments.forPage([]), []);
   },
 
+  'projectForSchedule: the project\'s open cards of mine and those done since a time; no notes, no folded, not owed to me': async ({ repos, seed, assert, uniq }) => {
+    const pid = await seed.projectNamed(uniq('psched'));
+    const open = await seed.commitment({ summary: 'ps open' });
+    const done = await seed.commitment({ summary: 'ps done', status: 'done' });
+    const old = await seed.commitment({ summary: 'ps old', status: 'done' });
+    const theirs = await seed.commitment({ summary: 'ps theirs', direction: 'owed_to_me' });
+    const folded = await seed.commitment({ summary: 'ps folded' });
+    const other = await seed.commitment({ summary: 'ps other project' });
+    for (const id of [open, done, old, theirs, folded]) await seed.commitmentSet(id, { project_id: pid });
+    await seed.commitmentSet(folded, { superseded_by: open });
+    await seed.commitmentSet(done, { closed_at: new Date('2026-12-03T10:00:00Z') });
+    await seed.commitmentSet(old, { closed_at: new Date('2026-11-01T10:00:00Z') });
+    const rows = await repos.commitments.projectForSchedule(pid, new Date('2026-12-01T00:00:00Z'));
+    assert.deepStrictEqual(rows.map((r) => [Number(r.id), r.status]), [[open, 'open'], [done, 'done']]);
+    assert.ok(rows[0].extracted_at, 'when it was made');
+    assert.ok(other);
+  },
+
   'forSchedule: (with setCard and forPage) the card estimate and after (sql/057), with its project name': async ({ repos, seed, assert, uniq }) => {
     const proj = uniq('sched');
     const pid = await seed.projectNamed(proj);

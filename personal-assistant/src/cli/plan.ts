@@ -12,10 +12,12 @@ const { flagBool } = require('./parseArgs.ts');
 const HELP = `
   Plan's critical path (the dashboard's Plan tab: Kanban | Critical path)
     pa plan cpm [--project <name>|-] [--q "words"] [--json]
-                                         the critical path over the cards the board shows (open cards and
-                                         those closed in the last three days), filtered like the board:
-                                         --project one project (its settings apply; - is no project),
-                                         --q every word in the title, id, who or project
+                                         the critical path over the cards the board shows (its 60
+                                         soonest-due open cards and the last three days' closes),
+                                         filtered like the board; --q every word in the title, id, who
+                                         or project. --project one project (its settings apply; - is no
+                                         project): then every open card of the project too, whatever the
+                                         board's cap, and its cards done in the project's window
     pa plan cpm --project <name> [--deadline 2026-12-11T17:00|--no-deadline] [--hours-per-day 24]
                                          set the project's deadline (local time) and working hours in one
                                          calendar day (default 24, no deadline), then show it
@@ -59,13 +61,13 @@ function make(out: (s: string) => void, fail: (s: string) => void) {
     const open = (st.board?.onMe || []).filter((c: Json) => !c.standalone && K.matches(c, filter));
     const closed = (st.closed || []).filter((c: Json) => K.matches(c, filter));
     const ids = [...open, ...closed].map((c: Json) => Number(c.id));
-    const r = await S.forCards(ids, { project: cmd.project });
+    const r = await S.forCards(ids, { project: cmd.project, q: cmd.q });
     if (cmd.json) return out(JSON.stringify(r, null, 2));
     if (r.cpm.error) return fail(`  the critical path could not be computed: ${r.cpm.error}`);
     const lane = new Map(open.map((c: Json) => [Number(c.id), c.lane]));
     for (const t of r.cpm.tasks) if (!t.done && lane.get(t.card)) t.status = lane.get(t.card);
     const where = cmd.project === '-' ? 'cards with no project' : cmd.project ? r.settings.project || cmd.project : 'every project';
-    require('./page.ts').printCpm(out, `Plan, ${where}${cmd.q ? ` matching "${cmd.q}"` : ''} (${ids.length} cards)`, r.cpm);
+    require('./page.ts').printCpm(out, `Plan, ${where}${cmd.q ? ` matching "${cmd.q}"` : ''} (${r.shown} cards${r.scope.kind === 'project' ? `: ${r.scope.fromBoard} on the board, ${r.scope.added} more of the project; done since ${new Date(r.scope.closedSince).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''})`, r.cpm);
   }
   return { plan };
 }

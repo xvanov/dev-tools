@@ -6,7 +6,17 @@
 //
 //   settings(project)              a project's deadline and hours per day, with the defaults filled in
 //   setSettings(project, patch)    {deadline?: "2026-12-11T17:00" | null, hoursPerDay?: 24 | null}; null clears
-//   forCards(ids, {project, now})  the schedule over these cards: {cpm, settings, tasks: {card: inputs}}
+//   forCards(ids, {project, q, now})  the schedule: {cpm, settings, inputs: {card: inputs}, shown, scope}
+//
+// Which cards (`scope` in the answer):
+//   - no project picked (every project, or "No project"): exactly `ids`, the cards the board shows after its
+//     search and filter (the board holds the 60 soonest-due open cards and the last three days' closes).
+//   - a project picked: `ids` plus every open card of the project that is the owner's to do (owed by me, not
+//     folded, not a note from his own work: repo projectForSchedule), whatever the board's cap, and the
+//     project's cards closed as done inside its window, all filtered by the board's search (`q`, the same
+//     kanban.client.js matches). The window opens a day before the oldest open card of the project was made
+//     (the current push started then), and never more than WINDOW_MAX_DAYS back; with no open card, the last
+//     WINDOW_MAX_DAYS. A done card outside the window still joins when an included card comes after it.
 //
 // Inputs, card by card:
 //   - estimate and after: the card's own (commitment.estimate / after_cards, sql/057, `pa card edit
@@ -31,6 +41,8 @@ const cpm = require('../pages/cpm.ts');
 
 const DEFAULT_HOURS_PER_DAY = 24;
 const MAX_CARDS = 2000;
+const WINDOW_MAX_DAYS = 30;
+const DAY_MS = 86_400_000;
 
 class ScheduleError extends Error {
   status: number;
@@ -51,6 +63,7 @@ async function settings(project: string | null | undefined): Promise<Row> {
   return {
     ...base,
     project: row.name,
+    id: Number(row.id),
     found: true,
     deadline: row.cpm_deadline || null,
     hoursPerDay: hpd && hpd > 0 && hpd <= 24 ? hpd : DEFAULT_HOURS_PER_DAY,
@@ -98,9 +111,34 @@ function pageDefaults(): Map<number, Row> {
  * project picked on the board, whose settings apply (none: the defaults). Never throws for data: a failure
  * to compute is `cpm.error`.
  */
-async function forCards(ids: Array<number | string>, { project = null as string | null, now = new Date() } = {}): Promise<Row> {
-  const want = [...new Set(ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, MAX_CARDS);
+/**
+ * A picked project's cards for the schedule (see the header): every open one of the owner's, and the ones
+ * closed as done in its window, that match the board's search. Pure but for the one query.
+ */
+async function projectCards(set: Row, q: string, now: Date): Promise<{ ids: number[]; since: string }> {
+  const floor = now.getTime() - WINDOW_MAX_DAYS * DAY_MS;
+  const firstPass = await repo.commitments.projectForSchedule(set.id, new Date(floor));
+  const made = firstPass.filter((r: Row) => r.status !== 'done').map((r: Row) => new Date(r.extracted_at).getTime()).filter(Number.isFinite);
+  const since = made.length ? Math.max(floor, Math.min(...made) - DAY_MS) : floor;
+  const K = require('../dashboard/kanban.client.js');
+  const ids = firstPass
+    .filter((r: Row) => r.status !== 'done' || (r.closed_at && new Date(r.closed_at).getTime() >= since))
+    .filter((r: Row) => K.matches(r, { q }))
+    .map((r: Row) => Number(r.id));
+  return { ids, since: new Date(since).toISOString() };
+}
+
+async function forCards(ids: Array<number | string>, { project = null as string | null, q = '', now = new Date() } = {}): Promise<Row> {
   const set = await settings(project);
+  let want = [...new Set(ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  let scope: Row = { kind: 'board', fromBoard: want.length };
+  if (set.found) {
+    const extra = await projectCards(set, String(q || ''), now);
+    const before = want.length;
+    want = [...new Set([...want, ...extra.ids])];
+    scope = { kind: 'project', fromBoard: before, added: want.length - before, closedSince: extra.since, windowMaxDays: WINDOW_MAX_DAYS };
+  }
+  want = want.slice(0, MAX_CARDS);
   const hpd = set.hoursPerDay;
   const rows = await repo.commitments.forSchedule(want);
   const byId = new Map<number, Row>(rows.map((r: Row) => [Number(r.id), r]));
@@ -153,7 +191,7 @@ async function forCards(ids: Array<number | string>, { project = null as string 
   } catch (e) {
     schedule = { error: (e as Error).message };
   }
-  return { cpm: schedule, settings: set, inputs, shown: want.length, computedAt: now.toISOString() };
+  return { cpm: schedule, settings: set, inputs, shown: want.length, scope, computedAt: now.toISOString() };
 }
 
-module.exports = { DEFAULT_HOURS_PER_DAY, settings, setSettings, forCards, ScheduleError };
+module.exports = { DEFAULT_HOURS_PER_DAY, WINDOW_MAX_DAYS, settings, setSettings, forCards, ScheduleError };
