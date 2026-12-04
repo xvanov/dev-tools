@@ -457,25 +457,32 @@ own (DURABLE.md), but never silently and never without that row. A new closer ca
 keeps its own reversible log in `meeting_debrief.applied`.)
 
 **Plan is a kanban; a card's column is decided in one place.** `src/commitments/lanes.ts` (pure `autoLane` / `place`,
-`test/lanes.test.js`) gives every board card one column: inbox, next, doing, on_me, waiting, done. Automatic first
+`test/lanes.test.js`) gives every board card one column: inbox (titled Backlog), doing, blocked, on_me, waiting, done
+(D43: Next was folded into Backlog; `next`/`ready`/`todo` are aliases of `inbox`, and a leftover `next` row reads as inbox). Automatic first
 (the first rule that matches): closed → done; a Build run in `waiting` or `blocked` (`RUN_NEEDS_YOU`; `blocked` is the
 Loop's `pa run blocked`, D38) → on_me; a live run, `verifying` included (the Loop checking it) → doing; a live Run session →
 doing; a question, a looks-done, a blocker on you only → on_me; a blocker on a person, or something owed to you that
 holds you up → waiting; a finished-not-landed or failed run on a dispatched card → on_me; a dispatched card with no Build run (an older
-run) → doing; a prepared offer, just unblocked, due within two days → next; else inbox. A move by hand is a `card_lane` row (sql/054, sql-sqlite/026, repo
+run) → doing; a prepared offer, just unblocked, due within two days → inbox with `ready` (the top of Backlog); else inbox. Blocked is
+never automatic: a move by hand with the card ids it waits on (`card_lane.blocked_by`, "12,15"); `lanes.move` refuses the
+card itself, an unknown or closed card and a loop (`cycle`). `lanes.release` sends it back to Backlog (a `card_lane` row
+set_by `jarvis`, the move's `set_at` kept so newer facts still win, and a same-status ledger row, actor `jarvis`) once every
+blocker is done or dismissed: `ledger.transition` calls it on each close, the worker's `unblock` pass sweeps every 5
+minutes, and `place` already shows Backlog when the board sees every blocker closed. A move by hand is a `card_lane` row (sql/054 + 056, sql-sqlite/026 + 028, repo
 `cardLanes`) plus a same-status ledger row (`before.edit.lane`; `ledger.undo` refuses it like an edit) and stamps
 `touched_at`; it wins **until a fact newer than the move** (the run's start / `waiting_since` / end, the ask's or
 looks-done's `created_at`, the blocker's `judged_at`, a Run session's first sighting) says another column; the weak
-guesses (next, inbox) carry no time and never override it. Done is the status: moving there closes through `setStatus`,
+guesses (ready, inbox) carry no time and never override it. Done is the status: moving there closes through `setStatus`,
 moving out reopens. Every surface calls `lanes.move`: POST `/api/commitments/:id/lane`, `pa card move|block|unblock`,
-the chat's `card_move` (actor `chat`). Waiting needs who it waits on — another person or organisation, never the owner
+the chat's `card_move` (actor `chat`; blocked takes `by`). Pages read a card's column through `lanes.ofCards` (the
+board's, else the placement row). Waiting needs who it waits on — another person or organisation, never the owner
 (that is on_me). Do not add a second place that decides a column (the page only groups by `lane`, `kanban.client.js`).
 
 **A page's JSON file is its only source; everything else is drawn from it.** A Jarvis page (`src/pages`,
 README "Pages") lives in `<PA_PAGES_DIR>/<slug>.json`, outside the repo (pages hold private plans; this repo is
 public, so tests and fixtures use made-up data). The dashboard's `/pages/<slug>` and the exported `<slug>.html`
 are drawn by the same `page.client.js` (textContent only, nothing loaded from elsewhere: `test/pages.test.js`);
-the claude.ai Artifact is a copy of the export, never edited there. Task status is read from the cards at
+the claude.ai Artifact is a copy of the export, never edited there. Task status is read from the cards (and, with no flag on the task, the card's Plan column: `lanes.ofCards`) at
 render time and never written back into the page. Pages change no card: the routes are read-only, and
 `pa page publish` / the `pages` pass reach the network only through `claude -p` with only the Artifact tool (and Read, which it needs).
 

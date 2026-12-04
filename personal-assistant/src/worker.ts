@@ -396,6 +396,13 @@ async function main() {
     });
   }
 
+  // Plan's Blocked column: a card whose blocker cards are all closed goes back to Backlog
+  // (src/commitments/lanes.ts release). A close does it at once; this catches one that did not.
+  every(300, 'unblock', async () => {
+    const r = await require('./commitments/lanes.ts').release();
+    if (r.length) log.info('unblocked cards', { cards: r.map((x: { id: number }) => x.id) });
+  });
+
   // Jarvis pages (src/pages): re-export a page whose cards changed, and
   // republish a published one (PA_PAGES_REPUBLISH=off stops that half).
   every(config.pages.syncSeconds, 'pages', async () => {

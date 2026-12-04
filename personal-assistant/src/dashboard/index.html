@@ -140,7 +140,7 @@
   /* Plan: a kanban board (kanban.client.js, src/commitments/lanes.ts). Six columns, each a header
      (title and count) over its cards, every open card in exactly one. The board scrolls sideways
      inside itself, never the page: on a phone one column (and a bit of the next) fills the width.
-     Amber marks the two Blocked columns: they wait on you or on someone. */
+     Amber marks the three Blocked columns: they wait on another card, on you or on someone. */
   section#plan { background: none; border: 0; padding: 0; min-width: 0; }
   .kb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 2px; }
   .kb-bar h2 { margin: 0; font-size: 14px; font-weight: 600; }
@@ -156,8 +156,10 @@
   .kb-head { display: flex; align-items: baseline; gap: 8px; padding: 10px 6px 8px; position: sticky; top: 0; }
   .kb-head h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
   .kb-head .n { color: var(--ink-3); font: 500 var(--text-sm) var(--font-mono); }
-  .kb-col.kb-on_me, .kb-col.kb-waiting { border-top: 3px solid var(--warn); }
-  .kb-col.kb-on_me .kb-head .n, .kb-col.kb-waiting .kb-head .n { color: var(--warn); }
+  .kb-col.kb-blocked, .kb-col.kb-on_me, .kb-col.kb-waiting { border-top: 3px solid var(--warn); }
+  .kb-col.kb-blocked .kb-head .n, .kb-col.kb-on_me .kb-head .n, .kb-col.kb-waiting .kb-head .n { color: var(--warn); }
+  .kb-why a.kb-dep { color: var(--ink); }
+  .kb-ask select[multiple] { width: 100%; font: inherit; font-size: 13px; }
   .kb-col.kb-done .kb-head h3 { color: var(--ink-2); }
   .kb-col.drop { border-color: var(--accent); background: var(--signal-soft); }
   .kb-cards { display: grid; gap: 8px; }
@@ -999,7 +1001,19 @@ function laneLine(c) {
     if (c.wait?.follow_up_at) add(c.wait.follow_up_due
       ? el('span', { class: 'warn', title: `The follow-up date you set: ${new Date(c.wait.follow_up_at).toLocaleString()}` }, `follow up now (${shortDay(c.wait.follow_up_at)})`)
       : `follow up ${shortDay(c.wait.follow_up_at)}`);
-  } else if (c.lane === 'on_me' && c.placement?.need) add('Needs from you: ', el('strong', {}, c.placement.need));
+  } else if (c.lane === 'blocked') {
+    // "Waits on #12 Write the brief, #15 …": each a link to that card on the board, when it is there.
+    const ws = c.waits_on || [];
+    const kids = [];
+    ws.forEach((w, i) => {
+      if (i) kids.push(', ');
+      const label = `#${w.id}${w.summary ? ` ${w.summary}` : ''}`;
+      const state = w.status === 'done' ? ' (done)' : w.status === 'dropped' ? ' (dismissed)' : w.lane && w.lane !== 'inbox' ? ` (${JarvisKanban.TITLE[w.lane] || w.lane})` : '';
+      kids.push(el('a', { href: `#card-${w.id}`, class: 'kb-dep', title: `Show card #${w.id}` }, el('strong', {}, label)), state);
+    });
+    add('Waits on ', ...(kids.length ? kids : ['another card']));
+  } else if (c.lane === 'inbox' && c.lane_ready && /^unblocked/.test(c.lane_why || '')) add(c.lane_why);
+  else if (c.lane === 'on_me' && c.placement?.need) add('Needs from you: ', el('strong', {}, c.placement.need));
   else if (c.lane_by === 'auto' && (c.lane === 'on_me' || c.lane === 'doing') && !['a question for you', 'looks done — confirm?'].includes(c.lane_why)) add(c.lane_why);
   if (c.lane_overridden) add(el('span', { class: 'kb-by' }, `moved here from ${JarvisKanban.TITLE[c.lane_overridden]}, where you put it: ${c.lane_why}`));
   else if (c.lane_by === 'you') add(el('span', { class: 'kb-by', title: 'You put it in this column. It stays until something newer happens to the card: a Build run starts, asks or ends, a question arrives, a blocker is judged.' }, 'placed by you'));
@@ -1524,11 +1538,11 @@ async function moveCard(id, lane) {
   const card = kbLast.list.find((c) => String(c.id) === String(id)) || kbLast.closed.find((c) => String(c.id) === String(id));
   if (!card || card.standalone) return;
   const from = card.closed ? 'done' : card.lane;
-  if (lane === from && lane !== 'waiting' && lane !== 'on_me') return;
+  if (lane === from && lane !== 'waiting' && lane !== 'on_me' && lane !== 'blocked') return;
   editing = true;
   let body = null;
   try {
-    body = await JarvisKanban.ask(lane, card);
+    body = await JarvisKanban.ask(lane, card, kbLast.list);
   } finally {
     editing = false;
   }

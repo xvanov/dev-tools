@@ -60,7 +60,7 @@ const READ_TOOLS = [
   {
     name: 'board',
     description:
-      "The user's to-do list right now, from the dashboard's Today board, as compact JSON: `todo` (due/overdue first), `blocked` (waiting on someone — blockers listed), `unblocked` (a blocker just delivered), `looks_done` (confirm to close). Each card: id (use with card / build_start), summary, who, due, repo, live run, pending offer, and its Plan kanban `column` (inbox, next, doing = in progress, on_me = blocked on the user, waiting = blocked waiting on other people or organisations; `column_by` auto or you, `column_why`; a waiting card has `waiting_on`, `waiting_days`, `follow_up` and `follow_up_due`). `columns` counts each column (done: closed in the last three days). Move a card with card_move. Call this for \"what are my tasks\", \"what's on today\", \"what's blocked\", \"what am I waiting on\".",
+      "The user's to-do list right now, from the dashboard's Today board, as compact JSON: `todo` (due/overdue first), `blocked` (waiting on someone — blockers listed), `unblocked` (a blocker just delivered), `looks_done` (confirm to close). Each card: id (use with card / build_start), summary, who, due, repo, live run, pending offer, and its Plan kanban `column` (inbox = Backlog, `ready` on the ones to start first (due soon, a session prepared, just unblocked); doing = in progress; blocked = waits on other cards, listed in `waits_on` (id, summary, status); on_me = blocked on the user; waiting = blocked waiting on other people or organisations; `column_by` auto or you, `column_why`; a waiting card has `waiting_on`, `waiting_days`, `follow_up` and `follow_up_due`). `columns` counts each column (done: closed in the last three days). Move a card with card_move. Call this for \"what are my tasks\", \"what's on today\", \"what's blocked\", \"what am I waiting on\".",
     inputSchema: {
       type: 'object',
       properties: {
@@ -308,12 +308,13 @@ const ACTION_TOOLS = [
   {
     name: 'card_move',
     description:
-      "Move a Plan card to a kanban column (runs without a prompt; recorded in the card's ledger). `column`: inbox (captured, not ready), next (ready to work on), doing (in progress), on_me (blocked on the user: give `need`, what is needed from them, if known), waiting (blocked, waiting on another person or organisation, never the user: `waiting_on` is required, `follow_up` optional: friday, 3d, 2026-12-10), done (closes the card, like pa done), auto (drop the manual placement; the system places it again). A move holds until something newer happens to the card (a Build run starts, asks or ends; a question or looks-done arrives; a blocker is judged). Use it for \"I'm waiting on legal for 412\", \"412 is blocked on me\", \"put 412 in next\". Returns the new column.",
+      "Move a Plan card to a kanban column (runs without a prompt; recorded in the card's ledger). `column`: inbox (Backlog: not started; next is the same column), doing (in progress), blocked (waits on other cards: `by` is required, the card ids, e.g. [12, 15]; when all of them are done or dismissed the card goes back to Backlog by itself), on_me (blocked on the user: give `need`, what is needed from them, if known), waiting (blocked, waiting on another person or organisation, never the user: `waiting_on` is required, `follow_up` optional: friday, 3d, 2026-12-10), done (closes the card, like pa done), auto (drop the manual placement; the system places it again). A move holds until something newer happens to the card (a Build run starts, asks or ends; a question or looks-done arrives; a blocker is judged). Use it for \"I'm waiting on legal for 412\", \"412 is blocked on me\", \"412 can't start until 410 is done\" (blocked, by [410]), \"put 412 in the backlog\". Returns the new column.",
     inputSchema: {
       type: 'object',
       properties: {
         card: { type: 'string', maxLength: 20, description: 'A board card id (commitment), from board.' },
-        column: { type: 'string', enum: ['inbox', 'next', 'doing', 'on_me', 'waiting', 'done', 'auto'] },
+        column: { type: 'string', enum: ['inbox', 'next', 'doing', 'blocked', 'on_me', 'waiting', 'done', 'auto'], description: 'next is Backlog (inbox), kept for older callers.' },
+        by: { type: ['array', 'string'], items: { type: 'integer' }, maxItems: 20, description: 'blocked only: the card ids it waits on ([12, 15] or "12,15").' },
         waiting_on: { type: 'string', maxLength: 200, description: 'waiting only: who or what (a person, team or organisation).' },
         follow_up: { type: 'string', maxLength: 80, description: 'waiting only: when to chase them.' },
         need: { type: 'string', maxLength: 500, description: 'on_me only: what is needed from the user.' },
@@ -484,6 +485,8 @@ function compactCard(c: Json, extra: Json = {}, now: Date | string | number = Da
       if (c.wait?.follow_up_at) { out.follow_up = c.wait.follow_up_at; out.follow_up_due = Boolean(c.wait.follow_up_due); }
     }
     if (c.lane === 'on_me' && c.placement?.need) out.need = clip(c.placement.need, 200);
+    if (c.lane === 'blocked' && c.waits_on?.length) out.waits_on = c.waits_on.map((w: Json) => ({ id: String(w.id), summary: w.summary ? clip(w.summary, 100) : null, status: w.status || null, ...(w.lane ? { column: w.lane } : {}) }));
+    if (c.lane_ready) out.ready = true;
   }
   return out;
 }
@@ -542,15 +545,7 @@ function hubBase(machine: string | null = null) {
 async function boardTool({ limit = 25 }: { limit?: number } = {}) {
   // The parts of the dashboard's state() (src/dashboard/server.js) the board
   // is built from — not drafts, sources, notifications or spend.
-  const { gather } = require('../brief');
-  const data = await gather({ horizonDays: 7 });
-  const s = { ...data };
-  s.looksDone = await require('../ledger/reconcile.ts').proposals().catch(() => []);
-  s.needsYou = await require('../proposals').pending().catch(() => []);
-  await require('../dashboard/cards.ts').enrich(s).catch(() => {});
-  s.blocks = await require('../commitments/blocks.ts').forBoard().catch(() => []);
-  s.lanes = await repository.cardLanes.forCards((s.commitments || []).map((c: Json) => c.id)).catch(() => []);
-  const board = require('../dashboard/board.ts').build(s);
+  const board = await require('../commitments/lanes.ts').boardNow({ fresh: true });
   const closed = (await require('../commitments.ts').recentlyClosed().catch(() => null))?.length ?? null;
   const ids = board.onMe.filter((c: Json) => !c.standalone).map((c: Json) => Number(c.id)).filter(Number.isFinite);
   const extras = new Map();
@@ -776,8 +771,8 @@ async function handle(name: string, args: Json = {}) {
     case 'card_move': {
       const card = parseCardId(args.card);
       if (card.proposal) throw new Error(`p${card.proposal} is an offer, not a card`);
-      const r = await require('../commitments/lanes.ts').move(card.commitment, { lane: args.column, waiting_on: args.waiting_on, follow_up: args.follow_up, need: args.need, reason: args.reason }, { actor: 'chat' });
-      return { card: r.id, column: r.lane, title: r.title, was: r.was, waiting_on: r.waiting_on, follow_up: r.follow_up_at, need: r.need, line: r.line };
+      const r = await require('../commitments/lanes.ts').move(card.commitment, { lane: args.column, waiting_on: args.waiting_on, follow_up: args.follow_up, need: args.need, by: args.by, reason: args.reason }, { actor: 'chat' });
+      return { card: r.id, column: r.lane, title: r.title, was: r.was, waiting_on: r.waiting_on, follow_up: r.follow_up_at, need: r.need, waits_on: r.blocked_by, line: r.line };
     }
     // Agent settings (BUILD-ENRICHMENT B): the Agents page's reads and writes, through src/agentSettings.ts.
     case 'profile_list': {

@@ -10,9 +10,12 @@
 //   JarvisKanban.matches(card, filter)
 //   JarvisKanban.draggable(cardEl, handleEl, id)  drag a card by its title row (desktop)
 //   JarvisKanban.dropZone(colEl, key, onDrop)       a column that takes a dropped card
-//   JarvisKanban.ask(lane, card)  the question a move into a Blocked column asks, as a dialog:
-//                                 waiting → who or what (required) and an optional follow-up date;
-//                                 on_me → what is needed (optional). Resolves to the move's body, or null.
+//   JarvisKanban.ask(lane, card, cards)  the question a move into a Blocked column asks, as a dialog:
+//                                 blocked → which card(s) it waits on (required: pick from `cards`, the
+//                                 board's, or type ids); waiting → who or what (required) and an optional
+//                                 follow-up date; on_me → what is needed (optional). Resolves to the move's
+//                                 body, or null.
+//   JarvisKanban.blockerIds(text, picked)  pure: the ids typed ("12, #15") and picked, once each.
 //   JarvisKanban.moveMenu(card, onPick)  the non-drag way: a Move button and its menu of columns
 //                                 (and "Let Jarvis place it" for a card placed by hand). Phones and keyboards.
 //
@@ -20,9 +23,9 @@
 
 (function () {
   const COLUMNS = [
-    { key: 'inbox', title: 'Backlog', hint: 'Captured, not ready yet, or for later. New cards land here unless the system knows more.' },
-    { key: 'next', title: 'Next', hint: 'Ready to work on: due within two days, a session prepared to start, just unblocked, or put here by you.' },
+    { key: 'inbox', title: 'Backlog', hint: 'Not started. The ones ready to work on (due within two days, a session prepared to start, just unblocked) are at the top.' },
     { key: 'doing', title: 'In progress', hint: 'A Build run or a Run session works on it, or you said you are.' },
+    { key: 'blocked', title: 'Blocked', hint: 'Waits on other cards: another task (waiting on you, on others, or an agent\'s work) has to be done first. It goes back to Backlog by itself when they are all closed.' },
     { key: 'on_me', title: 'Blocked — on me', hint: 'Needs you: a Build run asks or waits, a question, "looks done — confirm?", a step only you can do, a finished run to review.' },
     { key: 'waiting', title: 'Blocked — waiting on others', hint: 'Waiting on another person or organisation: who, since when, and when to follow up.' },
     { key: 'done', title: 'Done', hint: 'Closed in the last three days. Drop a card here to close it; move it out to reopen it.' },
@@ -39,17 +42,26 @@
     const words = norm(filter.q).split(/\s+/).filter(Boolean);
     if (!words.length) return true;
     const hay = norm([c.summary, c.standalone ? c.asks?.[0]?.title : null, `#${c.id}`, c.who, project, c.placement?.waiting_on, c.lane_why,
-      ...(c.blockers || []).map((b) => b.who)].filter(Boolean).join(' '));
+      ...(c.blockers || []).map((b) => b.who), ...(c.waits_on || []).map((w) => w.summary)].filter(Boolean).join(' '));
     return words.every((w) => hay.includes(w));
   }
 
-  /** Pure. Cards per column, in order. Waiting: past the follow-up date first, then longest waiting. */
+  const dueAt = (c) => { const n = Date.parse(c.due_at || ''); return Number.isFinite(n) ? n : Infinity; };
+
+  /**
+   * Pure. Cards per column, in order. Backlog: the ready ones first (soonest due first), the rest in the
+   * board's order. Waiting: past the follow-up date first, then longest waiting. A card from the old Next
+   * column is in Backlog.
+   */
   function group(cards, closed = [], filter = {}) {
     const by = Object.fromEntries(COLUMNS.map((c) => [c.key, []]));
     for (const c of cards || []) {
       if (!matches(c, filter)) continue;
       (by[c.lane] || by.inbox).push(c);
     }
+    by.inbox = by.inbox.map((c, i) => ({ c, i }))
+      .sort((a, b) => Number(Boolean(b.c.lane_ready)) - Number(Boolean(a.c.lane_ready)) || (a.c.lane_ready && b.c.lane_ready ? dueAt(a.c) - dueAt(b.c) : 0) || a.i - b.i)
+      .map((x) => x.c);
     by.waiting.sort((a, b) => Number(Boolean(b.wait?.follow_up_due)) - Number(Boolean(a.wait?.follow_up_due)) || (b.wait?.days ?? -1) - (a.wait?.days ?? -1));
     by.done = (closed || []).filter((c) => matches(c, filter)).map((c) => ({ ...c, lane: 'done', closed: true }));
     return COLUMNS.map((col) => ({ ...col, cards: by[col.key] }));
@@ -111,7 +123,73 @@
   }
 
   // ---- what a move into a Blocked column asks ----------------------------------------------
-  function ask(lane, card) {
+  /** Pure. Card ids typed ("12, #15 18") and picked (["12"]), positive integers, once each, in order. */
+  function blockerIds(text, picked = []) {
+    const out = [];
+    for (const p of [...String(text || '').split(/[\s,;]+/), ...picked]) {
+      const n = Number(String(p || '').trim().replace(/^#/, ''));
+      if (Number.isInteger(n) && n > 0 && !out.includes(n)) out.push(n);
+    }
+    return out;
+  }
+
+  function askBlocked(card, cards) {
+    return new Promise((resolve) => {
+      const was = String(card.placement?.blocked_by || '');
+      const ids = el('input', { type: 'text', maxlength: '200', placeholder: '12, 15', autocomplete: 'off', inputmode: 'numeric' });
+      const others = (cards || []).filter((c) => !c.standalone && !c.closed && String(c.id) !== String(card.id));
+      const pick = el('select', { multiple: true, size: String(Math.min(8, Math.max(3, others.length))), 'aria-label': 'Cards it waits on' },
+        ...others.map((c) => {
+          const o = el('option', { value: String(c.id) }, `#${c.id} ${String(c.summary || '').slice(0, 90)}${c.lane && c.lane !== 'inbox' ? ` (${TITLE[c.lane] || c.lane})` : ''}`);
+          if (blockerIds(was).includes(Number(c.id))) o.selected = true;
+          return o;
+        }));
+      // Typed ids: the ones not in the list (a card off the board).
+      ids.value = blockerIds(was).filter((n) => !others.some((c) => String(c.id) === String(n))).join(', ');
+      const reason = el('input', { type: 'text', maxlength: '200', placeholder: 'why (optional)', autocomplete: 'off' });
+      const err = el('div', { class: 'kb-err', role: 'alert', hidden: true });
+      const go = el('button', { type: 'submit', class: 'primary' }, 'Move');
+      const cancel = el('button', { type: 'button' }, 'Cancel');
+      const field = (label, input, hint) => el('label', { class: 'kb-field' }, el('span', {}, label), input, hint ? el('span', { class: 'kb-hint' }, hint) : null);
+      const form = el('form', { method: 'dialog', class: 'kb-ask' },
+        el('h3', {}, `Move to ${TITLE.blocked}`),
+        el('div', { class: 'kb-hint' }, `#${card.id} · ${card.summary || ''}`),
+        others.length ? field('Waits on (pick one or more)', pick, 'Ctrl or Cmd to pick several.') : null,
+        field(others.length ? 'Or card ids' : 'Waits on card ids', ids, 'When every one of them is done or dismissed, this card goes back to Backlog by itself.'),
+        field('Why (optional)', reason),
+        err,
+        el('div', { class: 'actions' }, go, cancel));
+      const dlg = el('dialog', { class: 'kb-dialog', 'aria-label': `Move to ${TITLE.blocked}` }, form);
+      let done = false;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        dlg.close();
+        dlg.remove();
+        resolve(v);
+      };
+      cancel.addEventListener('click', () => finish(null));
+      dlg.addEventListener('cancel', () => finish(null));
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const by = blockerIds(ids.value, [...pick.selectedOptions].map((o) => o.value));
+        const self = by.includes(Number(card.id));
+        if (!by.length || self) {
+          err.textContent = self ? 'A card cannot wait on itself.' : 'Which card does it wait on? Pick one or type its id.';
+          err.hidden = false;
+          (others.length ? pick : ids).focus();
+          return;
+        }
+        finish({ lane: 'blocked', by, reason: reason.value.trim() || null });
+      });
+      document.body.append(dlg);
+      dlg.showModal();
+      (others.length ? pick : ids).focus();
+    });
+  }
+
+  function ask(lane, card, cards = []) {
+    if (lane === 'blocked') return askBlocked(card, cards);
     if (lane !== 'waiting' && lane !== 'on_me') return Promise.resolve({ lane });
     return new Promise((resolve) => {
       const p = card.placement || {};
@@ -205,7 +283,7 @@
     return wrap;
   }
 
-  const api = { COLUMNS, TITLE, matches, group, draggable, dropZone, ask, moveMenu, isOpen: () => Boolean(openMenu) || (typeof document !== 'undefined' && Boolean(document.querySelector('dialog.kb-dialog[open]'))) };
+  const api = { COLUMNS, TITLE, matches, group, blockerIds, draggable, dropZone, ask, moveMenu, isOpen: () => Boolean(openMenu) || (typeof document !== 'undefined' && Boolean(document.querySelector('dialog.kb-dialog[open]'))) };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.JarvisKanban = api;
 })();

@@ -31,14 +31,17 @@ const HELP = `
                                          clears one, no flags shows them; a profile is from pa profile list.
                                          --second-opinion: research/report cards only: Do also runs the task on that other
                                          read-only profile and fuses the two reports into one (refused for coding tasks)
-    pa card move <id> <column> [--waiting-on "<who>"] [--follow-up <when>] [--need "<what>"] [--reason "…"]
-                                         put a card in a Plan kanban column: inbox, next, doing, on-me, waiting,
-                                         done (closes it) or auto (the system places it again). waiting needs
-                                         --waiting-on (another person or organisation); --follow-up: friday, 3d,
-                                         2026-12-10. Your move holds until something newer happens to the card
-                                         (a Build run starts, asks or ends, a question arrives, a blocker is judged)
-    pa card block <id> --on-me ["<what is needed>"] | --waiting "<who>" [--follow-up <when>]
-                                         the same as move to on-me / waiting
+    pa card move <id> <column> [--by 12,15] [--waiting-on "<who>"] [--follow-up <when>] [--need "<what>"] [--reason "…"]
+                                         put a card in a Plan kanban column: backlog (also inbox, next, todo),
+                                         doing, blocked, on-me, waiting, done (closes it) or auto (the system
+                                         places it again). blocked needs --by: the cards it waits on; when every
+                                         one is done or dismissed it goes back to Backlog by itself (a ledger row
+                                         says so). waiting needs --waiting-on (another person or organisation);
+                                         --follow-up: friday, 3d, 2026-12-10. Your move holds until something
+                                         newer happens to the card (a Build run starts, asks or ends, a question
+                                         arrives, a blocker is judged)
+    pa card block <id> --by 12,15 | --on-me ["<what is needed>"] | --waiting "<who>" [--follow-up <when>]
+                                         the same as move to blocked / on-me / waiting
     pa card unblock <id>                 the same as move auto: the system places it again
     pa cardplan list|show <id>        the card changes waiting for your yes (one set, approved once; dashboard: Proposed card changes)
     pa cardplan apply <id> [--skip 1,3]  run the plan's changes in order (as you); --skip leaves those item numbers out
@@ -109,33 +112,42 @@ function settingsPatch(flags: any): { patch: Json } | { error: string } {
   return { patch };
 }
 
-const MOVE_USAGE = 'usage: pa card move <id> inbox|next|doing|on-me|waiting|done|auto [--waiting-on "<who>"] [--follow-up <when>] [--need "<what>"] [--reason "…"]\n       pa card block <id> --on-me ["<what is needed>"] | --waiting "<who>" [--follow-up <when>]\n       pa card unblock <id>';
+const MOVE_USAGE = 'usage: pa card move <id> backlog|doing|blocked|on-me|waiting|done|auto [--by 12,15] [--waiting-on "<who>"] [--follow-up <when>] [--need "<what>"] [--reason "…"]\n       pa card block <id> --by 12,15 | --on-me ["<what is needed>"] | --waiting "<who>" [--follow-up <when>]\n       pa card unblock <id>';
 
 /**
  * Pure. `pa card move|block|unblock <id> …` → lanes.move's input, or an error string.
- * block: `--on-me` (its value, if any, is what is needed) or `--waiting "<who>"`; unblock: back to automatic.
+ * block: `--by 12,15` (the cards it waits on), `--on-me` (its value, if any, is what is needed) or
+ * `--waiting "<who>"`; unblock: back to automatic.
  */
 function moveOptions(sub: string, args: any[], flags: any): { id: number; input: Json } | { error: string } {
   const id = Number(args[1]);
   if (!Number.isInteger(id) || id < 1) return { error: MOVE_USAGE };
   const str = (name: string) => (typeof flags[name] === 'string' ? flags[name] : undefined);
-  for (const name of ['waiting-on', 'waiting', 'follow-up', 'need', 'reason']) {
+  for (const name of ['waiting-on', 'waiting', 'follow-up', 'need', 'reason', 'by']) {
     if (flags[name] === true) return { error: `--${name} needs a value. ${MOVE_USAGE}` };
   }
+  // --by 12 arrives as a number from some parsers; --by 12,15 as text.
+  const by = flags.by === undefined || flags.by === false ? undefined : String(flags.by);
   const input: Json = { reason: str('reason'), follow_up: str('follow-up') };
   if (sub === 'unblock') input.lane = 'auto';
   else if (sub === 'block') {
     const onMe = flags['on-me'] !== undefined && flags['on-me'] !== false;
     const waiting = str('waiting') ?? str('waiting-on');
-    if (onMe === Boolean(waiting)) return { error: `give --on-me or --waiting "<who>". ${MOVE_USAGE}` };
-    input.lane = onMe ? 'on_me' : 'waiting';
-    if (onMe) input.need = typeof flags['on-me'] === 'string' ? flags['on-me'] : str('need');
-    else input.waiting_on = waiting;
+    if ([onMe, Boolean(waiting), by !== undefined].filter(Boolean).length !== 1) return { error: `give one of --by <card ids>, --on-me or --waiting "<who>". ${MOVE_USAGE}` };
+    if (by !== undefined) {
+      input.lane = 'blocked';
+      input.by = by;
+    } else {
+      input.lane = onMe ? 'on_me' : 'waiting';
+      if (onMe) input.need = typeof flags['on-me'] === 'string' ? flags['on-me'] : str('need');
+      else input.waiting_on = waiting;
+    }
   } else {
     if (!args[2]) return { error: MOVE_USAGE };
     input.lane = String(args[2]);
     input.waiting_on = str('waiting-on') ?? str('waiting');
     input.need = str('need');
+    if (by !== undefined) input.by = by;
   }
   return { id, input };
 }

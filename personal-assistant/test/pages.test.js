@@ -322,6 +322,50 @@ assert.deepStrictEqual(core.validate(sample()), []);
   assert.deepStrictEqual([r.progress.done, r.progress.total], [2, 6], 'statuses do not change the progress math');
 }
 
+// ------------------------------------- status from the card's kanban column ----
+{
+  // No flag on the page: the card's column on Plan (src/commitments/lanes.ts ofCards) decides.
+  assert.strictEqual(core.taskStatus('todo', {}, { lane: 'doing' }), 'doing');
+  assert.strictEqual(core.taskStatus('todo', {}, { lane: 'blocked' }), 'blocked');
+  assert.strictEqual(core.taskStatus('todo', {}, { lane: 'on_me' }), 'blocked');
+  assert.strictEqual(core.taskStatus('todo', {}, { lane: 'waiting' }), 'blocked');
+  assert.strictEqual(core.taskStatus('todo', {}, { lane: 'inbox' }), 'todo');
+  // A flag wins; a closed card is closed whatever its column.
+  assert.strictEqual(core.taskStatus('todo', { next: true }, { lane: 'blocked' }), 'next');
+  assert.strictEqual(core.taskStatus('todo', { blockedOn: 'legal' }, { lane: 'doing' }), 'blocked');
+  assert.strictEqual(core.taskStatus('done', {}, { lane: 'blocked' }), 'done');
+
+  const page = sample({
+    tasks: [
+      { card: 1, group: 'G' }, // Blocked on card 2
+      { card: 2, group: 'G' }, // In progress
+      { card: 3, group: 'G' }, // on me
+      { card: 4, group: 'G' }, // waiting on others
+      { card: 5, group: 'G' }, // Backlog
+      { card: 6, group: 'G', blockedOn: 'the page says' }, // flag wins over the column
+    ],
+  });
+  const cards = [1, 2, 3, 4, 5, 6].map((id) => ({ id, status: 'open', summary: `task ${id}` }));
+  const lanes = new Map([
+    [1, { lane: 'blocked', waits_on: [{ id: 2, summary: 'task 2', status: 'open' }, { id: 99, summary: null, status: null }] }],
+    [2, { lane: 'doing' }],
+    [3, { lane: 'on_me', need: 'a decision' }],
+    [4, { lane: 'waiting', waiting_on: 'ACME' }],
+    [5, { lane: 'inbox' }],
+    [6, { lane: 'doing' }],
+  ]);
+  const r = core.resolve(page, cards, { lanes });
+  assert.deepStrictEqual(r.tasks.map((t) => t.status), ['blocked', 'doing', 'blocked', 'blocked', 'todo', 'blocked']);
+  assert.deepStrictEqual(r.tasks[0].waitsOn, [{ card: 2, title: 'task 2', status: 'open' }, { card: 99, title: null, status: null }]);
+  assert.deepStrictEqual([r.tasks[2].blockedWhy, r.tasks[3].blockedWhy, r.tasks[5].blockedWhy, r.tasks[5].waitsOn], ['needs you: a decision', 'waiting on ACME', null, []]);
+  assert.deepStrictEqual(r.tasks.map((t) => t.lane), ['blocked', 'doing', 'on_me', 'waiting', 'inbox', 'doing']);
+  assert.strictEqual(r.progress.blocked, 4);
+  // The page shows the board's words.
+  const client = fs.readFileSync(path.join(__dirname, '..', 'src', 'dashboard', 'page.client.js'), 'utf8');
+  assert.match(client, /doing: 'In progress', next: 'Next', blocked: 'Blocked', todo: 'Backlog'/);
+  assert.match(client, /'waits on '/);
+}
+
 // ------------------------------------------------- links from the card text ----
 {
   assert.strictEqual(core.linkLabel('https://github.com/acme/widget/pull/211'), 'PR #211');

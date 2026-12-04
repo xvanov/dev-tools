@@ -313,11 +313,18 @@ a header with its title and count, and every open card in exactly one (`src/comm
 the column, `src/dashboard/board.ts` builds the cards, `kanban.client.js` draws the board; tested in
 `test/lanes.test.js`, `test/board.test.js` and `test/kanban.test.js`):
 
-- **Backlog** (key `inbox`) — captured, not ready yet, or for later: where a card lands unless the system knows more.
-- **Next** — ready to work on: due within two days, a session prepared to start (*ready to start*,
-  **Start it** / **Don't start**), or a blocker just delivered.
+- **Backlog** (key `inbox`) — not started: where a card lands unless the system knows more. The ones
+  ready to work on float to the top, soonest due first: due within two days, a session prepared to start
+  (*ready to start*, **Start it** / **Don't start**), or a blocker just delivered. (This used to be two
+  columns, Inbox and Next; the words `next`, `ready` and `todo` still mean Backlog.)
 - **In progress** — a Build run works on it (or the Loop is checking what it reported), or a Run session
   (an agent session you opened in termhub) does.
+- **Blocked** — it waits on other cards: something has to be done first (a task waiting on you or on
+  others, another agent's work, something in the backlog). You put it here and say which cards; it shows
+  *Waits on #12 <title>* with a link to each. When every one of them is done or dismissed, the card goes
+  back to Backlog by itself (top of the column, *unblocked: #12 done*) and the card's ledger says why. A
+  card cannot wait on itself, on a closed card, or in a loop (#12 on #15 on #12); waiting on a card that
+  is itself Blocked is fine.
 - **Blocked — on me** — it needs you: a Build run asks you or is blocked on you (`pa run blocked`), a question for you
   (**Skip** leaves it unanswered), *looks done — confirm?* (the reconciler's not-quite-sure close, with
   the quote, **Confirm done** and **Keep open**), a setup step only you can do, a run that finished
@@ -329,18 +336,22 @@ the column, `src/dashboard/board.ts` builds the cards, `kanban.client.js` draws 
   and **Reopen**; the newest eight show, the rest behind **Show N more**.
 
 **Moving cards.** Drag a card by its title to another column, or use its **Move** button (phones,
-keyboards). Moving into **Waiting on others** asks who or what it waits on (required: someone other than
+keyboards). Moving into **Blocked** asks which card(s) it waits on (pick them from the board's cards, or
+type ids). Moving into **Waiting on others** asks who or what it waits on (required: someone other than
 you) and, optionally, when to follow up (friday, 3d, 2026-12-10, or the date picker); moving into
 **Blocked — on me** asks, optionally, what is needed from you. Moving into **Done** closes the card;
 moving it out reopens it. A move is stored per card (table `card_lane`) and recorded in the card's ledger
 (`pa ledger <id>`), like an edit. **Automatic vs by hand:** the system places every card from what it
 knows; a card you moved stays where you put it until something *newer* than your move says another
 column — a Build run starts, asks or ends, a question or a looks-done arrives, a blocker is judged — and
-then the card says it was moved back and why. The guesses (Next for a due date, Backlog) never override you.
+then the card says it was moved back and why. The guesses (ready for a due date, Backlog) never override you.
 **Let Jarvis place it** in the Move menu drops your placement. The same from a terminal:
-`pa card move <id> inbox|next|doing|on-me|waiting|done|auto [--waiting-on "<who>"] [--follow-up <when>]
-[--need "<what>"]`, `pa card block <id> --on-me ["<what>"] | --waiting "<who>" [--follow-up <when>]`,
-`pa card unblock <id>`; and the chat's `card_move` (its `board` read shows each card's column).
+`pa card move <id> backlog|doing|blocked|on-me|waiting|done|auto [--by 12,15] [--waiting-on "<who>"]
+[--follow-up <when>] [--need "<what>"] [--reason "…"]` (blocked needs `--by`, the card ids it waits on),
+`pa card block <id> --by 12,15 | --on-me ["<what>"] | --waiting "<who>" [--follow-up <when>]`,
+`pa card unblock <id>`; and the chat's `card_move` (`{column: "blocked", by: [12, 15]}`; its `board` read
+shows each card's column and, for Blocked, `waits_on`). The worker's `unblock` pass (every 5 minutes)
+releases any Blocked card a close did not.
 Above the board: **Search cards** (title, id, who, project, who it waits on) and a project picker filter
 every column, and the **+ task** box adds one. A card on the board shows its title, id, source,
 project, due date and age, why it is in its column, its Build run's line, any Run session, what needs an
@@ -1034,7 +1045,7 @@ permission prompt (D33; every call is in the audit log), or puts it on a card (`
 without a prompt: `board` (today's to-dos grouped todo / blocked / unblocked / looks done, each with its Plan kanban column, with ids,
 who, due, repo, blockers, live run), `card <id>` (one card's full context: source excerpt, links,
 blockers, runs, offers), `sessions` (termhub), `build_runs` and `build_run <run>`. Routine actions run
-without a prompt too (D33: prompts for them blocked work), each call audited (`pa audit tail`): `build_start`, `build_reply`, `build_send`, `build_stop`, `build_set_idle`, `build_session_match` (which Plan card a Run session works on), `session_start`, `card_build_settings` (a card's profile, model, effort and caps for its next run), `card_move` (put a card in a Plan kanban column: inbox, next, doing, on_me, waiting with who it waits on, done, or auto), `card_edit` (change a
+without a prompt too (D33: prompts for them blocked work), each call audited (`pa audit tail`): `build_start`, `build_reply`, `build_send`, `build_stop`, `build_set_idle`, `build_session_match` (which Plan card a Run session works on), `session_start`, `card_build_settings` (a card's profile, model, effort and caps for its next run), `card_move` (put a card in a Plan kanban column: inbox (Backlog; next means the same), doing, blocked with `by` (the card ids it waits on), on_me, waiting with who it waits on, done, or auto), `card_edit` (change a
 card's title, details, due date, project or add a note in place, instead of dismissing and recreating it),
 `card_plan_propose` (no prompt: stores a whole set of card changes, close / edit / create, for you to untick and approve
 once on the dashboard) with `card_plan_apply` (one call for the set), `profile_set` and `agent_settings_set`.
@@ -1129,10 +1140,13 @@ card that does not exist leave the total (shown struck through), an open card th
 into another follows that card, and a card
 with a live build run or `doing: true` is "working on".
 
-Each task shows one **status** badge: Done or Dropped from its card; an open card is Doing (a live
-build run or `doing: true`), else Blocked (`blockedOn` set), else Next (`next: true`), else To do.
-Inside a group the rows sort by status (Doing, Next, Blocked, To do, Done, Dropped), author order
-within one. `owner` (who is responsible) shows on the row. A task's **links** are its `links`, then
+Each task shows one **status** badge, in the board's words: Done or Dropped from its card; an open card
+is In progress (a live build run or `doing: true`), else Blocked (`blockedOn` set), else Next
+(`next: true`). With none of those flags it follows the card's Plan column: In progress is In progress;
+Blocked, Blocked — on me and Blocked — waiting on others are Blocked, with *waits on #12 <title>* (a link
+when that card is on the page), what is needed from you, or who it waits on; Backlog is Backlog. A flag
+on the page always wins. Inside a group the rows sort by status (In progress, Next, Blocked, Backlog,
+Done, Dropped), author order within one. `owner` (who is responsible) shows on the row. A task's **links** are its `links`, then
 every http(s) URL in its card's title and details (where `pa card edit --note` appends), each URL
 once, labelled "PR #211", "Issue #210", "owner/repo", "Page" (a claude.ai artifact) or the host: note a
 PR on the card and it is on the page at the next pass, no page edit. Page-level `links` and

@@ -95,6 +95,8 @@ async function state() {
   out.blocks = await require('../commitments/blocks.ts').forBoard().catch(() => []);
   // Where you put cards on Plan's kanban by hand (card_lane, src/commitments/lanes.ts).
   out.lanes = await repo.cardLanes.forCards((out.commitments || []).map((c: Row) => c.id)).catch(() => []);
+  // The cards a card in Blocked waits on: their titles and whether they are closed yet.
+  out.blockerCards = await require('../commitments/lanes.ts').blockerCards(out.lanes).catch(() => undefined);
   // The Today board's columns, one card per commitment (dashboard/board.js), each with its kanban column.
   out.board = require('./board.ts').build(out);
   // Inputs the page no longer draws: a note from your own work reaches it only
@@ -484,7 +486,7 @@ const ROUTES: Route[] = [
       }),
   },
   // A card moved on Plan's kanban (drag, or its Move menu): src/commitments/lanes.ts move.
-  // {lane: inbox|next|doing|on_me|waiting|done|auto, waiting_on?, follow_up?, need?}
+  // {lane: inbox|doing|blocked|on_me|waiting|done|auto (next = inbox), by? (blocked: card ids), waiting_on?, follow_up?, need?}
   {
     method: 'POST',
     path: /^\/api\/commitments\/(\d+)\/lane$/,
@@ -492,7 +494,7 @@ const ROUTES: Route[] = [
       const body = await c.body();
       try {
         return c.send(c.res, 200, await require('../commitments/lanes.ts').move(Number(c.m?.[1]), {
-          lane: body.lane, waiting_on: body.waiting_on, follow_up: body.follow_up, need: body.need, reason: body.reason,
+          lane: body.lane, by: body.by, waiting_on: body.waiting_on, follow_up: body.follow_up, need: body.need, reason: body.reason,
         }));
       } catch (e) {
         const err = e as Error & { status?: number };

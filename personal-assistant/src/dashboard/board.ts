@@ -34,14 +34,17 @@
 // Two cards from the same source item with the same words are one card.
 //
 // Every card on On me also gets its Plan kanban column (`lane`, src/commitments/lanes.ts): automatic,
-// or where you put it (s.lanes), with why. counts.lanes has the column sizes (Done: the page's closed list).
+// or where you put it (s.lanes), with why, and `lane_ready` for a Backlog card ready to work on (the top
+// of the column). A card in Blocked gets `waits_on`: the cards it waits on (s.blockerCards: id, summary,
+// status, and their own column when they are on the board). counts.lanes has the column sizes (Done:
+// the page's closed list).
 //
 // Strict TypeScript (plan 4.1): erasable syntax, CommonJS (docs/native/JARVISD.md).
 
 type Row = import('../repo/types.ts').Row;
 
 /** The dashboard state build() reads (server.js's /api/state). */
-type State = { commitments?: Row[]; selfNotes?: { items?: Row[] }[]; needsYou?: Row[]; looksDone?: Row[]; blocks?: Row[]; lanes?: Row[] };
+type State = { commitments?: Row[]; selfNotes?: { items?: Row[] }[]; needsYou?: Row[]; looksDone?: Row[]; blocks?: Row[]; lanes?: Row[]; blockerCards?: Row[] };
 /** A board card: a commitment row plus what the board hangs on it. */
 type Card = Row & {
   asks: Row[];
@@ -64,6 +67,8 @@ type Card = Row & {
   lane_by?: string;
   lane_why?: string;
   lane_overridden?: string | null;
+  lane_ready?: boolean;
+  waits_on?: Row[];
   placement?: Row | null;
   wait?: Row;
 };
@@ -253,6 +258,19 @@ function build(s: State, { now = Date.now() }: { now?: Date | string | number } 
   const L = require('../commitments/lanes.ts');
   const placed = new Map((s.lanes || []).map((r) => [String(r.commitment_id), r]));
   const lanes: Record<string, number> = Object.fromEntries(L.LANES.map((k: string) => [k, 0]));
+  const blockerRow = new Map((s.blockerCards || []).map((r) => [Number(r.id), r]));
+  const onBoard = new Map(onMe.map((c) => [String(c.id), c]));
+  for (const c of onMe) {
+    const manual = c.standalone ? null : placed.get(String(c.id)) || null;
+    const by: number[] = L.blockedBy(manual);
+    if (by.length) {
+      c.waits_on = by.map((id) => {
+        const r = blockerRow.get(id);
+        // Not found among the fetched blockers: gone (deleted). Not fetched at all: unknown, not closed.
+        return r ? { id, summary: r.summary, status: r.status } : { id, summary: null, status: null, ...(Array.isArray(s.blockerCards) ? { missing: true } : {}) };
+      });
+    }
+  }
   for (const c of onMe) {
     const manual = c.standalone ? null : placed.get(String(c.id)) || null;
     const p = c.standalone ? { lane: 'on_me', by: 'auto', why: 'a question for you', manual: null, overridden: null } : L.place(c, manual, { now });
@@ -260,10 +278,13 @@ function build(s: State, { now = Date.now() }: { now?: Date | string | number } 
     c.lane_by = p.by;
     c.lane_why = p.why;
     c.lane_overridden = p.overridden;
+    if (p.ready) c.lane_ready = true;
     c.placement = p.by === 'you' ? manual : null;
     if (p.lane === 'waiting') c.wait = L.waitInfo(c, c.placement, { now });
     lanes[p.lane] = (lanes[p.lane] || 0) + 1;
   }
+  // A blocker that is on the board says its column ("#12 is itself Blocked").
+  for (const c of onMe) for (const w of c.waits_on || []) { const b = onBoard.get(String(w.id)); if (b?.lane) w.lane = b.lane; }
 
   const todo = onMe.filter((c) => c.group === 'todo').length;
   const blocked = onMe.filter((c) => c.group === 'blocked').length;

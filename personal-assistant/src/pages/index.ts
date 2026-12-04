@@ -78,11 +78,11 @@ function slugs(): string[] {
   return fs.readdirSync(dir()).filter((f: string) => f.endsWith('.json')).map((f: string) => f.slice(0, -5)).filter((s: string) => core.SLUG.test(s)).sort();
 }
 
-/** The cards a page names, and which of them have a live build run. */
-async function cardsFor(page: Row): Promise<{ cards: Row[]; running: number[] }> {
+/** The cards a page names, which of them have a live build run, and each one's Plan kanban column. */
+async function cardsFor(page: Row): Promise<{ cards: Row[]; running: number[]; lanes: Map<number, Row> }> {
   const repo = require('../repo');
   const ids = (page.tasks || []).map((t: Row) => Number(t.card)).filter((n: number) => Number.isInteger(n) && n > 0);
-  if (!ids.length) return { cards: [], running: [] };
+  if (!ids.length) return { cards: [], running: [], lanes: new Map() };
   const cards = await repo.commitments.forPage(ids);
   // the cards they were folded into, a few hops deep, so a folded task follows its survivor
   for (let hops = 0; hops < 4; hops++) {
@@ -100,12 +100,20 @@ async function cardsFor(page: Row): Promise<{ cards: Row[]; running: number[] }>
       running = []; // a backend without build runs: "doing" comes from the page alone
     }
   }
-  return { cards, running };
+  // The card's column (src/commitments/lanes.ts): a task with no status flag follows it. A backend or a
+  // board that cannot say leaves the page's flags alone.
+  let lanes = new Map<number, Row>();
+  try {
+    lanes = await require('../commitments/lanes.ts').ofCards(ids);
+  } catch {
+    lanes = new Map();
+  }
+  return { cards, running, lanes };
 }
 
 async function resolved(slug: string, page: Row = read(slug)): Promise<Row> {
-  const { cards, running } = await cardsFor(page);
-  return core.resolve(page, cards, { runningCards: running });
+  const { cards, running, lanes } = await cardsFor(page);
+  return core.resolve(page, cards, { runningCards: running, lanes });
 }
 
 /** Every page with its progress, for the dashboard's list and `pa page list`. */

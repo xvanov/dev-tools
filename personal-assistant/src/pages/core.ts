@@ -10,7 +10,7 @@
 //   resolve(page, cards, opts)        the page with each task's title/status from its card,
 //                                     its links (the page's and every URL in the card's own text),
 //                                     overall and per-group progress, and what is being worked on
-//   taskStatus(state, task)           done | doing | blocked | next | todo | dropped | missing
+//   taskStatus(state, task, lane)     done | doing | blocked | next | todo | dropped | missing
 //   cardLinks(card) / linkLabel(url)  the http(s) URLs in a card's title and details, labelled
 //   snapshotHash(resolved)            what changed, ignoring when it was resolved
 //   exportHtml(resolved, parts)       one self-contained HTML file (no external script or font),
@@ -24,8 +24,13 @@
 //
 // What a task SHOWS is its status: done and dropped come from the card; an open
 // card is doing (a live build run or `doing: true`), else blocked (`blockedOn`),
-// else next (`next: true`), else to do. Inside a group the rows sort by that
-// status (doing, next, blocked, to do, done, dropped), author order within one.
+// else next (`next: true`). With none of those flags it follows the card's
+// column on Plan's kanban (src/commitments/lanes.ts ofCards): In progress is
+// doing; Blocked, Blocked — on me and Blocked — waiting on others are blocked,
+// with what it waits for (`waitsOn`: the cards, or `blockedWhy`: the need or who);
+// Backlog, or no column known, is to do. The labels are the board's words
+// (page.client.js: In progress, Blocked, Backlog). Inside a group the rows sort
+// by that status (doing, next, blocked, to do, done, dropped), author order within one.
 // Its links are the page's `links` for it, then every URL in the card's title
 // and details (a `pa card edit --note` lands there), so noting a PR on a card
 // puts it on the page at the next export with no page edit.
@@ -197,12 +202,30 @@ function taskState(card: Row | undefined, doing: boolean, byId: Map<number, Row>
   return doing ? 'doing' : 'todo';
 }
 
-/** What a task shows, from its card's state and the page's flags. Doing beats blocked beats next. */
-function taskStatus(state: string, t: Row = {}): string {
+/**
+ * What a task shows, from its card's state, the page's flags and (no flag set) the card's kanban column
+ * (`lane`: lanes.laneView's {lane}). Doing beats blocked beats next; a flag beats the column.
+ */
+function taskStatus(state: string, t: Row = {}, lane: Row | null = null): string {
   if (state === 'done' || state === 'dropped' || state === 'missing' || state === 'doing') return state;
   if (t.blockedOn) return 'blocked';
   if (t.next) return 'next';
+  const l = lane?.lane;
+  if (l === 'doing') return 'doing';
+  if (l === 'blocked' || l === 'on_me' || l === 'waiting') return 'blocked';
   return 'todo';
+}
+
+/** What a blocked task waits for, from its card's column, when the page did not say (`blockedOn`). */
+function laneBlock(lane: Row | null): { waitsOn: Row[]; blockedWhy: string | null } {
+  if (!lane) return { waitsOn: [], blockedWhy: null };
+  if (lane.lane === 'blocked') {
+    const ws = (Array.isArray(lane.waits_on) ? lane.waits_on : []).map((w: Row) => ({ card: Number(w.id), title: w.summary ? String(w.summary) : null, status: w.status || null }));
+    return { waitsOn: ws, blockedWhy: ws.length ? null : 'another card' };
+  }
+  if (lane.lane === 'on_me') return { waitsOn: [], blockedWhy: lane.need ? `needs you: ${lane.need}` : 'needs you' };
+  if (lane.lane === 'waiting') return { waitsOn: [], blockedWhy: `waiting on ${lane.waiting_on || 'someone'}` };
+  return { waitsOn: [], blockedWhy: null };
 }
 
 /** The order of rows inside a group. */
@@ -284,26 +307,33 @@ function progressOf(tasks: Row[]) {
 
 /**
  * The page as the renderer draws it. `cards` are rows of
- * repo.commitments.forPage; `runningCards` are card ids with a live build run.
+ * repo.commitments.forPage; `runningCards` are card ids with a live build run;
+ * `lanes`: card id → its kanban column (lanes.ofCards), for tasks the page sets no flag on.
  */
-function resolve(page: Row, cards: Row[], { runningCards = [], now = new Date() }: { runningCards?: Array<number | string>; now?: Date } = {}): Row {
+function resolve(page: Row, cards: Row[], { runningCards = [], lanes = new Map(), now = new Date() }: { runningCards?: Array<number | string>; lanes?: Map<number, Row>; now?: Date } = {}): Row {
   const p = normalize(page);
   const byId = new Map(cards.map((c) => [Number(c.id), c]));
   const running = new Set(runningCards.map(Number));
   const tasks = p.tasks.map((t: Row) => {
     const card = byId.get(Number(t.card));
     const state = taskState(card, Boolean(t.doing) || running.has(Number(t.card)), byId);
+    const lane = lanes.get(Number(t.card)) || null;
+    const status = taskStatus(state, t, lane);
+    const block = status === 'blocked' && !t.blockedOn ? laneBlock(lane) : { waitsOn: [], blockedWhy: null };
     return {
       card: t.card,
       group: t.group || 'Tasks',
       blockedOn: t.blockedOn || null,
+      waitsOn: block.waitsOn,
+      blockedWhy: block.blockedWhy,
+      lane: lane ? lane.lane : null,
       owner: t.owner ? String(t.owner).trim() : null,
       next: Boolean(t.next),
       links: mergeLinks(Array.isArray(t.links) ? t.links : [], cardLinks(card)),
       nodes: t.nodes || [],
       title: card ? String(card.summary || '') : `card #${t.card} not found`,
       state,
-      status: taskStatus(state, t),
+      status,
       counted: state !== 'dropped' && state !== 'missing',
       foldedInto: card && card.superseded_by != null ? Number(card.superseded_by) : null,
       due: card && card.due_at ? new Date(card.due_at).toISOString().slice(0, 10) : null,
@@ -464,4 +494,4 @@ function parsePublishUrl(text: string): string | null {
   return m ? m[0] : null;
 }
 
-module.exports = { VERSION, NODE_STATUSES, EDGE_STATUSES, validate, normalize, resolve, taskState, taskStatus, STATUS_ORDER, urlsIn, linkLabel, cardLinks, mergeLinks, snapshotHash, shortTitle, stripComments, exportHtml, scriptJson, parsePublishUrl, SLUG };
+module.exports = { VERSION, NODE_STATUSES, EDGE_STATUSES, validate, normalize, resolve, taskState, taskStatus, laneBlock, STATUS_ORDER, urlsIn, linkLabel, cardLinks, mergeLinks, snapshotHash, shortTitle, stripComments, exportHtml, scriptJson, parsePublishUrl, SLUG };

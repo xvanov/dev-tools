@@ -53,6 +53,9 @@ async function transition({ commitmentId, to, actor, reason = null, evidenceId =
     // so an event for a change that was rolled back costs nothing.
     if (r.changed && L.CLOSED.has(to)) {
       require('../durable').emit(`closed:${commitmentId}`, { status: to, at: L.iso(now) }).catch(() => {});
+      // A card in Plan's Blocked column that waited on this one goes back to Backlog once all its blockers
+      // are closed (src/commitments/lanes.ts release; the worker's `unblock` pass catches any this misses).
+      Promise.resolve().then(() => require('../commitments/lanes.ts').release(commitmentId)).catch(() => {});
     }
     return r;
   });

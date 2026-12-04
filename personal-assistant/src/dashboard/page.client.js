@@ -181,7 +181,8 @@
   }
   var NODE_STATUS_LABEL = { off: 'switched off' };
 
-  var STATUS_LABEL = { doing: 'Doing', next: 'Next', blocked: 'Blocked', todo: 'To do', done: 'Done', dropped: 'Dropped', missing: 'Missing' };
+  // The board's words (Plan's kanban columns): In progress, Blocked, Backlog, Done.
+  var STATUS_LABEL = { doing: 'In progress', next: 'Next', blocked: 'Blocked', todo: 'Backlog', done: 'Done', dropped: 'Dropped', missing: 'Missing' };
   var OPEN = { doing: 1, next: 1, blocked: 1, todo: 1 };
   /** A task's status; a page resolved before statuses existed has only `state`. */
   function statusOf(t) { return t.status || (t.state === 'todo' && t.blockedOn ? 'blocked' : t.state); }
@@ -494,6 +495,7 @@
         g.tasks.forEach(function (t) {
           var st = statusOf(t);
           var row = el('div', 'task t-' + st);
+          row.id = 'task-' + t.card;
           row.appendChild(el('span', 'chip', STATUS_LABEL[st] || st));
           var tb = el('div', 'tb');
           var th = el('div', 'th');
@@ -509,6 +511,21 @@
           if (t.due) tm.appendChild(el('span', null, 'due ' + t.due));
           if (t.foldedInto) tm.appendChild(el('span', null, 'folded into #' + t.foldedInto));
           if (t.blockedOn && OPEN[st]) tm.appendChild(el('span', 'blk', 'waiting on ' + t.blockedOn));
+          else if (t.waitsOn && t.waitsOn.length && OPEN[st]) {
+            // "waits on #12 <title>": the card it waits on (Plan's Blocked column), a link when it is on this page.
+            var wb = el('span', 'blk', 'waits on ');
+            t.waitsOn.forEach(function (w, i) {
+              if (i) wb.appendChild(document.createTextNode(', '));
+              var label = '#' + w.card + (w.title ? ' ' + w.title : '');
+              var onPage = (page.tasks || []).some(function (x) { return Number(x.card) === Number(w.card); });
+              if (onPage) {
+                var a = el('a', null, label);
+                a.setAttribute('href', '#task-' + w.card);
+                wb.appendChild(a);
+              } else wb.appendChild(document.createTextNode(label));
+            });
+            tm.appendChild(wb);
+          } else if (t.blockedWhy && OPEN[st]) tm.appendChild(el('span', 'blk', t.blockedWhy));
           (t.nodes || []).forEach(function (id) {
             var n = (map.nodes || []).find(function (x) { return x.id === id; });
             var c = el('span', 'nchip', n ? n.label : id);
