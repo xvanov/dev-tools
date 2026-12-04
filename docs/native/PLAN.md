@@ -1939,7 +1939,7 @@ not in the Map is not done, and a new one gets added there first.
     edit --estimate --after`, `card_edit`, the Move menu and a node's Edit), per-project deadline and hours per day (POST
     `/api/plan/cpm/settings`, `pa plan cpm`), card values win over a page's (`cpm.effective`), `pa page cards`, live refresh and
     a critical mark on the kanban.
-  - [ ] **8.7.15 The project's whole schedule in the Critical path view (D46)**: with a project picked, every open card of the
+  - [x] **8.7.15 The project's whole schedule in the Critical path view (D46)** (ba188c8): with a project picked, every open card of the
     project and its done ones in the window (`repo.commitments.projectForSchedule`), not the board's 60-card slice.
 - [ ] **8.6 Every PA dispatch through the factory (D28).**
   - [x] **8.6.1 A read-only `plan` job kind** (6ffea2f): `factory job submit --kind plan`; on
