@@ -1645,7 +1645,7 @@ function drawCpm() {
   const byId = new Map(kbLast.list.map((c) => [Number(c.id), c]));
   for (const t of r.cpm?.tasks || []) if (!t.done && byId.get(t.card)?.lane) t.status = byId.get(t.card).lane;
   const sc = r.scope || {};
-  const scopeLine = sc.kind === 'project' && sc.added ? el('p', { class: 'muted' }, `${r.shown} cards: ${sc.fromBoard} on the board, ${sc.added} more of ${r.settings.project} the board does not hold (it shows the 60 soonest-due open cards and three days of closes); done cards since ${new Date(sc.closedSince).toLocaleDateString([], { day: 'numeric', month: 'short' })}.`) : null;
+  const scopeLine = sc.kind === 'project' && sc.added ? el('p', { class: 'muted' }, `${r.shown} cards: ${sc.fromBoard} on the board, ${sc.added} more of ${r.settings.project} the board does not hold (it shows open cards and three days of closes); done cards since ${new Date(sc.closedSince).toLocaleDateString([], { day: 'numeric', month: 'short' })}.`) : null;
   box.replaceChildren(cpmSettings(r.settings), ...(scopeLine ? [scopeLine] : []), ...(r.shown ? [] : [el('p', { class: 'muted' }, 'No cards match the board\'s search and project filter.')]));
   if (!r.shown) return;
   window.PlanCpm.render(box, { cpm: r.cpm }, kbCpm.state, {

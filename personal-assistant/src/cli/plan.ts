@@ -12,12 +12,12 @@ const { flagBool } = require('./parseArgs.ts');
 const HELP = `
   Plan's critical path (the dashboard's Plan tab: Kanban | Critical path)
     pa plan cpm [--project <name>|-] [--q "words"] [--json]
-                                         the critical path over the cards the board shows (its 60
-                                         soonest-due open cards and the last three days' closes),
+                                         the critical path over the cards the board shows (every
+                                         open card and the last three days' closes),
                                          filtered like the board; --q every word in the title, id, who
                                          or project. --project one project (its settings apply; - is no
-                                         project): then every open card of the project too, whatever the
-                                         board's cap, and its cards done in the project's window
+                                         project): then every open card of the project that is yours
+                                         too, and its cards done in the project's window
     pa plan cpm --project <name> [--deadline 2026-12-11T17:00|--no-deadline] [--hours-per-day 24]
                                          set the project's deadline (local time) and working hours in one
                                          calendar day (default 24, no deadline), then show it

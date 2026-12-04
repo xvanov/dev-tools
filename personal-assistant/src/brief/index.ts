@@ -27,11 +27,14 @@ function recentReviews() {
 
 // `reviews: false` leaves the reviews out: the dashboard's /api/state does
 // not draw them, and on SQLite they cost 120-160 ms of every board refresh.
-async function gather({ horizonDays = 7, reviews: withReviews = true }: { horizonDays?: number; reviews?: boolean } = {}) {
+// `allCards: true` (the board: /api/state and lanes.boardNow) takes every open
+// ask; the brief's text keeps the 60 soonest due (BRIEF_CARDS).
+const BRIEF_CARDS = 60;
+async function gather({ horizonDays = 7, reviews: withReviews = true, allCards = false }: { horizonDays?: number; reviews?: boolean; allCards?: boolean } = {}) {
   // What people ask of me, and notes from my own work, kept apart
   // (src/commitments/selfNotes.js): the second is grouped and expires.
   const { group } = require('../commitments/selfNotes.ts');
-  const commitments = await repo.commitments.openForBrief(false, 60);
+  const commitments = await repo.commitments.openForBrief(false, allCards ? null : BRIEF_CARDS);
   const selfNotes = group(await repo.commitments.openForBrief(true, 200));
 
   // Through the end of tomorrow (local), so "what's on tomorrow?" in the

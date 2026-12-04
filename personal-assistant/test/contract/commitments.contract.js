@@ -82,6 +82,7 @@ module.exports = {
     assert.ok('thread_external_id' in asks[0] && 'occurred_at' in asks[0] && 'project_confidence' in asks[0]);
     assert.deepStrictEqual(ids(mine(await repos.commitments.openForBrief(true, 100))), [note]);
     assert.strictEqual((await repos.commitments.openForBrief(false, 1)).length, 1, 'limited');
+    assert.deepStrictEqual(ids(mine(await repos.commitments.openForBrief(false, null))), [sooner, later, undated], 'null: every one');
   },
 
   'toPlan: open asks of mine with no plan, under a week old, no pending evidence or run': async (t) => {

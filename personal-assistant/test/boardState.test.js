@@ -9,7 +9,8 @@ const assert = require('assert');
 async function main() {
   const repo = require('../src/repo');
   const calls = [];
-  Object.assign(repo.commitments, { openForBrief: async () => [] });
+  const limits = [];
+  Object.assign(repo.commitments, { openForBrief: async (selfNote, limit) => { if (!selfNote) limits.push(limit); return []; } });
   Object.assign(repo.runs, { activeForBrief: async () => [], reviewForBrief: async () => [] });
   Object.assign(repo.sources, {
     calendarToday: async () => [],
@@ -23,7 +24,14 @@ async function main() {
   assert.deepStrictEqual(calls, [], 'the board does not read the reviews');
   assert.strictEqual((await gather({ horizonDays: 7 })).reviews.length, 1, 'pa brief still does');
   const server = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'dashboard', 'server.ts'), 'utf8');
-  assert.match(server, /gather\(\{ horizonDays: 7, reviews: false \}\)/, '/api/state asks without reviews');
+  assert.match(server, /gather\(\{ horizonDays: 7, reviews: false, allCards: true \}\)/, '/api/state asks without reviews, for every open card');
+  // Plan's kanban shows every open card (no 60-card cap, 2026-12-04); the brief's text keeps 60.
+  limits.length = 0;
+  await gather({ horizonDays: 7, reviews: false, allCards: true });
+  await gather({ horizonDays: 7 });
+  assert.deepStrictEqual(limits, [null, 60], 'the board takes every open ask, the brief the 60 soonest due');
+  const lanes = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'commitments', 'lanes.ts'), 'utf8');
+  assert.match(lanes, /gather\(\{ horizonDays: 7, allCards: true \}\)/, 'the chat and pages read the same board');
 
   const b = await require('./contract/_backends').sqlite();
   if (b.skip) return console.log(`boardState.test.js ok (SQLite plan skipped: ${b.skip})`);

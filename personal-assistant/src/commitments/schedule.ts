@@ -10,9 +10,9 @@
 //
 // Which cards (`scope` in the answer):
 //   - no project picked (every project, or "No project"): exactly `ids`, the cards the board shows after its
-//     search and filter (the board holds the 60 soonest-due open cards and the last three days' closes).
+//     search and filter (the board holds every open card and the last three days' closes).
 //   - a project picked: `ids` plus every open card of the project that is the owner's to do (owed by me, not
-//     folded, not a note from his own work: repo projectForSchedule), whatever the board's cap, and the
+//     folded, not a note from his own work: repo projectForSchedule), even one the board filters out, and the
 //     project's cards closed as done inside its window, all filtered by the board's search (`q`, the same
 //     kanban.client.js matches). The window opens a day before the oldest open card of the project was made
 //     (the current push started then), and never more than WINDOW_MAX_DAYS back; with no open card, the last

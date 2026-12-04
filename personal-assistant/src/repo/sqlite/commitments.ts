@@ -121,8 +121,8 @@ function create(db: Db) {
   return {
     // --- for brief/index.js
 
-    /** Open and dispatched commitments for the brief (see src/repo/commitments.js). */
-    async openForBrief(selfNote: unknown, limit: number) {
+    /** Open and dispatched commitments for the brief (see src/repo/commitments.js); limit null = every one. */
+    async openForBrief(selfNote: unknown, limit: number | null) {
       const { SELF_NOTE } = require('../../commitments/selfNotes.ts');
       return db.rows(
         `select c.id, c.summary, c.detail, c.direction, c.due_at, c.status, c.confidence,
@@ -136,7 +136,7 @@ function create(db: Db) {
         where c.status in ('open','dispatched') and c.superseded_by is null
           and ${selfNote ? '' : 'not '}${SELF_NOTE}
         order by c.due_at nulls last, c.extracted_at desc
-        limit ${Number(limit)}`
+        ${limit == null ? '' : `limit ${Number(limit)}`}`
       );
     },
 

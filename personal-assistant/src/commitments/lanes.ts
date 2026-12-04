@@ -421,7 +421,7 @@ async function boardNow({ fresh = false }: { fresh?: boolean } = {}): Promise<Ro
   if (!fresh && boardMemo && Date.now() - boardMemo.at < 15_000) return boardMemo.p;
   const p = (async () => {
     const repo = require('../repo');
-    const s: Row = { ...(await require('../brief').gather({ horizonDays: 7 })) };
+    const s: Row = { ...(await require('../brief').gather({ horizonDays: 7, allCards: true })) };
     s.looksDone = await require('../ledger/reconcile.ts').proposals().catch(() => []);
     s.needsYou = await require('../proposals').pending().catch(() => []);
     await require('../dashboard/cards.ts').enrich(s).catch(() => {});

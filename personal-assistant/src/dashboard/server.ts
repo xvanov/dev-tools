@@ -62,7 +62,8 @@ async function commitmentContext(id: number | string) {
 
 async function state() {
   const { gather } = require('../brief');
-  const data = await gather({ horizonDays: 7, reviews: false });
+  // Every open card: Plan's kanban shows them all (no 60-card cap; the owner's call, 2026-12-04).
+  const data = await gather({ horizonDays: 7, reviews: false, allCards: true });
   const drafts = await repo.drafts.pendingForBoard();
   const health = require('../ingest/health.ts');
   const sources = await health.sources();
