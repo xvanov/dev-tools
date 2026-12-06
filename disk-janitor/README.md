@@ -34,6 +34,7 @@ Stdlib-only Python 3.9+ — nothing to `pip install`.
 | `~/.cache/pip`, `~/.cache/uv` | 14d | Linux |
 | `~/.cache/pypoetry/artifacts`, `~/.cache/pypoetry/cache` (never `virtualenvs`) | 30d | Linux |
 | `~/.cache/thumbnails` | 7d | Linux |
+| `/tmp` (regular files only, never sockets) | 3d | Linux |
 | `~/.local/share/Trash/*` | 30d | Linux |
 
 Tune everything (paths, ages, thresholds) via a JSON config at `~/.disk-janitor/config.json` (or
@@ -109,6 +110,9 @@ is set (the installer attempts this).
   used in the last week. `--max-used-space 60GB` evicts least recently used.
 - **The Linux installer uses `/usr/bin/python3`**, not the first `python3` on
   PATH, which may sit in a project venv that is later deleted.
+- **Only regular files are ever deleted.** Sockets, FIFOs and devices are
+  skipped: a months-old tmux or X11 socket in `/tmp` can still be a live
+  session.
 - **Locked / in-use files are left alone** — per-file `OSError` is swallowed, so
   a running build or mounted image never breaks a sweep.
 - **Idempotent** installers — re-run any time; the task/timer is overwritten.

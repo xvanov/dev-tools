@@ -30,6 +30,7 @@ import argparse
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -102,6 +103,10 @@ DEFAULT_CONFIG = {
         {"path": "~/.cache/pypoetry/artifacts",    "min_age_days": 30, "platforms": ["linux"]},
         {"path": "~/.cache/pypoetry/cache",        "min_age_days": 30, "platforms": ["linux"]},
         {"path": "~/.cache/thumbnails",            "min_age_days": 7,  "platforms": ["linux"]},
+        # Linux only empties /tmp at boot; test suites that leak temp dirs
+        # (communicator: ~1,000 x 9 MB a week) fill it, so keep the window short.
+        # Other users' files fail with EPERM and are left alone.
+        {"path": "/tmp",                           "min_age_days": 3,  "platforms": ["linux"]},
         {"path": "~/.local/share/Trash/files",     "min_age_days": 30, "platforms": ["linux"]},
         {"path": "~/.local/share/Trash/info",      "min_age_days": 30, "platforms": ["linux"]},
     ],
@@ -307,7 +312,9 @@ def clean_by_age(cfg, log, dry_run) -> int:
                 fpath = root_path / fname
                 try:
                     st = fpath.lstat()
-                    if st.st_mtime >= cutoff:
+                    # Regular files only: a tmux / X11 / app socket in /tmp
+                    # can be months old and still be someone's live session.
+                    if not stat.S_ISREG(st.st_mode) or st.st_mtime >= cutoff:
                         continue
                     size = st.st_size
                     if dry_run:
