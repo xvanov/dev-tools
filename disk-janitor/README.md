@@ -1,7 +1,8 @@
 # disk-janitor
 
 Safe, automatic reclamation of **rebuildable** disk space — package-manager
-caches and aged temp/cache files — on a schedule. Windows, Ubuntu and Debian.
+caches, unused Docker images and build cache, and aged temp/cache files — on a
+schedule. Windows, Ubuntu and Debian.
 
 It is deliberately conservative. It will never delete your data:
 
@@ -14,6 +15,8 @@ It is deliberately conservative. It will never delete your data:
 - `--dry-run` reports exactly what would be freed and deletes nothing.
 - Package caches (pip / uv / npm / yarn / pnpm) are purged via each tool's own
   `cache` command, and only if that tool is installed.
+- Docker is pruned with Docker's own commands, only if `docker` is installed,
+  and never touches named volumes or stopped containers (see below).
 
 Stdlib-only Python 3.9+ — nothing to `pip install`.
 
@@ -25,7 +28,11 @@ Stdlib-only Python 3.9+ — nothing to `pip install`.
 | `%LOCALAPPDATA%\Temp`, `%TEMP%` | 7d | Windows |
 | `%LOCALAPPDATA%\CrashDumps` | 3d | Windows |
 | `%LOCALAPPDATA%\NuGet\v3-cache`, `pip\cache` | 14d | Windows |
+| Docker images no container (running or stopped) uses | 7d | all |
+| Docker build cache unused for 7 days, then anything over 60 GB (least recently used first) | 7d / cap | all |
+| Docker anonymous volumes no container uses | n/a | all |
 | `~/.cache/pip`, `~/.cache/uv` | 14d | Linux |
+| `~/.cache/pypoetry/artifacts`, `~/.cache/pypoetry/cache` (never `virtualenvs`) | 30d | Linux |
 | `~/.cache/thumbnails` | 7d | Linux |
 | `~/.local/share/Trash/*` | 30d | Linux |
 
@@ -92,6 +99,16 @@ is set (the installer attempts this).
   on Windows).
 - **Package-cache commands run with `cwd=$HOME`** — the scheduled task starts
   in `System32`, where `pnpm store prune` fails with EPERM.
+- **Named volumes and stopped containers are never pruned.** No `docker volume prune --all` (named
+  volumes hold databases) and no `docker container prune`: a stopped dev
+  database may keep its data in an anonymous volume, and removing the
+  container would let the volume prune delete it. Stopped containers cost
+  megabytes.
+- **The build cache needs a size cap.** Projects that rebuild daily never age
+  out of a 7-day window; on one machine the cache reached 233 GB, every entry
+  used in the last week. `--max-used-space 60GB` evicts least recently used.
+- **The Linux installer uses `/usr/bin/python3`**, not the first `python3` on
+  PATH, which may sit in a project venv that is later deleted.
 - **Locked / in-use files are left alone** — per-file `OSError` is swallowed, so
   a running build or mounted image never breaks a sweep.
 - **Idempotent** installers — re-run any time; the task/timer is overwritten.

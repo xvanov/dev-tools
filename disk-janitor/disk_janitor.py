@@ -2,8 +2,9 @@
 """disk-janitor — safe, automatic reclamation of rebuildable disk space.
 
 Runs on a schedule (Windows Scheduled Task / Linux systemd timer) and frees
-space that is *cheap to rebuild*: package-manager caches and aged files inside
-temp / cache directories. It is deliberately conservative:
+space that is *cheap to rebuild*: package-manager caches, unused Docker
+images / build cache / anonymous volumes, and aged files inside temp / cache
+directories. It is deliberately conservative:
 
   * It only ever deletes **files inside explicitly whitelisted directories**.
   * Every target must resolve to a path under $HOME or the OS temp dir, and must
@@ -60,6 +61,30 @@ DEFAULT_CONFIG = {
         {"name": "pnpm", "check": "pnpm", "argv": ["pnpm", "store", "prune"]},
     ],
 
+    # Docker leftovers, pruned with Docker's own commands (same shape as
+    # package_caches; `timeout` is seconds). Only things Docker can rebuild or
+    # re-pull, and only once unused for `until`:
+    #   * images no container (running or stopped) uses — incl. old tagged deploy builds; the 7-day
+    #     window keeps recent ones for rollback,
+    #   * build cache unused for 7 days, and any beyond a 60 GB cap,
+    #   * anonymous unused volumes. Named volumes (database data) are never
+    #     touched: no `--all`, and Docker >= 23 prunes anonymous ones only.
+    # Stopped containers are deliberately NOT pruned: a stopped dev database
+    # may keep its data in an anonymous volume, which the volume prune would
+    # then delete. They cost megabytes; their data does not come back.
+    "docker_prunes": [
+        {"name": "docker images", "check": "docker", "timeout": 1800,
+         "argv": ["docker", "image", "prune", "-a", "-f", "--filter", "until=168h"]},
+        {"name": "docker build cache", "check": "docker", "timeout": 1800,
+         "argv": ["docker", "builder", "prune", "-f", "--filter", "until=168h"]},
+        # Busy projects rebuild daily, so nothing ages out above; cap the rest
+        # (least recently used goes first). Costs some rebuild time, no data.
+        {"name": "docker build cache cap", "check": "docker", "timeout": 1800,
+         "argv": ["docker", "builder", "prune", "-f", "--max-used-space", "60GB"]},
+        {"name": "docker anonymous volumes", "check": "docker", "timeout": 600,
+         "argv": ["docker", "volume", "prune", "-f"]},
+    ],
+
     # Age-based cleanup. Delete files whose mtime is older than min_age_days,
     # but only inside these directories. `platforms` gates by OS.
     "age_targets": [
@@ -72,6 +97,10 @@ DEFAULT_CONFIG = {
         # -- Linux (Ubuntu / Debian) --------------------------------------- #
         {"path": "~/.cache/pip",                   "min_age_days": 14, "platforms": ["linux"]},
         {"path": "~/.cache/uv",                    "min_age_days": 14, "platforms": ["linux"]},
+        # Poetry's downloaded wheels/sdists only — never ~/.cache/pypoetry/
+        # virtualenvs, where deleting old files would break installed envs.
+        {"path": "~/.cache/pypoetry/artifacts",    "min_age_days": 30, "platforms": ["linux"]},
+        {"path": "~/.cache/pypoetry/cache",        "min_age_days": 30, "platforms": ["linux"]},
         {"path": "~/.cache/thumbnails",            "min_age_days": 7,  "platforms": ["linux"]},
         {"path": "~/.local/share/Trash/files",     "min_age_days": 30, "platforms": ["linux"]},
         {"path": "~/.local/share/Trash/info",      "min_age_days": 30, "platforms": ["linux"]},
@@ -210,8 +239,17 @@ def free_bytes(path: Path) -> tuple[int, int]:
 # --------------------------------------------------------------------------- #
 
 def run_package_caches(cfg, log, dry_run) -> None:
-    log("-- package-manager caches --")
-    for entry in cfg.get("package_caches", []):
+    run_commands(cfg.get("package_caches", []), "package-manager caches", log, dry_run)
+
+
+def run_docker_prunes(cfg, log, dry_run) -> None:
+    run_commands(cfg.get("docker_prunes", []), "docker", log, dry_run)
+
+
+def run_commands(entries, title, log, dry_run) -> None:
+    """Run each entry's `argv` iff its `check` executable is on PATH."""
+    log(f"-- {title} --")
+    for entry in entries:
         exe = shutil.which(entry["check"])
         if not exe:
             continue
@@ -226,11 +264,12 @@ def run_package_caches(cfg, log, dry_run) -> None:
                 # npm/yarn/pnpm are .cmd/.ps1 shims that CreateProcess can't run
                 # by bare name; let the shell resolve them.
                 res = subprocess.run(" ".join(argv), shell=True, cwd=_HOME,
-                                     capture_output=True, text=True, timeout=300)
+                                     capture_output=True, text=True,
+                                     timeout=entry.get("timeout", 300))
             else:
                 argv = [exe, *argv[1:]]
                 res = subprocess.run(argv, cwd=_HOME, capture_output=True,
-                                     text=True, timeout=300)
+                                     text=True, timeout=entry.get("timeout", 300))
             tail = (res.stdout or res.stderr or "").strip().splitlines()
             note = tail[-1] if tail else "(no output)"
             log(f"  {entry['name']}: {note}")
@@ -410,6 +449,7 @@ def main(argv=None) -> int:
         log(f"free before: {human(before)} / {human(total)} ({pct:.1f}%){flag}")
 
         run_package_caches(cfg, log, args.dry_run)
+        run_docker_prunes(cfg, log, args.dry_run)
         aged = clean_by_age(cfg, log, args.dry_run)
 
         after, _ = free_bytes(anchor)
@@ -417,7 +457,7 @@ def main(argv=None) -> int:
             report_space(cfg, log, anchor)
         if args.dry_run:
             log(f"would reclaim ~ {human(aged)} from aged files "
-                f"(+ package caches, not measured in dry-run)")
+                f"(+ package caches and docker, not measured in dry-run)")
         else:
             log(f"free after:  {human(after)} ({100*after/total:.1f}%)  "
                 f"- reclaimed ~ {human(after - before)}")

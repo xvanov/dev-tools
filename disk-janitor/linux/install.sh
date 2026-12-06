@@ -29,7 +29,10 @@ if [[ "$UNINSTALL" == "1" ]]; then
   exit 0
 fi
 
-PYTHON="$(command -v python3 || true)"
+# Prefer the system python: whatever python3 is first on PATH may live in a
+# project venv that gets deleted later, silently breaking the timer.
+PYTHON="/usr/bin/python3"
+[[ -x "$PYTHON" ]] || PYTHON="$(command -v python3 || true)"
 [[ -n "$PYTHON" ]] || { echo "ERROR: python3 not found. Install it first." >&2; exit 1; }
 echo "disk-janitor: python = $PYTHON ($("$PYTHON" --version 2>&1))"
 echo "disk-janitor: dir    = $DIR"
