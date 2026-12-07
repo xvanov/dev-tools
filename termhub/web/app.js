@@ -4229,6 +4229,47 @@ async function refreshResources() {
 }
 refreshResources();
 setInterval(refreshResources, 5000);
+// ---- subscription limits left: Claude Code and OpenCode Go (GET /pa/api/limits) ----
+// One row per subscription: what is LEFT of the 5-hour and weekly allowances (plus
+// OpenCode Go's monthly), amber under 25% left, red under 10% or when rate-limited.
+// The PA caches each source a minute; no PA (or signed out) hides the strip.
+function limitsIn(iso) {
+  const ms = Date.parse(iso) - Date.now();
+  if (!Number.isFinite(ms)) return '';
+  if (ms <= 0) return 'resetting now';
+  const m = Math.round(ms / 60000), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
+  return 'resets in ' + (d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${m}m`);
+}
+const LIMIT_SHORT = { session: '5h', weekly_all: 'Week', weekly: 'Week', monthly: 'Month' };
+function limitsRow(name, u) {
+  const head = `<span class="limits-name" title="${escapeHtml(name)}">${escapeHtml(name)}</span>`;
+  if (!u || !u.ok) {
+    const why = (u && u.reason) || 'unavailable';
+    return `<div class="limits-row">${head}<span class="limits-off" title="${escapeHtml(why)}">${escapeHtml(why)}</span></div>`;
+  }
+  const cells = (u.meters || []).map((m) => {
+    const short = m.kind === 'weekly_scoped' ? (m.model || 'Scoped').split(' ')[0] : (LIMIT_SHORT[m.kind] || m.label);
+    const left = Math.max(0, Math.round(100 - m.percent));
+    const cls = m.limited || left < 10 ? 'danger' : left < 25 ? 'warn' : '';
+    const tip = `${name} ${m.label}: ${left}% left (${m.percent}% used)${m.resets_at ? ', ' + limitsIn(m.resets_at) : ''}${m.limited ? ', rate-limited' : ''}${u.stale ? ' — as of ' + new Date(u.fetched_at).toLocaleTimeString() : ''}`;
+    return `<div class="res-cell ${cls}" title="${escapeHtml(tip)}">` +
+      `<div class="res-top"><span class="res-lbl">${escapeHtml(short)}</span><span class="res-val">${left}%</span></div>` +
+      `<div class="res-bar"><i style="width:${left}%"></i></div></div>`;
+  });
+  return `<div class="limits-row">${head}${cells.join('')}</div>`;
+}
+async function refreshLimits() {
+  const el = $('#limits-strip');
+  try {
+    const r = await fetch('/pa/api/limits', { cache: 'no-store' });
+    if (!r.ok) throw new Error(String(r.status));
+    const j = await r.json();
+    el.innerHTML = limitsRow('Claude', j.claude) + limitsRow('OpenCode Go', j.opencode);
+    el.hidden = false;
+  } catch { el.hidden = true; }
+}
+refreshLimits();
+setInterval(refreshLimits, 60000);
 refreshIdle();
 setInterval(refreshIdle, 5000);      // today's totals; the badges tick locally
 setInterval(renderIdleBar, 1000);   // in-place text, no sidebar rebuild

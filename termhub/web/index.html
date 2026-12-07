@@ -64,6 +64,9 @@
       <div id="session-list"></div>
       <!-- This machine's headroom (GET /api/resources, lib/resources.ts): RAM, swap, disk, GPU.
            Amber, then red, as a swarm of agents eats into it. Hover for the numbers. -->
+      <!-- Subscription limits left: Claude Code and OpenCode Go, 5-hour and weekly (GET /pa/api/limits,
+           the PA's build/usage.ts and build/opencodeUsage.ts). Hover a cell for its reset time. -->
+      <div id="limits-strip" class="limits-strip" hidden></div>
       <div id="res-strip" class="res-strip" hidden></div>
       <div class="sidebar-foot"><span id="machine-name"></span><span id="status-line">connecting…</span><button id="power-btn" type="button" title="Restart this machine" aria-label="Restart this machine">⏻</button></div>
     </aside>

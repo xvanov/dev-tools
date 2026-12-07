@@ -147,6 +147,11 @@ html, body {
 }
 
 /* ---- resource strip: RAM / swap / disk / GPU headroom (renderResources in app.js) ---- */
+.limits-strip { display: flex; flex-direction: column; gap: 4px; padding: 6px 14px 4px; border-top: 1px solid var(--border); font-size: 11px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.limits-strip[hidden] { display: none; }
+.limits-row { display: grid; grid-template-columns: 62px repeat(auto-fit, minmax(48px, 1fr)); gap: 6px; align-items: end; }
+.limits-row .limits-name { color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.limits-row .limits-off { grid-column: 2 / -1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .res-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(48px, 1fr)); gap: 6px; padding: 6px 14px 4px; border-top: 1px solid var(--border); font-size: 11px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 .res-strip[hidden] { display: none; }
 .res-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; cursor: default; }

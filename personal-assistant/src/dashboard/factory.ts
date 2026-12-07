@@ -35,6 +35,16 @@ async function route(req: Req, res: Res, url: URL, { send, issuePageToken }: { s
     send(res, 200, await require('../build/usage.ts').usage());
     return true;
   }
+  // Both subscriptions' limits for Run's sidebar: Claude (build/usage.ts) and
+  // OpenCode Go (build/opencodeUsage.ts), each {ok, meters} or {ok:false, reason}.
+  if (req.method === 'GET' && url.pathname === '/api/limits') {
+    const [claude, opencode] = await Promise.all([
+      require('../build/usage.ts').usage(),
+      require('../build/opencodeUsage.ts').opencodeUsage(),
+    ]);
+    send(res, 200, { claude, opencode });
+    return true;
+  }
   return false;
 }
 
