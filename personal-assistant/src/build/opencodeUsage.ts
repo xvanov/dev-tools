@@ -71,7 +71,7 @@ async function fetchOnce(): Promise<Json> {
     const res = await fetch(URL_GO_USAGE, { headers: { Authorization: `Bearer ${k}` }, signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!res.ok) {
       let code = '';
-      try { code = String((await res.json())?.error?.code || ''); } catch { /* no body */ }
+      try { code = String(((await res.json()) as Json)?.error?.code || ''); } catch { /* no body */ }
       const reason = code === 'api_key_expired' ? 'OpenCode Go key expired — make a new one at opencode.ai/console'
         : res.status === 401 ? 'OpenCode Go key rejected'
         : res.status === 403 ? 'no active OpenCode Go subscription for this key'
