@@ -38,7 +38,7 @@ const state = {
 };
 
 const $ = (sel) => document.querySelector(sel);
-const isMobile = () => window.matchMedia('(max-width: 760px)').matches;
+const isMobile = () => window.matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: coarse)').matches;
 
 // Write text to the local clipboard, working in BOTH secure and insecure
 // contexts. navigator.clipboard only exists over HTTPS/localhost — on a plain

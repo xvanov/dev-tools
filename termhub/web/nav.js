@@ -86,7 +86,7 @@
   applyTheme(readTheme());
 
   // ---- the settings panel: closed until opened; one remembered state for all pages, wide only --
-  var NARROW = window.matchMedia ? matchMedia('(max-width: 760px)') : { matches: false };
+  var NARROW = window.matchMedia ? matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: coarse)') : { matches: false };
   var settingsKey = 'jarvis.settings';
   function readSettings() {
     try {

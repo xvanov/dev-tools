@@ -2613,7 +2613,7 @@ function route() {
 window.addEventListener('hashchange', route);
 // On a phone the panel covers the page: picking a view closes it.
 document.querySelector('nav.tabs').addEventListener('click', () => {
-  if (window.JarvisNav && matchMedia('(max-width: 760px)').matches) window.JarvisNav.settings.set(false);
+  if (window.JarvisNav && matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: coarse)').matches) window.JarvisNav.settings.set(false);
 });
 route();
 refresh();

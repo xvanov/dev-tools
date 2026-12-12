@@ -259,7 +259,7 @@ html, body {
 }
 #fit-here .fit-why { overflow: hidden; text-overflow: ellipsis; }
 #fit-here.hidden { display: none; }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   #fit-here .fit-why { display: none; }
   #fit-here { padding: 4px; }
   #fit-here strong { padding: 8px 16px; font-size: 14px; }
@@ -560,7 +560,7 @@ html, body {
 #scrim { display: none; position: fixed; inset: 0; background: var(--scrim); z-index: 18; }
 
 /* ---- mobile ---- */
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   #sidebar {
     position: fixed; top: 0; bottom: 0; left: 0; z-index: 20;
     transform: translateX(-100%); transition: transform 0.2s ease;
@@ -579,8 +579,18 @@ html, body {
   #keybar #menu-key { display: block; flex: 0 0 auto; min-width: 40px; padding: 6px 8px; font-size: 16px; }
 }
 
+/* A phone on its side is ~390px tall: the panel's fixed parts (navigation,
+   buttons, limits, footer) fill that and squeeze the session list, the one part
+   that scrolled, to nothing, so nothing in the panel could be reached. On a short
+   screen the whole panel scrolls instead. */
+@media (max-height: 500px) {
+  #sidebar { overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+  #sidebar > * { flex-shrink: 0; }
+  #session-list { flex: 0 0 auto; overflow: visible; }
+}
+
 /* On desktop the key bar is handy but optional; keep it compact. */
-@media (min-width: 761px) {
+@media (min-width: 761px) and (min-height: 501px), (min-width: 761px) and (pointer: fine) {
   #keybar .key { flex: 0 0 auto; min-height: 32px; }
 
   /* ---- the settings panel (desktop) ----
@@ -615,7 +625,7 @@ html, body {
 body.focus #sidebar, body.focus .jnav-toggle,
 body.focus #scrim, body.focus #mouse-hint { display: none !important; }
 body.focus .term-pane { padding: 4px 6px; }
-@media (min-width: 761px) {
+@media (min-width: 761px) and (min-height: 501px), (min-width: 761px) and (pointer: fine) {
   body.focus #keybar { display: none; }
 }
 

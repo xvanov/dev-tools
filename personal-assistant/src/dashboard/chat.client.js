@@ -271,7 +271,7 @@
       b.addEventListener('click', () => {
         setMode(b.dataset.talkModePick, true);
         // On a phone the panel covers the page: picking a mode closes it.
-        if (window.JarvisNav && matchMedia('(max-width: 760px)').matches) window.JarvisNav.settings.set(false);
+        if (window.JarvisNav && matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: coarse)').matches) window.JarvisNav.settings.set(false);
       });
     }
     setMode(readMode(), false);

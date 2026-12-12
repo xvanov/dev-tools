@@ -225,7 +225,7 @@ button, .j-btn, [role="button"] { touch-action: manipulation; -webkit-tap-highli
 .jnav-toggle[aria-expanded="true"] svg { transform: scaleX(-1); }
 /* On a phone it is the only way into the navigation: a thumb-sized target, fully
    drawn (there is no hover to bring it up), clear of the notch in landscape. */
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .jnav-toggle {
     top: calc(6px + env(safe-area-inset-top, 0px)); left: calc(6px + env(safe-area-inset-left, 0px));
     width: 36px; height: 36px; opacity: 1;
@@ -243,7 +243,7 @@ button, .j-btn, [role="button"] { touch-action: manipulation; -webkit-tap-highli
 .jnav-status[hidden] { display: none; }
 .jnav-status:hover, .jnav-status:focus-visible { color: var(--ink); }
 .jnav-status .jnav-need { color: var(--amber); font-weight: 600; }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .jnav-status { top: calc(6px + env(safe-area-inset-top, 0px)); left: calc(48px + env(safe-area-inset-left, 0px)); height: 36px; }
 }
 
@@ -336,7 +336,7 @@ button, .j-btn, [role="button"] { touch-action: manipulation; -webkit-tap-highli
 }
 /* A page with no controls of its own gets a panel with the navigation only. */
 .jside--auto { position: fixed; left: 0; top: 0; bottom: 0; z-index: 20; height: auto; box-shadow: var(--shadow-2); }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .jside {
     position: fixed; left: 0; top: 0; bottom: 0; z-index: 20;
     width: min(var(--jside-w), calc(100vw - 48px)); height: auto;
