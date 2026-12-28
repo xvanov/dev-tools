@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Keep one runaway dev server from freezing every terminal (Linux).
+# Keep one runaway process from freezing every terminal (Linux).
 #
-#   watchdog/terminal-memory.sh corral    # move dev servers into devservers.slice
+#   watchdog/terminal-memory.sh corral    # give each session, and each dev server, its own limit
 #   watchdog/terminal-memory.sh relieve   # terminals throttled? stop the biggest dev server
 #   watchdog/terminal-memory.sh loop      # corral every 3s (termhub-devservers.service)
 #   TERMHUB_TM_DRY_RUN=1 ...              # say what would happen, change nothing
@@ -11,6 +11,10 @@
 # to sleep. On 2026-12-28 one `next dev` started by an agent grew to 9G: both open agent
 # sessions froze, new ones could not start, and /api/health stayed ok throughout, so the
 # watchdog saw a healthy termhub.
+#
+# Each session therefore gets its own scope in terminals.slice, with a hard limit and no
+# MemoryHigh: a session that runs out loses its biggest process (a tsc, a test run), not the
+# agent, and no other session notices.
 #
 # corral: cgroup v2 does not move memory already charged, so a server must be moved while
 # it is still small. That is why this is a 3s loop and not part of the 2min watchdog, and
@@ -25,6 +29,8 @@ WD_DIR="$DATA_DIR/watchdog"
 LOG="$WD_DIR/watchdog.log"
 UNIT="${TERMHUB_PTYD_UNIT:-termhub-ptyd.service}"
 SLICE="devservers.slice"
+TERMS="terminals.slice"
+SESSION_MAX_PCT=22      # of RAM, per session (7G of 32G); terminals.slice caps them together
 DRY="${TERMHUB_TM_DRY_RUN:-}"
 MOVE_MAX_MB=1500        # bigger than this: too late to move
 PRESSURE_MIN=40         # % of the last minute in which everything was stalled
@@ -71,49 +77,86 @@ with_children() {
   for c in $(cat "/proc/$p"/task/*/children 2>/dev/null); do with_children "$c"; done
 }
 
-# A helper the server forked while it was being moved stays behind. Send it after its parent.
+slice_dir() {
+  local g; g="$(systemctl --user show "$1" -p ControlGroup --value 2>/dev/null)"
+  [ -n "$g" ] && [ -d "/sys/fs/cgroup$g" ] && echo "/sys/fs/cgroup$g"
+}
+
+start_scope() {   # name slice description oom-policy max-bytes pids...
+  local name="$1" slice="$2" desc="$3" policy="$4" max="$5"; shift 5
+  busctl --user --quiet call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+    org.freedesktop.systemd1.Manager StartTransientUnit 'ssa(sv)a(sa(sv))' "$name" fail 7 \
+    PIDs au "$#" "$@" Slice s "$slice" Description s "$desc" OOMPolicy s "$policy" \
+    MemoryMax t "$max" MemorySwapMax t 1073741824 CollectMode s inactive-or-failed 0 2>/dev/null
+}
+
+# A process forked while its parent was being moved stays behind. Send it after its parent:
+# out of ptyd's own group into either slice, and out of a session into its dev server's scope.
 stragglers() {
-  local dir="$1" p parent scope root
-  root="$(systemctl --user show "$SLICE" -p ControlGroup --value 2>/dev/null)"
-  [ -n "$root" ] && [ -d "/sys/fs/cgroup$root" ] || return 0
-  # shellcheck disable=SC2046
-  awk 'FNR==NR {kept[$1]; next} {pid=$1; sub(/^.*\) /, ""); if ($2 in kept) print pid, $2}' \
-    <(cat "/sys/fs/cgroup$root"/*/cgroup.procs 2>/dev/null; echo none) \
-    $(sed 's|.*|/proc/&/stat|' "$dir/cgroup.procs") 2>/dev/null \
+  local dir="$1" terms="$2" devs="$3" from p parent cg
+  [ -n "$terms$devs" ] || return 0
+  # shellcheck disable=SC2086
+  awk -v ptyd="$(systemctl --user show "$UNIT" -p MainPID --value)" '
+      FNR==1 {f=FILENAME; kind = f ~ /devservers\.slice/ ? "dev" : f ~ /terminals\.slice/ ? "term" : "ptyd"}
+      {if ($1 != ptyd) print kind, $1}' \
+      "$dir/cgroup.procs" ${terms:+"$terms"/*/cgroup.procs} ${devs:+"$devs"/*/cgroup.procs} 2>/dev/null \
+  | awk '{kind[$2]=$1}
+      END {for (p in kind) if (kind[p] != "dev") {
+        f="/proc/" p "/stat"; if ((getline line < f) <= 0) continue; close(f)
+        sub(/^.*\) /, "", line); split(line, a, " "); pk=kind[a[2]]
+        if (pk == "dev" || (pk == "term" && kind[p] == "ptyd")) print p, a[2]}}' \
   | while read -r p parent; do
-      [ "$(rss_mb "$p")" -le "$MOVE_MAX_MB" ] || continue
-      scope="$(sed -n 's|^0::.*/||p' "/proc/$parent/cgroup" 2>/dev/null)"
-      case "$scope" in devserver-*.scope) ;; *) continue ;; esac
-      if [ -n "$DRY" ]; then log info "would move helper $p into $scope"; continue; fi
+      cg="$(sed -n 's|^0::||p' "/proc/$parent/cgroup" 2>/dev/null)"
+      case "$cg" in */devserver-*.scope|*/term-*.scope) ;; *) continue ;; esac
+      from="$(rss_mb "$p")"
+      if [[ $cg == */devserver-* ]] && [ "$from" -gt "$MOVE_MAX_MB" ]; then continue; fi
+      if [ -n "$DRY" ]; then log info "would move helper $p into ${cg##*/}"; continue; fi
       # Written directly: systemd's AttachProcessesToUnit refuses a scope without delegation.
-      { echo "$p" >"/sys/fs/cgroup$root/$scope/cgroup.procs"; } 2>/dev/null \
-        && log info "moved helper $p into $scope"
+      { echo "$p" >"/sys/fs/cgroup$cg/cgroup.procs"; } 2>/dev/null
     done
 }
 
-corral() {
-  local dir p mb pids cwd
-  dir="$(cgroup_dir)"; [ -r "$dir/cgroup.procs" ] || return 0
-  stragglers "$dir"
-  for p in $(dev_servers "$dir"); do
-    # Already moved this round, as another server's child.
+# Every shell ptyd started that is still in ptyd's own group gets its own scope. Its size does
+# not matter here: what it already uses stays charged to ptyd, everything new counts for itself.
+isolate_sessions() {
+  local dir="$1" main p pids max
+  main="$(systemctl --user show "$UNIT" -p MainPID --value 2>/dev/null)"
+  [ "${main:-0}" -gt 0 ] || return 0
+  max=$(( $(awk '/^MemTotal/{print $2}' /proc/meminfo) * 1024 / 100 * SESSION_MAX_PCT ))
+  for p in $(cat "/proc/$main"/task/*/children 2>/dev/null); do
     grep -qx "$p" "$dir/cgroup.procs" 2>/dev/null || continue
-    mb="$(rss_mb "$p")"
-    [ "$mb" -le "$MOVE_MAX_MB" ] || continue
     mapfile -t pids < <(with_children "$p")
-    cwd="$(readlink "/proc/$p/cwd" 2>/dev/null)"
-    if [ -n "$DRY" ]; then log info "would move ${pids[*]} (${mb}MB, $cwd)"; continue; fi
-    if busctl --user --quiet call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
-        org.freedesktop.systemd1.Manager StartTransientUnit 'ssa(sv)a(sa(sv))' \
-        "devserver-$p-$(date +%s).scope" fail 4 \
-        PIDs au "${#pids[@]}" "${pids[@]}" \
-        Slice s "$SLICE" \
-        Description s "dev server in $cwd" \
-        CollectMode s inactive-or-failed \
-        0 2>/dev/null; then
-      log info "moved dev server $p (${mb}MB, $cwd) into $SLICE"
-    fi   # else a child exited meanwhile: the next round retries
+    if [ -n "$DRY" ]; then log info "would isolate session $p (${#pids[@]} processes)"; continue; fi
+    start_scope "term-$p-$(date +%s).scope" "$TERMS" "termhub session (shell $p)" continue "$max" "${pids[@]}"
   done
+}
+
+corral() {
+  local dir terms devs from p mb pids cwd moved=""
+  dir="$(cgroup_dir)"; [ -r "$dir/cgroup.procs" ] || return 0
+  # Dev servers first, so that they do not count for their session.
+  terms="$(slice_dir "$TERMS")"; devs="$(slice_dir "$SLICE")"
+  for from in "$dir" ${terms:+"$terms"/*.scope}; do
+    [ -r "$from/cgroup.procs" ] || continue
+    for p in $(dev_servers "$from"); do
+      # Already moved this round, as another server's child.
+      grep -qx "$p" "$from/cgroup.procs" 2>/dev/null || continue
+      mb="$(rss_mb "$p")"
+      [ "$mb" -le "$MOVE_MAX_MB" ] || continue
+      mapfile -t pids < <(with_children "$p")
+      cwd="$(readlink "/proc/$p/cwd" 2>/dev/null)"
+      if [ -n "$DRY" ]; then log info "would move ${pids[*]} (${mb}MB, $cwd)"; continue; fi
+      # If a child exited meanwhile this fails, and the next round retries.
+      start_scope "devserver-$p-$(date +%s).scope" "$SLICE" "dev server in $cwd" stop 18446744073709551615 "${pids[@]}" \
+        && { moved=1; log info "moved dev server $p (${mb}MB, $cwd) into $SLICE"; }
+    done
+  done
+  [ -n "${TERMHUB_TM_CGROUP:-}" ] && return 0   # test directory: no real sessions in it
+  # systemd moves processes a moment after answering; isolating now would take the server
+  # back into its session. The next round does it.
+  [ -z "$moved" ] || return 0
+  isolate_sessions "$dir"
+  stragglers "$dir" "$(slice_dir "$TERMS")" "$(slice_dir "$SLICE")"
 }
 
 notify() {

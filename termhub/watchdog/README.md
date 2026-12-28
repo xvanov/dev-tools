@@ -151,17 +151,21 @@ that encoded specifics would mint a new one every outage and the library would n
 accumulate. Classification lives in `lib\diagnose.ps1`; the table of signatures and which
 ones are deliberately left to escalate is in [remedies/README.md](remedies/README.md).
 
-## Terminals frozen by memory (Linux)
+## Memory and machine health (Linux)
 
-All terminals share `termhub-ptyd.service`'s memory limit, and above `MemoryHigh` the kernel
-stalls every process in it while `/api/health` stays ok. `terminal-memory.sh` handles that:
+One runaway process must not take the other sessions with it. Above `MemoryHigh` the kernel stalls
+every process in a group while `/api/health` stays ok, so sessions do not share one:
 
-- **`termhub-devservers.service`** moves dev servers (`next dev`, `vite`) into `devservers.slice`
-  within about 3 s of starting. The slice has its own limit (30% of RAM), so a runaway server is
-  killed alone. It must be that quick because memory already used does not move with a process.
-- **Every watchdog cycle** checks whether the terminals are being stalled. If a dev server is still
-  in there and over 1 GB, the biggest is stopped. Anything else is logged and shown as a desktop
-  notification, never killed.
+- **`termhub-devservers.service`** (`terminal-memory.sh loop`, every 3 s) gives each terminal session
+  its own scope in `terminals.slice`: 22% of RAM each, 40% together. Over that, the kernel kills the
+  session's biggest process, normally a build or test, not the agent. Dev servers (`next dev`,
+  `vite`) go to `devservers.slice`, 30% together. It is quick because memory already used does not
+  move with a process.
+- **Every watchdog cycle**, `terminal-memory.sh relieve` stops a dev server that still stalls ptyd's
+  own group, and `machine-health.sh` checks RAM, swap, stalls, disk, inodes, heat, GPU, SSD wear and
+  services. `machine-health.sh --print` shows every reading.
+- **Alerts** go to `watchdog.log` and the desktop, and to a phone if `~/.local/termhub/watchdog/alerts.json`
+  has `{"server": "<ntfy url>", "topic": "<secret topic>"}`.
 
 ## What it will not do
 

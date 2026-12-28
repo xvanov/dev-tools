@@ -55,6 +55,11 @@ setTimeout(() => {
     assert.strictEqual(run('relieve'), '', 'over the limit but not stalled');
     memory(2000000000, '78.39');
     assert.strictEqual(run('relieve'), '', 'stalled, but not by this limit');
+    const health = spawnSync('bash', [path.join(__dirname, '..', 'watchdog', 'machine-health.sh'), '--print'], {
+      encoding: 'utf8', env: { ...process.env, TERMHUB_DATA_DIR: dir },
+    });
+    assert.strictEqual(health.status, 0, health.stderr);
+    for (const k of ['memory', 'disk', 'inodes', 'services']) assert.match(health.stdout, new RegExp(`^(ok|BAD) +${k} `, 'm'));
     console.log('terminalMemory: ok');
   } finally {
     for (const k of kids) k.kill('SIGKILL');

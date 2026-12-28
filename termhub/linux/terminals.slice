@@ -1,0 +1,7 @@
+[Unit]
+Description=termhub sessions, one scope each (moved here by watchdog/terminal-memory.sh)
+
+[Slice]
+# No MemoryHigh on purpose: over the limit one process dies; with MemoryHigh all of them stall.
+MemoryMax=40%
+MemorySwapMax=3G

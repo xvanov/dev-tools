@@ -54,7 +54,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
   systemctl --user disable --now termhub-watchdog.timer 2>/dev/null || true
   systemctl --user disable --now termhub-devservers.service 2>/dev/null || true
   rm -f "$UNIT_DIR/termhub-watchdog.timer" "$UNIT_DIR/termhub-watchdog.service" \
-    "$UNIT_DIR/termhub-devservers.service" "$UNIT_DIR/devservers.slice"
+    "$UNIT_DIR/termhub-devservers.service" "$UNIT_DIR/devservers.slice" "$UNIT_DIR/terminals.slice"
   systemctl --user daemon-reload 2>/dev/null || true
   say "removed the watchdog timer. termhub itself keeps running."
   exit 0
@@ -75,7 +75,7 @@ render() {   # template -> stdout
 }
 
 changed=0
-for unit in termhub-watchdog.service termhub-watchdog.timer termhub-devservers.service devservers.slice; do
+for unit in termhub-watchdog.service termhub-watchdog.timer termhub-devservers.service devservers.slice terminals.slice; do
   src="$TEMPLATE_DIR/$unit"
   dst="$UNIT_DIR/$unit"
   if [ ! -f "$src" ]; then
