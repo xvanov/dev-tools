@@ -151,6 +151,18 @@ function create(db: Db) {
       return db.one('select slot, created_at from digest order by slot desc limit 1');
     },
 
+    /** Digests written after `since`, oldest first, with their items (src/notify/focus.ts). */
+    async digestsSince(since: Date | string | number) {
+      return db.rows('select id, slot, created_at, items from digest where created_at > $1 order by slot', [since]);
+    },
+
+    /** Whether you were at work between two times: a Claude Code session of yours was last active in them. Ones in
+     *  folders under `jarvisDir` (the PA chat, which Jarvis itself wakes, and goal sessions) are not you. */
+    async workedBetween(from: Date | string | number, to: Date | string | number, jarvisDir: string) {
+      return Boolean(await db.one(`select 1 as yes from source_item where source = 'claude_session' and occurred_at between $1 and $2
+          and strpos(lower(coalesce(raw->>'cwd', '')), lower($3)) = 0 limit 1`, [from, to, jarvisDir]));
+    },
+
     /**
      * Writes the digest for `slot`; null when that slot already has one
      * (another process wrote it). `items`: {closed, proposals, waiting, held} ids.

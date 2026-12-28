@@ -148,6 +148,7 @@ const PURPOSES: Purpose[] = [
   { key: 'card-context', env: 'PA_CARD_CONTEXT_MODEL', needs: 'text', ...at('cardContext.model'), what: 'dashboard card paragraphs' },
   { key: 'repo-profile', env: 'PA_REPO_PROFILE_MODEL', needs: 'json', ...at('repos.profileModel'), what: 'what each repo is (registry)' },
   { key: 'planner', env: 'PA_PLANNER_MODEL', needs: 'json', ...at('planner.model'), what: 'what to do with each new ask' },
+  { key: 'focus', env: 'PA_FOCUS_MODEL', needs: 'json', ...at('notify.focusModel'), what: 'the morning focus: what only you can do today' },
   { key: 'draft', env: 'PA_DRAFT_MODEL', needs: 'text', ...at('drafts.model'), what: 'reply drafts' },
   { key: 'routine', env: 'PA_ROUTINE_MODEL', needs: 'text', ...at('routines.model'), what: 'routines: parse, reports, suggestions' },
   { key: 'eval', env: 'PA_EVAL_MODEL', needs: 'json', ...at('eval.model'), what: 'retrieval evals' },

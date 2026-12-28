@@ -167,6 +167,28 @@ module.exports = {
     assert.ok(last.created_at instanceof Date);
   },
 
+  'digestsSince: oldest first, with items': async ({ repos, assert, uniq }) => {
+    const [a, b] = [uniq('slot-a'), uniq('slot-b')];
+    await repos.notifications.insertDigest(b, '', { focus: [2] });
+    await repos.notifications.insertDigest(a, '', { focus: [1] });
+    const mine = (await repos.notifications.digestsSince(new Date(Date.now() - 60_000))).filter((d) => [a, b].includes(d.slot));
+    assert.deepStrictEqual(mine.map((d) => [d.slot, d.items]), [[a, { focus: [1] }], [b, { focus: [2] }]]);
+    assert.deepStrictEqual(await repos.notifications.digestsSince(new Date('2199-01-01')), []);
+  },
+
+  'workedBetween: a Claude session of yours in the window': async ({ repos, seed, assert }) => {
+    const at = new Date('2031-03-04T11:00:00Z');
+    const window = [new Date('2031-03-04T09:00:00Z'), new Date('2031-03-05T09:00:00Z')];
+    await seed.item({ source: 'outlook', occurredAt: at });
+    assert.strictEqual(await repos.notifications.workedBetween(...window, 'C:\\Data\\pa'), false, 'mail is not work of yours');
+    const jarvis = 'C:\\Data\\pa';
+    await seed.item({ source: 'claude_session', occurredAt: at, raw: { cwd: 'c:\\data\\PA\\pa-home' } });
+    assert.strictEqual(await repos.notifications.workedBetween(...window, jarvis), false, 'nor is the chat Jarvis wakes itself');
+    await seed.item({ source: 'claude_session', occurredAt: at, raw: { cwd: 'C:\\repos\\x' } });
+    assert.strictEqual(await repos.notifications.workedBetween(...window, jarvis), true);
+    assert.strictEqual(await repos.notifications.workedBetween(window[1], new Date('2031-03-06T09:00:00Z'), jarvis), false);
+  },
+
   'insertDigest: once per slot; items kept': async ({ repos, assert, uniq }) => {
     const slot = uniq('slot');
     const row = await repos.notifications.insertDigest(slot, 'body', { closed: [1], proposals: [], waiting: [2], held: [] });

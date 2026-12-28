@@ -571,7 +571,7 @@ minutes; with no checks at all it proceeds only when the repo provably requires 
 on the run). Red CI, a timeout, or a main that moved on leaves the branch / PR as it is, marks the
 run `blocked` with the reason and tells you. A research (`plan`) run just tells you its findings are ready. A run
 from before end states keeps the old rule: a draft PR, merged only in your own repos
-(`PA_MERGE_REPOS`). A chase judges its ask before asking you anything, so an ask already answered
+(`PA_MERGE_REPOS`). Chases run only with `PA_CHASE=1`. A chase judges its ask before asking you anything, so an ask already answered
 gets no card. **Blocked — on me** is also where the assistant asks what
 only you know (which repo?). `pa proposals` / `pa answer <id> yes|no|<option>|<when>`
 (`pa answer 109 tomorrow 3pm`) do the same from the terminal, and `pa doctor` counts tasks by state.
@@ -616,7 +616,7 @@ project and teaches the alias, and the ask is planned again. Asks the reconciler
 or that already have a run, are left alone.
 
 **Replies to send** sits at the top: drafts the worker wrote for fresh asks from mail and Teams
-(`PA_AUTODRAFT=0` turns that off; `PA_AUTODRAFT_MIN_CONFIDENCE`, default 0.6, sets how sure the
+(only with `PA_AUTODRAFT=1`: 3 of 198 were sent; without it, the ones the morning focus picks; `PA_AUTODRAFT_MIN_CONFIDENCE`, default 0.6, sets how sure the
 distiller must be that the ask is on you), plus any you asked for with **Reply**. Each shows the
 original message and an editable box. **Send in Teams / Send in Outlook** opens the reply where
 it goes — a 1:1 Teams chat or a new Outlook message with the text already typed in; a group
@@ -1335,7 +1335,7 @@ Everything the assistant says lands in **From the assistant** on the Today tab. 
 | Priority | Pushed (toast + PA chat) when | Otherwise |
 |---|---|---|
 | `urgent` — a meeting starting within 30 min, a credential something is blocked on | always, except in quiet hours | the next digest |
-| `normal` — everything else | fewer than `PA_PUSH_BUDGET` (4) pushes so far today, and its kind's weight ≥ 0.5 | the next digest |
+| `normal` — everything else | fewer than `PA_PUSH_BUDGET` (0: none) pushes so far today, and its kind's weight ≥ 0.5 | the next digest |
 | `digest` | never | the next digest |
 
 Quiet hours are `PA_QUIET_HOURS` (default `19-08`, local; `off` for none). Every push counts
@@ -1348,7 +1348,16 @@ in your Teams self chat, you hear of it once per message. A Teams DM, the self c
 names you is `normal`; anything else (a group chat, mail, GitHub, Jira) is `digest`, so a day of
 review requests does not spend the budget.
 
-**Digests** come at `PA_DIGEST_TIMES` (default `09:00,14:00`): one toast and one feed row with what
+**The morning focus** (`src/notify/focus.ts`, decision D48) is the one message a day: weekdays at `PA_FOCUS_TIME`
+(09:00), at most three things only you can do, each with its source link and the work already prepared (the reply or
+follow-up written, or what "done" means stored for **Do**). One model call (`PA_FOCUS_MODEL`) picks from the board; a pick
+that does not quote its card word for word is dropped, and with nothing worth saying nothing is sent. A card shown on two
+mornings you were at work and did not touch is asked about once, *drop, delegated or keep?*; with no answer after your next
+day at work it is closed through the ledger (`pa ledger undo`). Days with no Claude session of yours do not count (the PA chat and goal sessions are not yours).
+A source silent for a day is one line in it; `PA_SYNC_ALERTS=1` brings the "not syncing" pushes back.
+`pa notify digest` shows what it would say now (a model call; nothing is written or sent).
+
+**Digests**, only with `PA_FOCUS=0`, come at `PA_DIGEST_TIMES` (default `09:00,14:00`): one toast and one feed row with what
 the assistant closed for you since the last one (`pa ledger undo` takes any of them back), the
 "Looks done?" proposals waiting, people you are waiting on who are overdue or have had it more than
 three days, and whatever the budget held back. The text is built from queries, so it costs no

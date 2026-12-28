@@ -75,6 +75,8 @@ const HANDLERS = {
       await repo.commitments.replan(p.commitment_id);
       return `#${p.commitment_id} is in ${answer}`;
     }
+    // The morning focus asked about a card nobody touched (src/notify/focus.ts).
+    if (p.payload?.on === 'stale' && p.commitment_id) return require('../notify/focus.ts').answerStale(Number(p.commitment_id), answer);
     return 'noted';
   },
 };
