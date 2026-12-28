@@ -118,7 +118,12 @@ async function defaultBranch(repoPath: string): Promise<string> {
 async function worktreeBase(repoPath: string): Promise<string> {
   const base = await defaultBranch(repoPath);
   const remotes = (await git(repoPath, ['remote']).catch(() => '')).split(/\r?\n/).map((r) => r.trim());
-  if (!remotes.includes('origin')) return base;
+  if (!remotes.includes('origin')) return defaultBranch(repoPath);
+  // A clone keeps the origin/HEAD it was made with: after erp moved from develop to main, every run there
+  // failed on a branch that no longer existed. Ask origin first; offline, what the clone remembers has to do.
+  // (`git remote set-head --auto` would not do: it refuses a branch this clone has never fetched.)
+  const said = await git(repoPath, ['ls-remote', '--symref', 'origin', 'HEAD']).catch(() => '');
+  const base = /^ref: refs\/heads\/(\S+)\s+HEAD/m.exec(said)?.[1] || (await defaultBranch(repoPath));
   try {
     await git(repoPath, ['fetch', '--quiet', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`]);
     return `origin/${base}`;
