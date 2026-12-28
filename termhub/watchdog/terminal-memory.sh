@@ -125,7 +125,9 @@ isolate_sessions() {
   max=$(( $(awk '/^MemTotal/{print $2}' /proc/meminfo) * 1024 / 100 * SESSION_MAX_PCT ))
   for p in $(cat "/proc/$main"/task/*/children 2>/dev/null); do
     grep -qx "$p" "$dir/cgroup.procs" 2>/dev/null || continue
-    mapfile -t pids < <(with_children "$p")
+    # Only what is still in ptyd's group: its dev server may already have a scope of its own.
+    mapfile -t pids < <(with_children "$p" | grep -xFf "$dir/cgroup.procs")
+    [ "${#pids[@]}" -gt 0 ] || continue
     if [ -n "$DRY" ]; then log info "would isolate session $p (${#pids[@]} processes)"; continue; fi
     start_scope "term-$p-$(date +%s).scope" "$TERMS" "termhub session (shell $p)" continue "$max" "${pids[@]}"
   done
