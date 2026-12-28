@@ -30,7 +30,7 @@ async function chases() {
 }
 
 async function pass() {
-  const n = await chases();
+  const n = require('../config.ts').config.durable.chase ? await chases() : 0;
   await require('../proposals').expire();
   return { chases: n };
 }

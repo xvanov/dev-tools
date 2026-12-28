@@ -52,6 +52,8 @@ async function usualCadence(personId: any) {
 }
 
 async function run({ commitmentId }: { commitmentId?: any }, ctx: any) {
+  // Chases already waiting in the store when they were switched off end here when they wake.
+  if (!require('../../config.ts').config.durable.chase) return { result: 'chasing is off (PA_CHASE)' };
   const first = await ctx.step('read', async () => {
     // Judged first: an answer may already be in, and asking "when should I
     // chase?" about something already answered is the noise this exists to end.

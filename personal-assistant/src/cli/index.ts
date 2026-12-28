@@ -1531,7 +1531,7 @@ const commands: Json = {
       }
       let times;
       try {
-        times = digest.parseDigestTimes(config.notify.digestTimes);
+        times = digest.parseDigestTimes(config.notify.focus ? config.notify.focusTime : config.notify.digestTimes);
       } catch (err: any) {
         times = null;
         quiet += ` · BAD ${err.message} — no digests`;
@@ -1540,7 +1540,7 @@ const commands: Json = {
       const inbox = require('../notify/chat.ts').inboxPath();
       lines.push(
         `  attention: ${a.pushed}/${config.notify.pushBudget} pushes today · ${quiet} · ${a.held} held for the digest` +
-          ` · digests ${times && times.length ? times.map((t: any) => `${String(t.h).padStart(2, '0')}:${String(t.m).padStart(2, '0')}`).join(', ') : 'off'}` +
+          ` · ${config.notify.focus ? 'morning focus' : 'digests'} ${times && times.length ? times.map((t: any) => `${String(t.h).padStart(2, '0')}:${String(t.m).padStart(2, '0')}`).join(', ') : 'off'}` +
           `, last ${a.last_digest ? relative(a.last_digest) : 'never'} · PA chat inbox ${fs.existsSync(inbox) ? 'written' : 'not yet (pa chat)'}` +
           `${config.notify.chatNudge ? '' : ' · nudge off'}`
       );

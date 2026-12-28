@@ -1214,7 +1214,8 @@
         "personal": "Worker on k-911-x17 (dashboard feed; no desktop session for notify-send)"
       },
       "details": {
-        "Budget": "PA_PUSH_BUDGET pushes (default 4), quiet hours 19-08, digests at 09:00 and 14:00",
+        "Budget": "PA_PUSH_BUDGET pushes (default 0: only urgent ones interrupt), quiet hours 19-08",
+        "Morning focus": "src/notify/focus.ts (D48): weekdays at PA_FOCUS_TIME (09:00), at most three things only the owner can do, picked by one model call (PA_FOCUS_MODEL) and checked in code against the card's own words; replies and follow-ups are drafted first. Shown on two workdays untouched: asked once (drop, delegated, keep), then closed through the ledger as actor focus. State is digest.items. PA_FOCUS=0: the old digest at PA_DIGEST_TIMES (09:00, 14:00)",
         "PA chat": "pushes go to pa-home/INBOX.md; the only text ever typed into the chat is a content-free doorbell, and only when nudgeDecision proves the session is idle at an empty prompt",
         "ntfy": "fallback mode by default; bodies off unless PA_NTFY_BODY=1",
         "New asks": "kind new_ask (8.4.31): when distill writes an owed_by_me commitment (confidence 0.5 or more) from someone else's message under 3 h old, or from your self chat; a Teams DM, the self chat or a mention is priority normal (a push within the budget), any other source digest; one per item (dedupe new-ask:<item id>); src/notify/newAsk.ts",
@@ -1223,7 +1224,20 @@
       "env": [
         {
           "name": "PA_PUSH_BUDGET",
-          "default": "4"
+          "default": "0"
+        },
+        {
+          "name": "PA_FOCUS",
+          "default": "1"
+        },
+        {
+          "name": "PA_FOCUS_TIME",
+          "default": "09:00"
+        },
+        {
+          "name": "PA_SYNC_ALERTS",
+          "default": "0",
+          "what": "1: a source that stops syncing is pushed, not only shown"
         },
         {
           "name": "PA_QUIET_HOURS",

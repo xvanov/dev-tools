@@ -132,6 +132,7 @@ async function gather({ since, now = new Date() }: { since?: Date | string | num
 
 /** What the digest would say right now, without writing anything. */
 async function preview({ now = new Date() }: { now?: Date } = {}) {
+  if (config.notify.focus) return require('./focus.ts').preview({ now });
   const last = await repo.notifications.lastDigest();
   const since = last ? last.created_at : new Date(now.getTime() - 86_400_000);
   const lists = await gather({ since, now });
@@ -140,6 +141,7 @@ async function preview({ now = new Date() }: { now?: Date } = {}) {
 
 /** The worker's minute tick: writes the due digest, if any. */
 async function runDue({ now = new Date() }: { now?: Date } = {}) {
+  if (config.notify.focus) return require('./focus.ts').runDue({ now });
   const times = parseDigestTimes(config.notify.digestTimes);
   const last = await repo.notifications.lastDigest();
   const slot = dueSlot({ times, now, lastSlot: last?.slot });

@@ -405,6 +405,8 @@ async function delivery(draftId: any) {
 async function markSent(draftId: any, { closeCommitment = false }: { closeCommitment?: boolean } = {}) {
   const row = await repo.drafts.markSent(draftId);
   if (!row) throw new Error(`draft #${draftId} is not open`);
+  // Writing to them about it is not ignoring it (src/notify/focus.ts).
+  if (row.commitment_id) await repo.commitments.setCard(row.commitment_id, {}, true);
   if (closeCommitment && row.commitment_id) {
     await require('../ledger').transition({
       commitmentId: row.commitment_id,

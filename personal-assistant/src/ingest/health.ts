@@ -7,7 +7,7 @@
 // board quietly freezes, and nothing said so — it failed for three days in
 // October 2026 with only a small red chip to show for it. Now a source that
 // keeps failing is a banner on the dashboard and one toast per outage, with
-// what to do about it.
+// what to do about it. (The toast is off unless PA_SYNC_ALERTS=1: a feed row then.)
 //
 //   blind(sources, now)   pure: the failing sources worth telling you about
 //   pass()                the worker's check: notify once per outage
@@ -18,6 +18,7 @@ type Row = Record<string, any>;
 type Db = import('../repo/types.ts').Db;
 
 const repo = require('../repo');
+const { config } = require('../config.ts');
 const { logger } = require('../log.ts');
 
 const log = logger('health');
@@ -71,6 +72,8 @@ async function pass() {
       title: `The board may be out of date: ${b.label} is not syncing`,
       body: `Nothing new since ${new Date(b.since).toLocaleString()}, so open items that were settled there will not close. ${b.hint}`,
       dedupeKey: `health:${b.source}:${b.since}`,
+      // The feed only, unless PA_SYNC_ALERTS=1: these were over 80 of 559 notifications in six weeks.
+      toast: config.notify.syncAlerts,
     }).catch(() => null);
     if (n) log.warn('source not syncing', { source: b.source, since: b.since });
   }

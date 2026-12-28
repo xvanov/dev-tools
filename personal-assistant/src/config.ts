@@ -277,7 +277,8 @@ const config = {
   // Replies the worker writes on its own for fresh asks from mail and Teams.
   // They sit in the dashboard until you send or discard them; nothing sends.
   drafts: {
-    auto: env('PA_AUTODRAFT', '1') !== '0',
+    // Off unless asked: of 198 drafts written unasked by December 2026, 3 were sent.
+    auto: env('PA_AUTODRAFT', '0') === '1',
     minConfidence: Number(env('PA_AUTODRAFT_MIN_CONFIDENCE', '0.6')),
     // Reply drafts (src/draft): the distill model unless set.
     model: env('PA_DRAFT_MODEL') || distillModel,
@@ -587,10 +588,19 @@ const config = {
     ntfyBody: env('PA_NTFY_BODY', '0') === '1',
     // The interrupt budget (src/notify/budget.js): this many real-time pushes
     // a day; past it, and in quiet hours, the rest wait for a digest.
-    pushBudget: envInt('PA_PUSH_BUDGET', 4),
+    // 0: only urgent ones interrupt; the rest wait for the morning focus.
+    pushBudget: envInt('PA_PUSH_BUDGET', 0),
+    // "The board may be out of date" as a push (src/ingest/health.ts). Off: the feed and the dashboard's
+    // banner say it, and the morning focus does when a source has been silent for a day.
+    syncAlerts: env('PA_SYNC_ALERTS', '0') === '1',
     // Local hours, "from-to"; '' or 'off' for none. Wraps midnight.
     quietHours: env('PA_QUIET_HOURS', '19-08'),
-    // Local times the digest is built (src/notify/digest.js).
+    // The morning focus (src/notify/focus.ts): at most three things only you can do, on weekdays at this local
+    // time, in place of the digest. PA_FOCUS=0 brings the digest back.
+    focus: env('PA_FOCUS', '1') !== '0',
+    focusTime: env('PA_FOCUS_TIME', '09:00'),
+    focusModel: modelEnv('PA_FOCUS_MODEL', 'claude-opus-5-5'),
+    // Local times the digest is built when the focus is off (src/notify/digest.js).
     digestTimes: env('PA_DIGEST_TIMES', '09:00,14:00'),
     // Pushes also land in <dataDir>/pa-home/INBOX.md for the PA chat, and the
     // chat session is nudged when it is provably idle (src/notify/chat.js).
@@ -703,7 +713,8 @@ const config = {
   // day), a "start a run?" card, or a "which repo?" question. PA_PLANNER=0
   // turns it off.
   planner: {
-    enabled: env('PA_PLANNER', '1') !== '0',
+    // Off unless asked: of its 54 "start this?" cards 1 was accepted, of 214 questions 3 were answered.
+    enabled: env('PA_PLANNER', '0') === '1',
     model: modelEnv('PA_PLANNER_MODEL', 'claude-sonnet-5-5'),
     researchPerDay: Number(env('PA_EAGER_RUNS_PER_DAY', '2')) || 0,
   },
@@ -712,6 +723,9 @@ const config = {
   // running them and spawning new ones; tasks already in the store wait.
   durable: {
     enabled: env('PA_DURABLE', '1') !== '0',
+    // Chases (tasks/chase.ts): "when should I follow up?" cards and unasked follow-up drafts. Off unless
+    // asked; the morning focus picks who to chase.
+    chase: env('PA_CHASE', '0') === '1',
   },
 
   // The daily model budget (src/budget.js). Every call is recorded in
