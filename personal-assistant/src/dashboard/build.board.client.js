@@ -837,7 +837,7 @@
       post('api/build/runs', body).then(function (r) {
         hint.textContent = '';
         form.reset();
-        toast('run #' + r.id + ' started on ' + r.model);
+        toast(r.route === 'goal' ? 'Claude session open' + (r.model ? ' on ' + r.model : '') + ': it is in Run' : 'run #' + r.id + ' started on ' + r.model);
         return load();
       }).catch(function (e) { hint.textContent = e.message; });
     });

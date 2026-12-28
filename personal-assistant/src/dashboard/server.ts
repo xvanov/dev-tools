@@ -694,8 +694,8 @@ const ROUTES: Route[] = [
       }
     },
   },
-  // Do: starts ONE Claude Code agent for the card with its build settings
-  // (src/build/index.ts); a body may override model, costCapUsd, wallCapMin.
+  // Do: opens one Claude session with a /goal for the card (src/dispatch/goal.ts), on the card's model and
+  // effort. With PA_BUILD_ENGINE=1, a Build agent; a body may then also override costCapUsd, wallCapMin.
   {
     method: 'POST',
     path: /^\/api\/commitments\/(\d+)\/dispatch$/,
@@ -703,6 +703,7 @@ const ROUTES: Route[] = [
       const { res, m, send } = c;
       const body = await c.body();
       try {
+        if (!config.build.engine) return send(res, 200, await require('../dispatch').start({ commitmentId: Number(m?.[1]), model: body.model || null, effort: body.effort || null }));
         const run = await require('../build/index.ts').start({
           commitmentId: Number(m?.[1]), model: body.model || null, profile: body.profile || null, effort: body.effort || null, costCapUsd: body.costCapUsd || null, wallCapMin: body.wallCapMin || null,
           secondOpinion: body.secondOpinion,

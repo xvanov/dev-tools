@@ -77,6 +77,12 @@ async function stored(commitmentId: number | string | null | undefined): Promise
 /** GET: a card's effective settings (its profile's applied under its own overrides), what it overrides, and the options. */
 async function forCard(commitmentId: number | string): Promise<Json> {
   const o = await stored(commitmentId);
+  if (!config.build.engine) {
+    // A goal session (src/dispatch/goal.ts) has two settings; with neither it uses your own defaults.
+    const G = require('../dispatch/goal.ts');
+    const own = { model: G.MODELS.includes(String(o.model)) ? o.model : null, effort: o.effort || null };
+    return { card: Number(commitmentId), settings: own, overrides: Object.fromEntries(Object.entries(own).filter(([, v]) => v)), options: { goal: true, models: G.MODELS, efforts: G.EFFORTS, profiles: [], defaults: {} } };
+  }
   const d = DEFAULTS();
   const profiles = await P().list();
   const p = o.profile ? profiles.find((x: Json) => x.name === o.profile) || null : null;
@@ -238,6 +244,7 @@ function treeNote(t: { parentRunId: number | null; depth: number }, max: number 
 
 /** Starts a run. What it made is undone when the session does not open. */
 async function start(o: { commitmentId?: number | string | null; task?: string | null; model?: string | null; profile?: string | null; effort?: string | null; repoPath?: string | null; costCapUsd?: number | null; wallCapMin?: number | null; idleAfterS?: number | null; origin?: string | null; secondOpinion?: string | null; sibling?: boolean; gate?: string | null; retries?: number | null; continueFrom?: { run: Row; handover: string } | null; parentRunId?: number | string | null }): Promise<Row> {
+  if (!config.build.engine) throw Object.assign(new Error('the Build engine is retired: Do and `pa do` open a Claude session with a goal (PA_BUILD_ENGINE=1 brings the engine back)'), { status: 409 });
   const dispatch = require('../dispatch');
   const commitmentId = o.commitmentId || null;
   // The Loop's next attempt (D38, src/build/loopRun.ts): the same worktree and branch, the handover in its prompt.

@@ -29,6 +29,8 @@ const { logger } = require('../../log.ts');
 
 const log = logger('build-run-routine');
 
+const RETIRED = 'scheduled Build runs are retired with the Build engine; use /schedule in Claude Code (PA_BUILD_ENGINE=1 brings them back)';
+
 function clip(s: unknown, n: number): string {
   const t = String(s || '').replace(/\s+/g, ' ').trim();
   return t.length > n ? `${t.slice(0, n)}…` : t;
@@ -55,6 +57,7 @@ async function buildToday(): Promise<{ scheduled: number; real: number }> {
 
 /** The checks that need the store: the profile, the repo, the model and effort. Used when a routine is saved. */
 async function verify(p: Row): Promise<void> {
+  if (!config.build.engine) throw new Error(RETIRED);
   const B = require('../../build/index.ts');
   await B.profiles().need(String(p.profile));
   if (p.model) B.checkModel(p.model);
@@ -63,6 +66,7 @@ async function verify(p: Row): Promise<void> {
 }
 
 async function run(params: Row, { dryRun = false, routine = null }: { dryRun?: boolean; routine?: Row | null } = {}) {
+  if (!config.build.engine) return skip(RETIRED, true);
   const B = require('../../build/index.ts');
   const O = require('../../build/origin.ts');
   const profile = await B.profiles().get(String(params.profile));

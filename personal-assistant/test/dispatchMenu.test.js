@@ -52,6 +52,14 @@ process.env.PA_WORKTREES_ROOT = dir;
 delete process.env.PA_BUILD_COST_CAP_USD;
 delete process.env.PA_BUILD_WALL_CAP_MIN;
 
+// A goal session (D47) has two settings, and says whose default it uses.
+{
+  const s = { settings: { model: null, effort: null }, overrides: {}, options: { goal: true, models: ['opus'], efforts: ['high'], defaults: {} } };
+  assert.strictEqual(M.summary(s), 'Claude session · your default model');
+  assert.deepStrictEqual(M.rows(s).map((r) => [r.field, r.options.map((o) => o.value)]), [['model', ['', 'opus']], ['effort', ['', 'high']]]);
+  assert.strictEqual(M.summary(M.optimistic(s, { model: 'opus', effort: 'high' })), 'Claude session · opus · high');
+}
+
 const { available } = require('../src/db/sqlite.ts');
 
 async function main() {

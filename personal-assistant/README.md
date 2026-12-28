@@ -603,8 +603,8 @@ to `trace_span` (kept `PA_TELEMETRY_RETENTION_DAYS`, default 30; `PA_TELEMETRY=0
 collector or cloud service. Spans carry ids, names and counts,
 never prompt or argument text.
 
-**The planner works ahead of you** (`src/agent/planner.ts`, every five minutes, `PA_PLANNER=0`
-turns it off). Each new ask on you from the last week is given a kind (reply, review, coding,
+**The planner works ahead of you** (`src/agent/planner.ts`, every five minutes; **off unless `PA_PLANNER=1`**:
+1 of its 54 offers was ever accepted. Its own research runs also need `PA_BUILD_ENGINE=1`). Each new ask on you from the last week is given a kind (reply, review, coding,
 investigate, meeting, decision, admin) once. An *investigate* ask with a known repo gets a
 read-only research run started on its own — `plan` mode, so it can neither commit nor push — at
 most `PA_EAGER_RUNS_PER_DAY` (2) a day and only within the daily budget; you get a toast with the
@@ -1010,7 +1010,22 @@ that is off or unreachable is an `ERROR` line on that cursor in `pa doctor`, not
 "termhub on X is too old" means that machine's termhub predates the route: run
 `termhub/windows/update.ps1` there. `pa sync --source claude_session_remote` runs it by hand.
 
-### Build: one Claude Code agent per task
+### Do: a Claude session with a goal
+
+A card's **Do**, `pa do`, an accepted card, New run and the chat's `build_start` / `session_start` all end in
+`dispatch.start`, which opens **one ordinary Claude Code session** in termhub (`src/dispatch/goal.ts`, decision D47): a
+fresh worktree on a `jarvis/…` branch from what origin's default branch is today, your own settings and skills, auto
+permission mode, and `/goal`, so it keeps working until a separate model agrees the brief's "Done when" holds (or 40
+turns pass). The brief (`goal-<id>.md`, beside the worktree) holds the card's words, what done means, and the rules: a
+draft PR at most, never a merge, a deploy or a message. The ☰ menu sets the model and effort; unset means your own
+default. One session per card and `PA_GOAL_MAX` (3) open at once: past that it asks you to read and close one first. The
+card stays open and moves to In progress while the session lives. A worktree is removed a day after its session closed,
+and only when everything in it is committed and pushed and it holds no other file, ignored ones included. `--profile research` keeps the session read-only by its brief.
+
+### Build: one Claude Code agent per task (retired, D47)
+
+**Off unless `PA_BUILD_ENGINE=1`.** Everything below describes the old engine. The Build page still shows its past runs;
+nothing starts new ones, and a `build_run` routine is skipped.
 
 `pa do`, a card's **Do**, the planner, an accepted card and the chat's `build_start` / `session_start` all end in
 `dispatch.start`, which hands the task to **Build** (`src/build`, decision D30): one interactive Claude Code

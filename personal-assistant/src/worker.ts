@@ -492,7 +492,12 @@ const memoryPass = (file: string, opts?: unknown) => () => (MEMORY_PASSES[file] 
     });
   }
 
-  // The digest (src/notify/digest.js): at PA_DIGEST_TIMES, what the assistant
+  // Worktrees of finished goal sessions (src/dispatch/goal.ts) with nothing left to lose.
+  every(3600, 'goal-sweep', async () => {
+    await require('./dispatch/goal.ts').sweep();
+  });
+
+  // The morning focus (src/notify/focus.ts), or with PA_FOCUS=0 the digest (src/notify/digest.js): at PA_DIGEST_TIMES, what the assistant
   // closed, what waits for a yes, who is late, and what the interrupt budget
   // held back. One query when no slot is due; a missed slot runs once.
   every(60, 'digest', async () => {

@@ -51,7 +51,8 @@ async function act(p: Json) {
   const plan: Json = { kind: p.kind, action: p.action, brief: p.brief, at: new Date().toISOString() };
   if (p.action === 'research') {
     const budget = require('../budget.ts');
-    const ok = P.mayResearch({
+    // Only the old engine has the read-only run this may start alone; without it, offered instead.
+    const ok = require('../config.ts').config.build.engine && P.mayResearch({
       startedToday: await researchToday(),
       perDay: config.planner.researchPerDay,
       budgetOk: await budget.allow('eager').catch(() => false),

@@ -492,6 +492,8 @@ const config = {
 
   dispatch: {
     port: envInt('PA_DISPATCH_PORT', 7300),
+    // Sessions Do may have open at once (src/dispatch/goal.ts): past this, reading them is the bottleneck.
+    goalMax: envInt('PA_GOAL_MAX', 3),
     // Loopback only. This process starts agents; it is not tailnet-safe.
     host: env('PA_DISPATCH_HOST', '127.0.0.1'),
     // Repos where a finished run's PR is merged once its checks pass
@@ -648,6 +650,9 @@ const config = {
   // page (agent.settings), which win over these; the model is the `summary` pass there.
   // PA_SUMMARY=0 stops it; at most maxPerRun sentences per run, one model call in flight per run.
   build: {
+    // The engine that ran Build agents (src/build start, the Loop, run trees). Retired: Do opens an ordinary
+    // Claude session with a /goal instead (src/dispatch/goal.ts, D47). 1 brings it back.
+    engine: env('PA_BUILD_ENGINE', '0') === '1',
     summaryEnabled: env('PA_SUMMARY', '1') !== '0',
     summaryModel: modelEnv('PA_SUMMARY_MODEL', 'azure/pa'),
     summaryEvery: envInt('PA_SUMMARY_EVERY', 5),
