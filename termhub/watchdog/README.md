@@ -151,6 +151,18 @@ that encoded specifics would mint a new one every outage and the library would n
 accumulate. Classification lives in `lib\diagnose.ps1`; the table of signatures and which
 ones are deliberately left to escalate is in [remedies/README.md](remedies/README.md).
 
+## Terminals frozen by memory (Linux)
+
+All terminals share `termhub-ptyd.service`'s memory limit, and above `MemoryHigh` the kernel
+stalls every process in it while `/api/health` stays ok. `terminal-memory.sh` handles that:
+
+- **`termhub-devservers.service`** moves dev servers (`next dev`, `vite`) into `devservers.slice`
+  within about 3 s of starting. The slice has its own limit (30% of RAM), so a runaway server is
+  killed alone. It must be that quick because memory already used does not move with a process.
+- **Every watchdog cycle** checks whether the terminals are being stalled. If a dev server is still
+  in there and over 1 GB, the biggest is stopped. Anything else is logged and shown as a desktop
+  notification, never killed.
+
 ## What it will not do
 
 - **Restart `sessiond` to fix a front problem.** `sessiond` serves every live terminal (the

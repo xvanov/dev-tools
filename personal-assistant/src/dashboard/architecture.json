@@ -1945,11 +1945,13 @@
       },
       "details": {
         "Why": "an outage once left the front down behind a port with nothing listening",
-        "Linux": "restarts only when termhub is down or unbound: a restart destroys every live terminal"
+        "Linux": "restarts only when termhub is down or unbound: a restart destroys every live terminal",
+        "Memory (Linux)": "termhub-devservers.service moves dev servers out of the terminals' memory allowance into devservers.slice; each watchdog cycle stops one that is still stalling the terminals"
       },
       "code": [
         "termhub/watchdog/watchdog.ps1",
         "termhub/watchdog/watchdog.sh",
+        "termhub/watchdog/terminal-memory.sh",
         "termhub/lib/watchdogSetup.ts"
       ]
     },

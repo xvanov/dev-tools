@@ -1,0 +1,8 @@
+[Unit]
+Description=Dev servers started from termhub terminals (moved here by watchdog/terminal-memory.sh)
+
+[Slice]
+# No MemoryHigh on purpose: a server over the limit should die, not freeze. Only what is
+# in this slice can be killed for it; the terminals have their own allowance.
+MemoryMax=30%
+MemorySwapMax=1G

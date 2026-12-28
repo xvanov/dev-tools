@@ -1,0 +1,12 @@
+[Unit]
+Description=Move dev servers out of the terminals' memory allowance (watchdog/terminal-memory.sh)
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env bash __DIR__/watchdog/terminal-memory.sh loop
+Restart=always
+RestartSec=5
+Nice=5
+
+[Install]
+WantedBy=default.target

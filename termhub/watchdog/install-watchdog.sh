@@ -52,7 +52,9 @@ fi
 
 if [ "$UNINSTALL" -eq 1 ]; then
   systemctl --user disable --now termhub-watchdog.timer 2>/dev/null || true
-  rm -f "$UNIT_DIR/termhub-watchdog.timer" "$UNIT_DIR/termhub-watchdog.service"
+  systemctl --user disable --now termhub-devservers.service 2>/dev/null || true
+  rm -f "$UNIT_DIR/termhub-watchdog.timer" "$UNIT_DIR/termhub-watchdog.service" \
+    "$UNIT_DIR/termhub-devservers.service" "$UNIT_DIR/devservers.slice"
   systemctl --user daemon-reload 2>/dev/null || true
   say "removed the watchdog timer. termhub itself keeps running."
   exit 0
@@ -73,7 +75,7 @@ render() {   # template -> stdout
 }
 
 changed=0
-for unit in termhub-watchdog.service termhub-watchdog.timer; do
+for unit in termhub-watchdog.service termhub-watchdog.timer termhub-devservers.service devservers.slice; do
   src="$TEMPLATE_DIR/$unit"
   dst="$UNIT_DIR/$unit"
   if [ ! -f "$src" ]; then
@@ -114,6 +116,19 @@ if [ "$enabled_state" != "enabled" ] || [ "$active_state" != "active" ]; then
 elif [ "$changed" -eq 1 ]; then
   systemctl --user restart termhub-watchdog.timer 2>/dev/null || true
   say "timer updated and reloaded"
+fi
+
+# The dev-server mover (terminal-memory.sh). Not fatal: termhub works without it.
+if ! systemctl --user is-enabled -q termhub-devservers.service 2>/dev/null \
+  || ! systemctl --user is-active -q termhub-devservers.service 2>/dev/null; then
+  if systemctl --user enable --now termhub-devservers.service 2>&1; then
+    say "enabled and started termhub-devservers.service"
+    changed=1
+  else
+    echo "watchdog: could not start termhub-devservers.service; a big dev server can still freeze the terminals." >&2
+  fi
+elif [ "$changed" -eq 1 ]; then
+  systemctl --user restart termhub-devservers.service 2>/dev/null || true
 fi
 
 # A --user timer dies with the user's session unless lingering is on, which is the

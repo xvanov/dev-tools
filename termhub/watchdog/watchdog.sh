@@ -508,6 +508,10 @@ cycle() {
     return 0
   fi
 
+  # Terminals can be frozen by their memory limit while termhub itself is healthy, so this
+  # is checked every cycle and not as a signature. Never escalates to a model.
+  bash "$SCRIPT_DIR/terminal-memory.sh" relieve || true
+
   diagnose
   if [ "$SIGNATURE" = "healthy" ]; then
     [ "$QUIET" -eq 1 ] || log ok "healthy: $BASE_URL ($SERVICE active)"
