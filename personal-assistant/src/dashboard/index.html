@@ -903,12 +903,13 @@ function commitmentCard(c) {
     // run shows on the card (Context → "follow job") and on Build; opening
     // its termhub session is an explicit click there, never a side effect.
     dispatchMenu.close(false);
-    toast('sending it on its way…');
-    // Do starts ONE Claude Code agent with the card's build settings (model,
-    // caps; D30). It stays on this page; the run is on Build, and opening its
-    // termhub session is an explicit click there.
+    toast('opening a session… (a large repo takes a few minutes to check out)');
+    // Do opens one Claude session with a goal (src/dispatch/goal.ts, D47), on the card's model and
+    // effort. It stays on this page; the card moves to In progress with a link to the session.
     const r = await post(`api/commitments/${c.id}/dispatch`, {});
-    toast(`run #${r.id} started on ${r.model}${r.branch ? ` (branch ${r.branch})` : ''} — follow it on Build`);
+    toast(r.route === 'goal'
+      ? `Claude session open${r.model ? ` on ${r.model}` : ''}${r.branch ? ` (branch ${r.branch})` : ''}: follow it from the card or in Run`
+      : `run #${r.id} started on ${r.model}${r.branch ? ` (branch ${r.branch})` : ''} — follow it on Build`);
     openContext.set(c.id, null);
   }));
   doneBtn.addEventListener('click', act(doneBtn, async () => {
@@ -1469,7 +1470,7 @@ function noteCard(n) {
 function offerDetails(p) {
   const pl = p.payload || {};
   const nodes = [];
-  nodes.push(el('div', { class: 'sub' }, 'Build agent (one Claude Code agent)' + (pl.model ? ' · ' + pl.model : '') + (pl.repoPath ? ' · ' + pl.repoPath : '')));
+  nodes.push(el('div', { class: 'sub' }, 'Opens a Claude session with a goal' + (pl.model ? ' · ' + pl.model : '') + (pl.repoPath ? ' · ' + pl.repoPath : '')));
   if (pl.routeReason) nodes.push(el('div', { class: 'sub' }, 'Why: ' + pl.routeReason));
   if (pl.brief) {
     nodes.push(el('details', { class: 'brief' },

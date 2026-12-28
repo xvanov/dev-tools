@@ -116,7 +116,6 @@ async function defaultBranch(repoPath: string): Promise<string> {
  * local-only work and starts from its local branch.
  */
 async function worktreeBase(repoPath: string): Promise<string> {
-  const base = await defaultBranch(repoPath);
   const remotes = (await git(repoPath, ['remote']).catch(() => '')).split(/\r?\n/).map((r) => r.trim());
   if (!remotes.includes('origin')) return defaultBranch(repoPath);
   // A clone keeps the origin/HEAD it was made with: after erp moved from develop to main, every run there
@@ -218,12 +217,19 @@ async function briefFor(
 }
 
 /**
- * Starts a run: one agent in Build (src/build/index.ts; D30), Claude Code or, for an opencode model or
- * tier, opencode (D36); `runtime` says which. Whatever
+ * Starts work on a card or a task: an ordinary Claude session with a /goal (src/dispatch/goal.ts; D47).
+ * Every way to start one (Do, `pa do`, the chat, an accepted card, New run) comes through here.
+ * With PA_BUILD_ENGINE=1, one agent in the old Build engine (src/build/index.ts; D30) instead: Claude Code
+ * or, for an opencode model or tier, opencode (D36); `runtime` says which. Whatever
  * the caller names beyond the commitment, task, repo and model (an end state, a
  * pipeline, a runtime) has no meaning there and is ignored.
  */
 async function start(o: StartOptions): Promise<Json> {
+  if (!config.build.engine) {
+    // Nothing starts alone: a session nobody asked for was the planner's, and it needs the engine's read-only mode.
+    if (o.mode === 'plan') throw new Error('an unattended research run needs the Build engine (PA_BUILD_ENGINE=1)');
+    return require('./goal.ts').start(o);
+  }
   const model = o.model ? require('../build/harness.ts').modelName(o.model) : null;
   const run: Json = await require('../build/index.ts').start({
     commitmentId: o.commitmentId || null, task: o.task || null, model, repoPath: o.repoPath || null,

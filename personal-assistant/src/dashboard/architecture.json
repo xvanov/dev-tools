@@ -25,7 +25,7 @@
       "id": "factory",
       "n": 3,
       "name": "Build",
-      "summary": "One agent per task (build-agent, D30) in a termhub session: Claude Code on the claude.ai subscription, or opencode for other models (D36). Do on a card or the chat's build_start opens it, `pa run` talks back, the Loop checks its done report and retries with a fresh agent (D38), a run may start child runs (D42), a 10 s heartbeat flags idle runs, the Build board (/factory) shows them. (The multi-persona software factory that sat here before was removed, D32.)"
+      "summary": "Do opens a Claude session with a /goal in termhub (D47, src/dispatch/goal.ts). The older engine below is retired, only with PA_BUILD_ENGINE=1. One agent per task (build-agent, D30) in a termhub session: Claude Code on the claude.ai subscription, or opencode for other models (D36). Do on a card or the chat's build_start opens it, `pa run` talks back, the Loop checks its done report and retries with a fresh agent (D38), a run may start child runs (D42), a 10 s heartbeat flags idle runs, the Build board (/factory) shows them. (The multi-persona software factory that sat here before was removed, D32.)"
     },
     {
       "id": "sessions",
@@ -918,6 +918,7 @@
         "build-heartbeat",
         "build-runs",
         "run-sessions",
+        "goal-sweep",
         "routines",
         "routine-suggest",
         "digest",
@@ -1303,7 +1304,7 @@
       },
       "details": {
         "Routes": "none to pick (D30): every dispatch is one Claude Code agent (build-agent); PA_DISPATCH_VIA, --via and --machine stay gone, and so do the factory flags of `pa do` (--delivery, --pipeline, --runtime, --kind, --done, --app) and PA_BUILD=factory",
-        "Card dispatch settings": "src/build/index.ts. GET /api/commitments/:id/build-settings answers {card, settings: {profile, model, effort, costCapUsd, wallCapMin, idleAfterS} (the profile applied under the card's own overrides), overrides, options: {models, efforts, profiles: [{name, description, model, effort}], defaults}}; POST the same path with {field: value | null} stores the card's profile, model, effort and cap overrides (null clears) in the setting table as build.card.<id>. Defaults: sonnet, PA_BUILD_COST_CAP_USD ($5), PA_BUILD_WALL_CAP_MIN (120). Job kind, runtime, end state, review and the factory caps are gone.",
+        "Card dispatch settings": "For a goal session (D47) only model and effort apply, and options.goal is true. With PA_BUILD_ENGINE=1: src/build/index.ts. GET /api/commitments/:id/build-settings answers {card, settings: {profile, model, effort, costCapUsd, wallCapMin, idleAfterS} (the profile applied under the card's own overrides), overrides, options: {models, efforts, profiles: [{name, description, model, effort}], defaults}}; POST the same path with {field: value | null} stores the card's profile, model, effort and cap overrides (null clears) in the setting table as build.card.<id>. Defaults: sonnet, PA_BUILD_COST_CAP_USD ($5), PA_BUILD_WALL_CAP_MIN (120). Job kind, runtime, end state, review and the factory caps are gone.",
         "Claude session (legacy)": "startSession: a Claude Code session in its own worktree via termhub POST /api/sessions. No production caller since D28; kept only while the land/drop/remote tests seed runs through it (docs/native/PLAN.md 8.6.3). If called it logs a warning and records an llm_spend row of unknown cost (purpose dispatch-session-unmetered)",
         "Unmetered starts": "the only agent session the PA still opens outside Build is the dashboard's resume of an existing Claude session (cards.openSession, claude --resume): logged and recorded in llm_spend with cost unknown (purpose session-resume-unmetered, backend claude_session_unmetered). The PA's own chat (Talk) is the chat surface, not dispatched work",
         "Offers": "src/dispatch/offer.ts: a card's \"Start an agent\" offer freezes the task, the repo (checked when the card is made, trusted at accept) and the model into the proposal; accepting it runs dispatch.start with exactly that. Cards from before D32 carry an end state, an app, a pipeline, models and done-criteria: they are accepted and Build ignores the extras",
@@ -1542,7 +1543,7 @@
       "id": "build-agent",
       "layer": "factory",
       "name": "Build agent (one agent per task)",
-      "role": "Do opens ONE interactive agent session in termhub: Claude Code on the claude.ai subscription, or opencode (real provider money) for an opencode model or model-stack tier (D36): the card's own words (no composing model call) plus one editable agent prompt, given as the command's opening prompt (src/build/agent-prompt.md), in a fresh git worktree on a new branch when the card names a repo. The agent decides the task's kind (draft PR, markdown report, other), uses subagents for long work, never merges or pushes the default branch, and finishes with `pa run done`.",
+      "role": "RETIRED by D47: starts nothing unless PA_BUILD_ENGINE=1; Do opens an ordinary Claude session with a /goal instead (src/dispatch/goal.ts, at most PA_GOAL_MAX (3) open at once, worktrees tidied by the goal-sweep pass). Past runs stay readable. What it did: Do opens ONE interactive agent session in termhub: Claude Code on the claude.ai subscription, or opencode (real provider money) for an opencode model or model-stack tier (D36): the card's own words (no composing model call) plus one editable agent prompt, given as the command's opening prompt (src/build/agent-prompt.md), in a fresh git worktree on a new branch when the card names a repo. The agent decides the task's kind (draft PR, markdown report, other), uses subagents for long work, never merges or pushes the default branch, and finishes with `pa run done`.",
       "stacks": {
         "work": "live",
         "personal": "live"

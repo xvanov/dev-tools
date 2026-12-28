@@ -8,9 +8,9 @@ A tool with an `AGENT.md` or `README.md` — read it before changing that tool.
 
 ## Build is one agent per task
 
-Coding work runs as **one agent per task** (Claude Code, or opencode for other models) in a termhub
-session (`personal-assistant/src/build`, see `personal-assistant/AGENT.md` "Build"). That is the way:
-improve it.
+Coding work runs as **one agent per task**: an ordinary Claude Code session with a `/goal` in termhub
+(`personal-assistant/src/dispatch/goal.ts`, see `personal-assistant/AGENT.md` "Do"). That is the way:
+improve it. The older engine in `personal-assistant/src/build` is retired (D47): do not extend it.
 The multi-persona `software-factory` was removed from the tree (recoverable from git at `4eee22f`).
 
 ## Ship every unit of work

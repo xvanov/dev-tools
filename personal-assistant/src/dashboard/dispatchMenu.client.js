@@ -1,6 +1,7 @@
 'use strict';
 
-// A Plan card's build settings, behind its ☰ button (PLAN.md D30). Do starts
+// A Plan card's settings, behind its ☰ button. Do opens a Claude session with a goal (D47; the server says
+// options.goal), which has two: model and effort. The rest is for PA_BUILD_ENGINE=1 (PLAN.md D30), where Do starts
 // ONE Claude Code agent (src/build): what is left to choose is the profile (a saved
 // agent setup: chore, feature, research, quick), the model (haiku, sonnet, opus or
 // fable; default sonnet, or the profile's), the effort and, optionally, the run's caps — a
@@ -35,6 +36,7 @@
   function summary(s) {
     if (!s || !s.settings) return 'build settings…';
     const v = s.settings;
+    if (s.options && s.options.goal) return ['Claude session', v.model || 'your default model', v.effort].filter(Boolean).join(' · ');
     return [v.profile, v.model, v.profile ? v.effort : null, `$${v.costCapUsd}`, hours(Number(v.wallCapMin)), v.secondOpinion ? `+ ${v.secondOpinion}` : null].filter(Boolean).join(' · ');
   }
 
@@ -45,6 +47,15 @@
    */
   function rows(s) {
     const d = (s.options && s.options.defaults) || {};
+    if (s.options && s.options.goal) {
+      return ['model', 'effort'].map((f) => {
+        const overridden = has(s.overrides, f);
+        return {
+          field: f, label: LABEL[f], value: overridden ? s.overrides[f] : '', overridden, badge: overridden ? 'set on this card' : 'default', placeholder: '',
+          options: [{ value: '', label: 'your own default' }].concat(((f === 'model' ? s.options.models : s.options.efforts) || []).map((x) => ({ value: x, label: x }))),
+        };
+      });
+    }
     const so = (s.options && s.options.secondOpinion) || { eligible: false, profiles: [] };
     return FIELDS.filter((f) => f !== 'secondOpinion' || so.eligible || has(s.overrides, 'secondOpinion')).map((f) => {
       const overridden = has(s.overrides, f);

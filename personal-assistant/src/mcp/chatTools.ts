@@ -636,6 +636,8 @@ async function sessionsTool({ machine = null, all = false }: { machine?: string 
 
 /** Pure. dispatch.start's result as the chat reports it. */
 function startedView(r: Json) {
+  // A goal session (D47) is no Build run: it is followed with `sessions`, not build_run.
+  if (r.route === 'goal') return { started: true, route: 'goal', session: r.url || null, session_id: r.session, branch: r.branch || null, repo: r.repoPath || null, model: r.model || null, note: 'an ordinary Claude session with a goal; see it with the sessions tool' };
   return { started: true, run: r.id, route: r.route || 'build', model: r.model || null, branch: r.branch || null, session: r.url || null, repo: r.repoPath || null, profile: r.profile || null };
 }
 
@@ -736,6 +738,7 @@ async function handle(name: string, args: Json = {}) {
       if (card?.proposal) throw new Error(`p${card.proposal} is an offer, not a card`);
       // A child of a working Build run (D42): build.start checks the tree's limits exactly as `pa run spawn` does.
       const parent = childOf(args);
+      if (!parent && !require('../config.ts').config.build.engine) return startedView(await require('../dispatch').start({ commitmentId: card ? card.commitment : null, task: args.task ? String(args.task) : null, repoPath: args.repo ? String(args.repo).trim() : null, model: args.model || null, profile: args.profile || null, effort: args.effort || null }));
       const r = await require('../build/index.ts').start({ commitmentId: card ? card.commitment : null, task: args.task ? String(args.task) : null, repoPath: args.repo ? String(args.repo).trim() : null, model: args.model || null, profile: args.profile || null, effort: args.effort || null, idleAfterS: args.idle_after_s || null, secondOpinion: parent ? null : args.second_opinion, ...(parent ? { parentRunId: parent.run, costCapUsd: parent.costCapUsd } : {}) });
       return { ...runView(r), url: r.url || null, ...(parent ? { cost_cap_usd: Number(r.cost_cap_usd) } : {}), ...(r.sibling ? { sibling: r.sibling, second_opinion_group: r.group } : {}) };
     }

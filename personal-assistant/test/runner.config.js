@@ -26,6 +26,10 @@ module.exports = {
     PA_TESTING: '1',
     PA_DATABASE_URL: 'postgres://pa:pa@127.0.0.1:1/blocked_in_tests',
     PA_TOASTS: '0',
+    // The retired Build engine's own tests (build*.test.js and friends) still guard it for PA_BUILD_ENGINE=1;
+    // goal.test.js turns it off to test what Do does now.
+    PA_BUILD_ENGINE: '1',
+    PA_FOCUS: '0',
     PA_NTFY: 'off',
     PA_CHAT_NUDGE: '0',
     // Nor write the turn log (src/chat/turnLog.ts): turnLog.test.js turns it on for its own store.

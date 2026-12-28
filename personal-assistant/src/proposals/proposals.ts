@@ -80,6 +80,7 @@ const HANDLERS = {
 };
 
 function describeStart(run: any) {
+  if (run.route === 'goal') return `a Claude session is open${run.model ? ` on ${run.model}` : ''}${run.url ? `: ${run.url}` : ''}`;
   return `run #${run.id} started (one Claude Code agent${run.model ? `, ${run.model}` : ''})`;
 }
 

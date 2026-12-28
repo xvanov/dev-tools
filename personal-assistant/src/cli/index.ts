@@ -588,6 +588,13 @@ const commands: Json = {
     // Inside a Build run, `pa do` starts a child of it (D42): the same limits and shared budget as `pa run spawn`.
     if (process.env.JARVIS_RUN_ID && /^\d+$/.test(process.env.JARVIS_RUN_ID)) o.parentRunId = Number(process.env.JARVIS_RUN_ID);
     const result = await dispatch.start(o);
+    if (result.route === 'goal') {
+      out(`Claude session with a goal · ${result.model || 'your default model'} · ${result.repoPath || '(no repo)'}`);
+      if (result.branch) out(`  branch   ${result.branch}`);
+      out(`  brief    ${result.brief}`);
+      out(`  session  ${result.url}`);
+      return;
+    }
     out(`run #${result.id} · Build agent · ${result.model}${result.profile ? ` · profile ${result.profile}` : ''}${result.machine ? ` · on ${result.machine}` : ''} · ${result.repoPath || '(no repo)'}`);
     if (result.sibling) out(`  second opinion: run #${result.sibling} on ${result.siblingProfile || 'another profile'}; one fused report when both end`);
     if (result.branch) out(`  branch   ${result.branch}`);

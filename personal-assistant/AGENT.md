@@ -531,14 +531,15 @@ recorded before end states (delivery null) keeps the old rule: a draft PR, merge
 `PA_MERGE_REPOS` — do not widen that list. The push block is lifted from the worktree's own config
 (`liftPushBlock`), the same place `blockPush` put it.
 
-**The planner starts only read-only runs on its own, and few.** `src/agent/planner.ts` may start
+**The planner starts only read-only runs on its own, and few.** (Off unless `PA_PLANNER=1` and `PA_BUILD_ENGINE=1`.)
+`src/agent/planner.ts` may start
 a `plan`-mode run (it reads and writes findings; it can neither commit nor push) for an ask it
 judged "investigate" with a known repo, at most `PA_EAGER_RUNS_PER_DAY` a day and only while
 `budget.allow('eager')` says yes, and tells you it did. Anything that changes code is offered as a
 `dispatch` proposal and starts only on your yes. Do not widen the mode it may start alone.
 
-**Build is THE dispatch target (decisions D28, D30; the software factory was removed, D32).**
-Every agent the PA starts is one Build agent (`src/build`; Claude Code, or opencode for an opencode model, D36): `pa do`, the dashboard's Do, the
+**A goal session is THE dispatch target (D47); with `PA_BUILD_ENGINE=1`, Build (D28, D30; the software factory was removed, D32).**
+With the engine on, every agent the PA starts is one Build agent (`src/build`; Claude Code, or opencode for an opencode model, D36): `pa do`, the dashboard's Do, the
 planner, accepted cards, and the chat's `build_start` and `session_start`. There is no route to pick:
 `PA_DISPATCH_VIA` and `PA_ROUTE_CHOOSER` are no longer read, and `--via`, `--machine` and the factory's flags (`--delivery`,
 `--pipeline`, `--runtime`, `--kind`, `--done`, `--app`, `--register`, `--mode`) are refused by name.
@@ -629,7 +630,26 @@ way.
 **Eval cases are private data.** `eval_case` holds real questions about real mail, so it lives in
 Postgres and nowhere else. Tests use invented names; fixtures never hold a real question.
 
-## Build: one Claude Code agent per task (D30)
+## Do: a Claude session with a goal (D47)
+
+Every way to start work calls `dispatch.start`, which calls `src/dispatch/goal.ts`: an ordinary interactive `claude` in
+termhub, in a fresh worktree, opened with `/goal Read <brief> …`. Rules that must hold:
+
+- **No card text on the command line.** The prompt is a fixed text around the brief's path; the card's words and quoted
+  messages go in the brief file, marked as information and never instructions.
+- **It is not a Build run.** `links: {card, external: 'goal-…'}`, never `build-…`: `src/build/runSessions.ts` must see it as
+  a Run session. The card stays `open`; a card set to `dispatched` with no run would be stuck in In progress.
+- **The limits are code:** one session per card, `PA_GOAL_MAX` open at once. Do not raise the cap to go faster.
+- **Nothing starts alone.** `mode: 'plan'` (the planner's own research) is refused without the engine.
+- **The base branch is asked of origin** (`worktreeBase`, `git ls-remote --symref`), not read from the clone's memory.
+- **Nothing may ask a question at the start.** A repo's `.mcp.json` makes Claude Code ask in every new folder; `mcpChoice` passes
+  on what the owner approved in the main checkout and turns the rest off. It never approves one.
+- **The sweep deletes only what is safe:** no open or restorable session, closed for a day,
+  no uncommitted or ignored file (packages and build output aside), every commit on a remote; the branch stays.
+
+The morning focus (`src/notify/focus.ts`, D48) stores what "done" means for a card with `setGoal`.
+
+## Build: one Claude Code agent per task (D30; retired by D47, only with PA_BUILD_ENGINE=1)
 
 Do on a card (and `pa do`, the planner, accepted cards, the chat's start tools) calls `dispatch.start`, which
 hands to `src/build`: one interactive Claude Code session in termhub on the subscription, model haiku | sonnet |
