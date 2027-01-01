@@ -117,6 +117,9 @@ const HELP = `pa — your context layer
     pa help secret                  every secret verb
     pa passkeys status|reset        passkey sign-in (PA_PASSKEYS=on); reset is the local-console recovery
 
+  The local coding model
+    pa local-model status|start|stop  the model that runs on this machine (pa help local-model)
+
   Routines
     pa routine add "<words>"        a recurring action, e.g. "every weekday at 8 pull main on all repos"
     pa routine add "<when>" --action build_run --profile <p> --prompt "<task>" [--repo <path>]
@@ -1669,6 +1672,7 @@ Object.assign(commands, require('./page.ts').make(out, fail));
 Object.assign(commands, require('./plan.ts').make(out, fail));
 Object.assign(commands, require('./turns.ts').make(out, fail));
 Object.assign(commands, require('./agents.ts').make(out, fail));
+Object.assign(commands, require('./localModel.ts').make(out, fail));
 
 // `pa help <topic>`: each module exports its own HELP. Required by a computed
 // path, so test/cliHelp.test.js loads every one (requiresResolve.test.js sees
@@ -1676,11 +1680,11 @@ Object.assign(commands, require('./agents.ts').make(out, fail));
 const HELP_TOPICS: Record<string, string> = {
   memory: './memory.ts', secret: './secret.ts', secrets: './secret.ts', passkeys: './passkeys.ts',
   run: './run.ts', routine: './routine.ts', routines: './routine.ts', task: './task.ts', card: './task.ts', cardplan: './task.ts', policy: './task.ts', e2e: './e2e.ts', audit: './audit.ts', page: './page.ts', pages: './page.ts', plan: './plan.ts', turns: './turns.ts',
-  profile: './agents.ts', profiles: './agents.ts', agents: './agents.ts',
+  profile: './agents.ts', profiles: './agents.ts', agents: './agents.ts', 'local-model': './localModel.ts',
 };
 
 /** Commands that never choose a model (or that read the store's model settings themselves): `main` skips models.refresh() for them. */
-const NO_MODELS = ['help', 'migrate', 'db', 'backup', 'restore', 'doctor', 'run', 'agents', 'profile', 'profiles', 'secret', 'secrets', 'passkeys', 'turns', 'audit', 'spend'];
+const NO_MODELS = ['help', 'migrate', 'db', 'backup', 'restore', 'doctor', 'run', 'agents', 'profile', 'profiles', 'secret', 'secrets', 'passkeys', 'turns', 'audit', 'spend', 'local-model'];
 
 async function main(argv: string[]) {
   const { command, args, flags, lists, ordered } = parseArgs(argv);

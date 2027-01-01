@@ -2123,6 +2123,34 @@
       ]
     },
     {
+      "id": "local-model",
+      "layer": "outside",
+      "name": "Local coding model",
+      "role": "Qwen4-35B-A3B on this machine's GPU, RAM and SSD (Strata), for private coding sessions in OpenCode. On demand: off until started.",
+      "stacks": {
+        "work": "live"
+      },
+      "where": {
+        "work": "http://127.0.0.1:8088 (OpenAI API at /v1), loopback only, API key in the data folder; scheduled task local-agent, no logon start"
+      },
+      "details": {
+        "Start and stop": "the Build page's Local model panel, `pa local-model start|stop|status` (src/localModel.ts), or local-agent/local-agent.ps1",
+        "Shares the GPU": "a start pauses pa-voice, audio capture, dictation and Ollama (the fast lane falls back to azure/pa) and a stop starts again what it paused",
+        "Used by": [
+          "OpenCode through `local-agent code`, which offers no other provider",
+          "termhub's `local` tier (termhub/model-stack.json)"
+        ],
+        "Storage": "%LOCALAPPDATA%\\local-agent: engine, model (32 GB), key, logs; conversations pushed out of the RAM cache, deleted on stop",
+        "Billing": "free (local)"
+      },
+      "code": [
+        "local-agent/local-agent.ps1",
+        "local-agent/config.json",
+        "personal-assistant/src/localModel.ts",
+        "personal-assistant/src/dashboard/localModel.ts"
+      ]
+    },
+    {
       "id": "github",
       "layer": "outside",
       "name": "GitHub",
@@ -2228,6 +2256,22 @@
       "from": "fast-lane",
       "to": "ollama",
       "label": "/api/chat, forced JSON"
+    },
+    {
+      "from": "dashboard",
+      "to": "local-model",
+      "label": "status, start, stop",
+      "stacks": [
+        "work"
+      ]
+    },
+    {
+      "from": "sessiond",
+      "to": "local-model",
+      "label": "OpenCode sessions on the local tier",
+      "stacks": [
+        "work"
+      ]
     },
     {
       "from": "fast-lane",

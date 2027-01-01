@@ -63,6 +63,9 @@ module.exports = {
     "repos.ts if (method === 'POST' && parts.length === 1 && parts[0] === 'sync') {": { verb: 'repos sync' },
     "repos.ts if (method === 'POST' && parts.length === 2 && (parts[1] === 'hide' || parts[1] === 'unhide')) {": { verb: 'repos hide' },
 
+    // ---- the local coding model ----
+    'localModel.ts /api/local-model/{start|stop}': { verb: ['local-model start', 'local-model stop'] },
+
     // ---- settings elsewhere ----
     "workflowLimits.ts } else if (req.method === 'POST') {": { gap: 'the workflow cost ceilings on the Map page: no verb' },
 

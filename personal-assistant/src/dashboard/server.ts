@@ -412,6 +412,8 @@ const ROUTES: Route[] = [
 
   // Workflow cost ceilings (dashboard/workflowLimits.ts): GET, and a POST behind X-PA there.
   { path: '/api/workflow-limits', handle: (c) => require('./workflowLimits.ts').route(c.req, c.res, c.url, c) },
+  // The local coding model on the Build page: status, start, stop (dashboard/localModel.ts).
+  { path: startsWith('/api/local-model'), handle: (c) => jsonModule(c, () => require('./localModel.ts')) },
   // The Memory tab, pre-meeting briefs and post-meeting debriefs. A POST needs X-PA.
   { path: startsWith('/api/memory/'), handle: (c) => jsonModule(c, () => require('./memory.ts')) },
   { path: startsWith('/api/meetings/'), handle: (c) => jsonModule(c, () => require('./meetings.ts')) },

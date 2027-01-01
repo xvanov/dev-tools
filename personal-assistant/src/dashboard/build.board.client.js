@@ -268,6 +268,17 @@
   }
 
   /** The header's one-line summary: the 5-hour and weekly meters as [{label, text, severity}] (empty when unknown). */
+  /** The Local model panel, pure: its headline, its small lines, and the button (verb null: nothing to press). */
+  function localView(s) {
+    var text = { up: s.busy ? 'Running, busy' : 'Running', stopped: 'Off', starting: 'Loading, about a minute', stopping: 'Stopping' }[s.state] || s.state;
+    var lines = [s.model];
+    if (s.state === 'up' && s.tokPerSec) lines.push('last reply ' + s.tokPerSec + ' tok/s');
+    if (s.paused.length) lines.push('Paused while it runs: ' + s.paused.join(', '));
+    if (s.state === 'stopped') lines.push('Starting it pauses voice, audio capture, dictation and Ollama.');
+    if (s.error) lines.push('Last error: ' + s.error);
+    var verb = s.state === 'up' ? 'stop' : s.state === 'stopped' ? 'start' : null;
+    return { text: text, lines: lines, verb: verb, label: verb === 'stop' ? 'Stop' : verb === 'start' ? 'Start' : 'Working…' };
+  }
   function usageSummary(u) {
     var out = [];
     if (!u || !u.ok) return out;
@@ -306,7 +317,7 @@
     return v.card ? String(v.card.id) : 'none';
   }
 
-  var pure = { sessionVerdict: sessionVerdict, sessionOrder: sessionOrder, matchValue: matchValue, extraView: extraView, usageSummary: usageSummary, resetsIn: resetsIn, meterView: meterView, dur: dur, money: money, elapsed: elapsed, decisionAnswers: decisionAnswers, resultLink: resultLink, pageCount: pageCount, evalRows: evalRows, lanes: lanes, order: order, grouped: grouped, isLive: isLive, isOpen: isOpen, loopChip: loopChip, attemptLines: attemptLines, nest: nest, treeChips: treeChips, PAGE: PAGE };
+  var pure = { sessionVerdict: sessionVerdict, sessionOrder: sessionOrder, matchValue: matchValue, extraView: extraView, usageSummary: usageSummary, localView: localView, resetsIn: resetsIn, meterView: meterView, dur: dur, money: money, elapsed: elapsed, decisionAnswers: decisionAnswers, resultLink: resultLink, pageCount: pageCount, evalRows: evalRows, lanes: lanes, order: order, grouped: grouped, isLive: isLive, isOpen: isOpen, loopChip: loopChip, attemptLines: attemptLines, nest: nest, treeChips: treeChips, PAGE: PAGE };
   if (typeof document === 'undefined') return pure;
 
   // ---- the browser half ------------------------------------------------------------
@@ -425,6 +436,32 @@
       rows.forEach(function (r) { table.append(el('tr', {}, td(r.profile), td(r.n, 'num'), td(r.pass, 'num'), td(r.cost, 'num'), td(r.wall, 'num'))); });
       box.replaceChildren(table);
     }).catch(function () { /* the table is optional */ });
+  }
+
+  // The local coding model (api/local-model): shown only where it is installed. Polled faster while it starts or stops.
+  function drawLocal(s) {
+    var sec = document.getElementById('localmodel');
+    var box = document.getElementById('localmodelbox');
+    if (!sec || !box) return;
+    sec.hidden = !s.installed;
+    if (!s.installed) return;
+    var v = localView(s);
+    var btn = el('button', { class: v.verb === 'start' ? 'primary' : '', type: 'button', text: v.label });
+    btn.disabled = !v.verb;
+    btn.addEventListener('click', function () {
+      btn.disabled = true;
+      post('api/local-model/' + v.verb).then(drawLocal).catch(function (e) { toast(e.message); }).then(loadLocal);
+    });
+    box.replaceChildren.apply(box, [el('div', {}, el('b', { text: v.text }))].concat(v.lines.map(function (l) { return el('div', { class: 'meta', text: l }); })).concat([el('div', { class: 'row' }, btn)]));
+  }
+  function loadLocal() {
+    clearTimeout(state.localTimer);
+    var wait = 30000;
+    return fetch('api/local-model').then(function (r) { return r.json(); }).then(function (s) {
+      if (s.state === 'starting' || s.state === 'stopping') wait = 3000;
+      drawLocal(s);
+    }).catch(function () { /* the panel is optional */ })
+      .then(function () { state.localTimer = setTimeout(loadLocal, wait); });
   }
 
   function load() {
@@ -850,7 +887,8 @@
   loadSessions();
   loadUsage();
   loadEval();
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(); loadSessions(); loadUsage(); loadEval(); } });
+  loadLocal();
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(); loadSessions(); loadUsage(); loadEval(); loadLocal(); } });
   window.addEventListener('focus', loadUsage);
   return Object.assign({ load: load }, pure);
 });
