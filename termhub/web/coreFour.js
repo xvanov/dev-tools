@@ -37,6 +37,8 @@
     return api('/api/model-stack' + (id ? '?session=' + encodeURIComponent(id) : '')).then(function (st) {
       ui.stack = st;
       window.coreFourPresets = (st.tiers || []).filter(function (t) { return t.available !== false; }).map(function (t) {
+        // The local tier's model may be off; `local-agent code` starts it first (app.js has the same line, so it shows once).
+        if (/^local\//.test(t.model)) return 'local-agent code --think ' + (t.thinking || 'low') + ' --auto';
         return t.harness === 'opencode' ? 'opencode -m ' + t.model : 'claude --dangerously-skip-permissions --model ' + t.model + (t.thinking ? ' --effort ' + t.thinking : '');
       });
       render();

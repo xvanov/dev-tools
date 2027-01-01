@@ -357,6 +357,8 @@ function providerEnv(existing: Json = {}, files?: string[]): Json {
 
 /** Pure: does an opencode command line choose its own model or conversation (then no default tier is applied)? */
 function choosesModel(command: string): boolean {
+  // `local-agent code` runs on the local model; a cloud default tier applied over it would send the code out.
+  if (require('../../restore.ts').LOCAL_AGENT_CODE.test(String(command || '').trim())) return true;
   return /(^|\s)(-m|--model|-s|--session|-c|--continue)(=|\s|$)/.test(String(command || ''));
 }
 

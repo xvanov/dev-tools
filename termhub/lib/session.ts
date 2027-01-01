@@ -16,7 +16,7 @@ type Json = import('./types.ts').Json;
 const cursorModel = require('./cursorModel.ts');
 const opencodeModel = require('./opencodeModel.ts');
 const opencodeApi = require('./opencodeApi.ts');
-const { injectAfterClaudeExe, injectAfterOpencodeExe, injectAfterCursorExe } = require('./restore.ts');
+const { injectAfterClaudeExe, injectAfterOpencodeExe, injectAfterCursorExe, LOCAL_AGENT_CODE } = require('./restore.ts');
 const { ScreenMirror } = require('./screenMirror.ts');
 const { OutputCoalescer } = require('./outputCoalescer.ts');
 const ptydClient = require('./ptydClient.ts');
@@ -94,6 +94,8 @@ function classifyCommand(command: any) {
   const tok = firstToken(command);
   if (/(^|[\\/])claude(\.exe|\.cmd)?$/i.test(tok)) return 'claude';
   if (/(^|[\\/])opencode(\.exe|\.cmd)?$/i.test(tok)) return 'opencode';
+  // `local-agent code` (../local-agent) is OpenCode on the local model, and hands its flags on to it.
+  if (LOCAL_AGENT_CODE.test(String(command).trim())) return 'opencode';
   if (isCursorAgentToken(tok)) return 'cursor';
   return 'shell';
 }
@@ -739,7 +741,9 @@ class Session {
       }
     };
 
-    opencodeApi.waitReady(port, 30000, () => api.closed || !this.alive).then((h: any) => {
+    // `local-agent code` may load its model first, which takes about a minute (its own limit is four).
+    const patience = LOCAL_AGENT_CODE.test(String(this.command || '').trim()) ? 300000 : 30000;
+    opencodeApi.waitReady(port, patience, () => api.closed || !this.alive).then((h: any) => {
       if (!h || api.closed) return;
       api.ready = true;
       refreshSession().then(() => {

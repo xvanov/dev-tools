@@ -143,7 +143,11 @@ function stripOpencodeServerFlags(command: any) {
 // Splice flags in right after the `opencode` executable token — the twin of
 // injectAfterClaudeExe above. Appending them instead would land them after a
 // `&&` in a compound command, i.e. on the wrong program entirely.
+// `local-agent code` starts OpenCode too, so its flags go after `code`.
+const LOCAL_AGENT_CODE = /^((?:\S*[\\/])?local-agent(?:\.cmd)?\s+code)(?=\s|$)/i;
+
 function injectAfterOpencodeExe(command: any, flags: any) {
+  if (LOCAL_AGENT_CODE.test(String(command).trim())) return String(command).trim().replace(LOCAL_AGENT_CODE, (m) => `${m} ${flags}`);
   return String(command).replace(
     /(^|[\\/\s"'])(opencode(?:\.exe|\.cmd)?)(?=$|[\s"'])/i,
     (m, pre, exe) => `${pre}${exe} ${flags}`
@@ -180,6 +184,6 @@ function restoreCursorCommand(command: any, agentSessionId: any) {
 module.exports = {
   restoreClaudeCommand, restoreOpencodeCommand, restoreCursorCommand,
   stripClaudeSessionFlags, injectAfterClaudeExe,
-  stripOpencodeServerFlags, injectAfterOpencodeExe,
+  stripOpencodeServerFlags, injectAfterOpencodeExe, LOCAL_AGENT_CODE,
   stripCursorSessionFlags, injectAfterCursorExe,
 };

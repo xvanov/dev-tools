@@ -195,6 +195,7 @@ const asst = (id, u, content, model = 'claude-opus-5-5') => J({ type: 'assistant
   delete process.env.OPENROUTER_API_KEY;
   assert.deepStrictEqual(O.initialChange(key, 'opencode', stack), { state: { tier: 'cheap', model: 'openrouter/deepseek/x', effort: 'high', maxTokens: 4096 }, note: null }, 'the default tier');
   assert.deepStrictEqual(O.initialChange(key, 'opencode -m opencode/big-pickle', stack).state, null, 'a command that names a model keeps it');
+  assert.deepStrictEqual(O.initialChange(key, 'local-agent code --think low', stack), { state: null, note: null }, 'the local agent is never moved to a cloud tier');
   assert.deepStrictEqual(O.initialChange(key, 'opencode --session ses_abc', stack).state, null, 'a resumed conversation keeps its model');
   assert.strictEqual(O.initialChange(key, 'opencode', { default: 'cc', tiers: stack.tiers }).state, null, 'a claude default is not an opencode Change');
   const nokey = O.initialChange({}, 'opencode', stack);

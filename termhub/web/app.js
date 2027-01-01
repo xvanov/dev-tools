@@ -1696,6 +1696,11 @@ const COMMAND_PRESETS = [
   'agent --trust --resume',
   'opencode',
   'opencode --auto',
+  // OpenCode on this machine's own model (../local-agent), by thinking level; the first asks before it acts.
+  'local-agent code',
+  'local-agent code --think none --auto',
+  'local-agent code --think low --auto',
+  'local-agent code --think high --auto',
 ];
 
 let cwdCombo = null;

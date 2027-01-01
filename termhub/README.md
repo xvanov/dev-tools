@@ -93,7 +93,9 @@ other machines to maintain.
 - **Claude Code launcher** — a directory field that autocompletes against the filesystem
   as you type (recents when blank), and a single editable command box (default
   `claude --dangerously-skip-permissions`, with presets you can pick or type over, or clear
-  for a plain shell); it opens a terminal there and runs it.
+  for a plain shell); it opens a terminal there and runs it. The `local-agent code` presets are
+  OpenCode on this machine's own model at a thinking level (none, low, high), and start the model
+  when it is off ([../local-agent](../local-agent/README.md)).
 - **Spoken announcements (opt-in per session)** — arm a Claude session (`POST
   /api/sessions/:id/voice {armed:true}`; the sidebar no longer has a toggle) and termhub tells you, out loud, when that session stops and is waiting on you. It watches Claude
   Code's own conversation transcript for the end of a turn, condenses the reply into two or

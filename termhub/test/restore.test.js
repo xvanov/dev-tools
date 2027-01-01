@@ -189,6 +189,17 @@ eq('a path to the executable is matched too',
 eq('a compound line injects into opencode, not the trailing command',
   injectAfterOpencodeExe('opencode && echo done', '--port 1234'),
   'opencode --port 1234 && echo done');
+eq('local-agent code takes the flags after `code`',
+  injectAfterOpencodeExe('local-agent code --think high --auto', '--port 1234'),
+  'local-agent code --port 1234 --think high --auto');
+eq('a path to local-agent is matched too',
+  injectAfterOpencodeExe('C:\\Users\\k\\.local\\bin\\local-agent.cmd code', '--port 1234'),
+  'C:\\Users\\k\\.local\\bin\\local-agent.cmd code --port 1234');
+eq('other local-agent verbs are left alone',
+  injectAfterOpencodeExe('local-agent status', '--port 1234'), 'local-agent status');
+eq('a restored local-agent session resumes the same conversation',
+  restoreOpencodeCommand('local-agent code --port 41057 --hostname 127.0.0.1 --think none', 'ses_abc'),
+  'local-agent code --think none --session ses_abc');
 check('opencode-ish names are not matched',
   injectAfterOpencodeExe('opencodex', '--port 1234') === 'opencodex',
   injectAfterOpencodeExe('opencodex', '--port 1234'));
