@@ -54,7 +54,8 @@ const { available } = require('../src/db/sqlite.ts');
   // Fields change; the ledger says who, why and what it replaced.
   const id = await card('Send the Q3 numbers to Ada');
   // A date a year ahead: a fixed one turns into "a date in the past" and fails the day it passes.
-  const DUE = `${new Date().getFullYear() + 1}-06-15`;
+  // Half a year out: always ahead, and inside the year src/util/when.ts accepts (next June was not, from January to June).
+  const DUE = new Date(Date.now() + 180 * 86400_000).toISOString().slice(0, 10);
   const r = await editCard(id, { title: 'Send Q3 numbers to Ada by Friday', due: DUE, note: 'she asked twice', reason: 'Ada moved the deadline' });
   assert.deepStrictEqual(r.changed, ['title', 'details', 'due']);
   const c = await row(id);
