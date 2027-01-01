@@ -314,7 +314,9 @@ class Session {
       const own = /(^|\s)--port(?:=|\s+)(\d{2,5})\b/.exec(this.command || '');
       if (own) {
         this.opencodePort = Number(own[2]); // its API watcher starts once the terminal is up (below)
-      } else {
+      } else if (!((require('./opencodeBin.ts').opencodeMajor() ?? 1) >= 2)) {
+        // opencode 2 rejects `--port`/`--hostname` on the TUI (it uses a shared background service with a new
+        // API instead), so a v2 launch gets no port and runs on the subprocess fallback path.
         this._opencodePortPromise = opencodeApi.freePort().catch(() => null);
       }
     }

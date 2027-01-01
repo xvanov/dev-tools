@@ -10,7 +10,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { opencodeBin } = require('../lib/opencodeBin.ts');
+const { opencodeBin, parseMajor } = require('../lib/opencodeBin.ts');
 
 const home = path.join(os.tmpdir(), 'no-such-home');
 const own = path.join(home, '.opencode', 'bin', 'opencode');
@@ -35,5 +35,11 @@ try {
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }
+
+// The major version decides whether termhub may splice `--port` in (v1 only; v2 rejects it)
+assert.strictEqual(parseMajor('opencode v2.4.5\n'), 2);
+assert.strictEqual(parseMajor('1.18.15'), 1);
+assert.strictEqual(parseMajor(''), null);
+assert.strictEqual(parseMajor('garbage'), null);
 
 console.log('opencodeBin: ok');
