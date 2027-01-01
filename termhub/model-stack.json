@@ -15,6 +15,7 @@
     { "alias": "workhorse-bm", "label": "WORKHORSE (B-)", "harness": "opencode", "model": "openrouter/deepseek/deepseek-v4.1-flash-1017", "thinking": "high", "perf": 70, "maxTokens": 65536, "note": "cheap and steady" },
     { "alias": "lightweight-cp", "label": "LIGHT (C+)", "harness": "opencode", "model": "openrouter/minimax/minimax-m3.1-flash", "thinking": "high", "perf": 62, "maxTokens": 65536, "note": "fast loops" },
     { "alias": "lightweight-c", "label": "LIGHT (C)", "harness": "opencode", "model": "openrouter/z-ai/glm-5.3-flash", "thinking": "high", "perf": 58, "maxTokens": 65536, "note": "cheap loops" },
+    { "alias": "local", "label": "LOCAL (this machine)", "harness": "opencode", "model": "local/qwen4-35b-a3b-ud-iq4_xs", "thinking": "low", "perf": null, "maxTokens": 8192, "note": "private and free; 32K context; start it first (local-agent)" },
     { "alias": "cc-fable", "label": "SOTA (S+) · subscription", "harness": "claude", "model": "claude-fable-5-2", "thinking": "high", "perf": 100, "note": "Claude Code on the subscription" },
     { "alias": "cc-opus", "label": "SOTA (S-) · subscription", "harness": "claude", "model": "opus", "thinking": "high", "perf": 95, "note": "Claude Code on the subscription" },
     { "alias": "cc-sonnet", "label": "WORKHORSE (A) · subscription", "harness": "claude", "model": "sonnet", "thinking": "medium", "perf": null, "note": "Claude Code on the subscription" },

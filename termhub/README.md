@@ -66,7 +66,8 @@ other machines to maintain.
   (`/cf/<session id>/mcp`); Claude Code sees it as `mcp__jarvis__core_four` (termhub adds one
   `--mcp-config` file), opencode as `jarvis_core_four` (an `mcp` entry in its config).
   The **model stack** (`model-stack.json`) is ia3-1's: eleven OpenRouter tiers from SOTA (S+) to LIGHT
-  (C), plus Claude Code tiers on the subscription, each with perf, price, context, thinking level and
+  (C), a `local` tier for the model [local-agent](../local-agent/) runs on this machine (offered only where
+  its OpenCode provider is installed, and answering only while it runs), plus Claude Code tiers on the subscription, each with perf, price, context, thinking level and
   output cap (price and context from opencode's registry). An opencode session started without `-m`
   starts on the stack's `default` tier; the footer names the tier, not the brand (`(not in stack)`
   otherwise). OpenRouter needs a key: termhub passes `OPENROUTER_KEY` from the repo's `.env` to opencode
