@@ -28,7 +28,8 @@ local-agent stop
 
 `start` pauses `pa-voice`, audio capture, voice dictation and Ollama: with them on the card there is not
 enough graphics memory. While Ollama is off, Jarvis's voice fast lane uses `azure/pa`, a cloud model.
-`-KeepOthers` leaves them running.
+`-KeepOthers` leaves them running. It does not touch the browser: Firefox can hold 2 GB of the card. Set it to Power saving in
+Settings > System > Display > Graphics, and start the model after that, because it takes its share of the card when it loads.
 
 OpenCode asks before it edits a file or runs a command. `--auto` turns that off: use it only in a repo
 whose state you can throw away. OpenCode has no sandbox.
@@ -85,7 +86,7 @@ always needs the key: the script fixes both, and no setting changes them. `share
 | Setting | Value | Why |
 |---|---|---|
 | quantization | UD-IQ4_XS, 32 GB | fits 64 GB of RAM with room for an editor and a browser |
-| context | 32K, int8 KV | the cache stays on the GPU. OpenCode's own prompt takes about 8K of it |
+| context | 256K, int8 KV | above 32K Strata keeps part of the cache in RAM, so it costs little speed; see Measured. OpenCode's own prompt takes about 8K of it |
 | drafting | MTP, 4 tokens ahead (`spec=4`) | the model's own draft head; 4 ahead averaged 85 tok/s, 3 ahead 81, which is within the noise |
 | expert cache | automatic | Strata fills the free graphics memory and keeps 512 MiB in reserve |
 | GPU share of uncached experts | 20% (`pcie-frac=0.2`) | left alone, the engine moves this work to the GPU when the CPU is busy and does not move it back. 5% and 45% are both slower |
@@ -109,6 +110,20 @@ coding prompts of 220 tokens each and one prompt of 6,455 tokens. `evaluate.py`:
 
 The first run after a start is the slowest. Answers vary a little from run to run even at temperature 0, so one run of ten
 tasks moves by one or two; the levels are not ranked by these numbers.
+
+Context size, same day, Firefox and Teams closed. "Nearly full" is one prompt of about 90% of the context, with a fact near its
+start that the answer had to repeat; it did at every size. Memory left is Windows' commit limit, which other programs share.
+
+| Context | Generation | Generation, nearly full | Reading it all | Memory left, lowest |
+|---|---|---|---|---|
+| 32K | 96 tok/s | 92 tok/s | 21 s | 12.5 GB |
+| 64K | 90 | 85 | 40 s | 11.4 GB |
+| 128K | 89 | 84 | 68 s | 9.8 GB |
+| **256K** | 88 | 74 | 150 s | 7.9 GB |
+| 512K | 86 | 54 | 349 s | 5.0 GB |
+
+The model itself goes to 1M; that was not tried, for lack of memory. If other programs run short, set 128K in `config.json`
+(`context` and `--context` in `args`).
 
 Also tried, and not better: letting the engine choose the GPU share, `spec=5`, keeping the CPU work on the performance cores
 (slower), and keeping only 256 MiB of graphics memory in reserve. llama.cpp b13876 reached 33 tok/s with the energy saver

@@ -241,7 +241,7 @@ function Invoke-Code {
     $env:OPENCODE_CONFIG = Join-Path $Data "opencode-$think.json"
     Write-OpencodeConfig $think $env:OPENCODE_CONFIG
     Set-RememberedLevel $think
-    # Claude Code's skills alone take about 8K of the 32K context. The rest is traffic a local agent does not need.
+    # Claude Code's skills alone take about 8K of context, read again in every new session. The rest is traffic a local agent does not need.
     foreach ($n in @('CLAUDE_CODE_SKILLS', 'MODELS_FETCH', 'AUTOUPDATE', 'LSP_DOWNLOAD', 'DEFAULT_PLUGINS')) { Set-Item "env:OPENCODE_DISABLE_$n" '1' }
     Push-Location $dir
     try { & (Join-Path $Data $Cfg.opencode) @args2 } finally { Pop-Location }
