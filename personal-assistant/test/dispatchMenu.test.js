@@ -49,6 +49,8 @@ process.env.PA_DB = 'sqlite';
 process.env.PA_SQLITE_PATH = path.join(dir, 'pa_test_dispatch_menu.sqlite');
 process.env.PA_SQLITE_KEY = 'dispatch-menu-test-key';
 process.env.PA_WORKTREES_ROOT = dir;
+// termhub is away: a real one on this machine would answer with the tiers its own opencode can reach.
+process.env.PA_TERMHUB_URL = 'http://127.0.0.1:1';
 delete process.env.PA_BUILD_COST_CAP_USD;
 delete process.env.PA_BUILD_WALL_CAP_MIN;
 
