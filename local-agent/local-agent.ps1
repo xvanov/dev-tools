@@ -6,10 +6,13 @@
     local-agent start       free the GPU, load the model, wait until it answers
     local-agent stop        unload the model, start again whatever `start` stopped
     local-agent status      is it up, on which settings, and what it costs (-Json for programs)
-    local-agent code [dir]  OpenCode in a folder, local model only (more arguments go to OpenCode)
+    local-agent code [--think none|low|high] [dir]
+                            OpenCode in a folder, local model only (more arguments go to OpenCode)
     local-agent bench       measure speed and memory (about a minute)
     local-agent logs        the end of the server's log
-    local-agent install     folders, API key, OpenCode config, the on-demand task (no logon start);
+    local-agent share on    let your other machines use the model over Tailscale (share off ends it)
+    local-agent install     folders, API key, OpenCode config, the on-demand task (no logon start),
+                            and the 'local-agent' command in ~\.local\bin;
                             -Jarvis also puts OpenCode and the local model where termhub finds them
     local-agent uninstall   remove the task and the config it wrote; -Purge also removes engine and model
 
@@ -18,7 +21,7 @@
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'code', 'bench', 'logs', 'install', 'uninstall', 'serve', 'help')][string]$Verb = 'help',
+    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'code', 'bench', 'logs', 'share', 'install', 'uninstall', 'serve', 'help')][string]$Verb = 'help',
     [switch]$Json,
     [switch]$KeepOthers,
     [switch]$Purge,
@@ -79,6 +82,13 @@ function Test-Health {
     } catch { return $false }
 }
 
+# Windows' energy saver holds the GPU and CPU to about a third of their speed, on mains power too. 1 = on, 2 = off.
+function Test-EnergySaver {
+    $v = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Power' -Name EnergySaverState -ErrorAction SilentlyContinue
+    return [bool]($v -and $v.EnergySaverState -eq 1)
+}
+function Show-EnergySaver { if (Test-EnergySaver) { Write-Warning "Windows' energy saver is on: the model runs at about a third of its speed. Settings > System > Power & battery > Energy saver." } }
+
 function Get-Gpu {
     try {
         $v = (& nvidia-smi --query-gpu=memory.used,memory.free,temperature.gpu,power.draw --format=csv,noheader,nounits 2>$null | Select-Object -First 1) -split ',\s*'
@@ -137,6 +147,7 @@ function Read-Stopped { if (Test-Path $StoppedFile) { $a = Get-Content $StoppedF
 # ---- verbs -------------------------------------------------------------------------------
 
 function Invoke-Start {
+    Show-EnergySaver
     if (Test-Health) { Write-Host "Already running at $Url"; return }
     foreach ($f in @($Strata, $Model, $KeyFile)) { if (-not (Test-Path $f)) { throw "missing $f - run: local-agent install" } }
     if (-not $KeepOthers) {
@@ -189,21 +200,70 @@ function Get-Status {
     return [ordered]@{
         up = $up; loading = -not $up -and "$((Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue).State)" -eq 'Running'; url = $Url; model = $Cfg.alias; file = Split-Path $Model -Leaf
         pid = if ($s.Count) { [int]$s[0].ProcessId } else { $null }; serverRamGb = if ($s.Count) { [math]::Round(($s | Measure-Object WorkingSetSize -Sum).Sum / 1GB, 1) } else { $null }
-        ramAvailableGb = [math]::Round($os.FreePhysicalMemory / 1MB, 1); gpu = Get-Gpu; stopped = @(Read-Stopped); installed = (Test-Path $Strata) -and (Test-Path $Model)
+        ramAvailableGb = [math]::Round($os.FreePhysicalMemory / 1MB, 1); gpu = Get-Gpu; energySaver = Test-EnergySaver; stopped = @(Read-Stopped); installed = (Test-Path $Strata) -and (Test-Path $Model)
     }
 }
 
+# OpenCode's config with the thinking level as its agents' default, so a session starts on it (Ctrl+T changes it there).
+$ThinkLevels = @('none', 'low', 'high')
+function Write-OpencodeConfig([string]$Think, [string]$File) {
+    $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'opencode.json'))
+    $text = $text.Replace('__URL__', $Url).Replace('__ALIAS__', $Cfg.alias).Replace('__KEYFILE__', $KeyFile.Replace('\', '/')).Replace('__THINK__', $Think).Replace('"__CONTEXT__"', "$($Cfg.context)").Replace('"__OUTPUT__"', "$($Cfg.maxOutput)")
+    [IO.File]::WriteAllText($File, $text)
+}
+
+# OpenCode remembers the level last picked with Ctrl+T, and that beats the config. So --think is written there too,
+# which also makes its window show the level. Everything else in the file is kept; one it cannot read is left alone.
+function Set-RememberedLevel([string]$Think) {
+    $f = Join-Path $HOME '.local\state\opencode\model.json'
+    try {
+        $m = if (Test-Path $f) { Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json } else { [pscustomobject]@{ recent = @(); favorite = @() } }
+        if (-not $m.PSObject.Properties['variant']) { $m | Add-Member variant ([pscustomobject]@{}) }
+        $m.variant | Add-Member -Force "local/$($Cfg.alias)" $Think
+        New-Item -ItemType Directory -Force (Split-Path $f) | Out-Null
+        [IO.File]::WriteAllText($f, ($m | ConvertTo-Json -Depth 10 -Compress))
+    } catch { Write-Warning "could not set the remembered thinking level ($f): $($_.Exception.Message)" }
+}
+
 function Invoke-Code {
-    if (-not (Test-Health)) { Invoke-Start }
-    $args2 = @($Rest)
+    # --think is taken out here; everything else is OpenCode's. Written as OpenCode's own flags are, and as client.sh takes it.
+    $think = "$($Cfg.think)"; $args2 = @(); $all = @($Rest)
+    for ($i = 0; $i -lt $all.Count; $i++) {
+        if ($all[$i] -eq '--think') { $i++; $think = if ($i -lt $all.Count) { $all[$i] } else { '' } }
+        elseif ($all[$i] -like '--think=*') { $think = $all[$i].Substring(8) }
+        else { $args2 += $all[$i] }
+    }
+    if ($ThinkLevels -notcontains $think) { throw "--think takes one of: $($ThinkLevels -join ', ')" }
+    if (Test-Health) { Show-EnergySaver } else { Invoke-Start }
     $dir = (Get-Location).Path
     if ($args2.Count -and (Test-Path $args2[0] -PathType Container)) { $dir = (Resolve-Path $args2[0]).Path; $args2 = @($args2 | Select-Object -Skip 1) }
     # This config alone: it offers no provider but the local one, so nothing typed here can leave the machine by model choice.
-    $env:OPENCODE_CONFIG = $OpencodeConfig
+    $env:OPENCODE_CONFIG = Join-Path $Data "opencode-$think.json"
+    Write-OpencodeConfig $think $env:OPENCODE_CONFIG
+    Set-RememberedLevel $think
     # Claude Code's skills alone take about 8K of the 32K context. The rest is traffic a local agent does not need.
     foreach ($n in @('CLAUDE_CODE_SKILLS', 'MODELS_FETCH', 'AUTOUPDATE', 'LSP_DOWNLOAD', 'DEFAULT_PLUGINS')) { Set-Item "env:OPENCODE_DISABLE_$n" '1' }
     Push-Location $dir
     try { & (Join-Path $Data $Cfg.opencode) @args2 } finally { Pop-Location }
+}
+
+# The server itself stays on loopback. Tailscale carries it to the tailnet only, over HTTPS, and the key is still needed.
+function Invoke-Share([string]$What) {
+    $ts = Get-Command tailscale -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+    if (-not $ts) { $ts = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe' }
+    if (-not (Test-Path $ts)) { throw 'Tailscale is not installed' }
+    $port = [int]$Cfg.sharePort
+    switch ($What) {
+        'on' {
+            & $ts serve --bg "--https=$port" $Url | Out-Null
+            if ($LASTEXITCODE) { throw 'tailscale serve failed' }
+            $name = ((& $ts status --json | Out-String | ConvertFrom-Json).Self.DNSName).TrimEnd('.')
+            Write-Host "Shared with your tailnet at https://${name}:$port (the key in $KeyFile is required)."
+            Write-Host "On the other machine: bash dev-tools/local-agent/client.sh setup https://${name}:$port"
+        }
+        'off' { & $ts serve "--https=$port" off; if ($LASTEXITCODE) { throw 'tailscale serve failed (was it shared?)' }; Write-Host 'No longer shared.' }
+        default { & $ts serve status }
+    }
 }
 
 # What the task runs. `strata launch` returns once the server is up, so this stays until the server is gone:
@@ -225,9 +285,7 @@ function Invoke-Install {
         [IO.File]::WriteAllText($KeyFile, ([BitConverter]::ToString($b) -replace '-', '').ToLower())
         Write-Host "API key written to $KeyFile"
     }
-    $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'opencode.json'))
-    $text = $text.Replace('__URL__', $Url).Replace('__ALIAS__', $Cfg.alias).Replace('__KEYFILE__', $KeyFile.Replace('\', '/')).Replace('"__CONTEXT__"', "$($Cfg.context)").Replace('"__OUTPUT__"', "$($Cfg.maxOutput)")
-    [IO.File]::WriteAllText($OpencodeConfig, $text)
+    Write-OpencodeConfig "$($Cfg.think)" $OpencodeConfig
     Write-Host "OpenCode config: $OpencodeConfig"
     $me = Join-Path $PSScriptRoot 'local-agent.ps1'
     $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$me`" serve"
@@ -239,19 +297,28 @@ function Invoke-Install {
     foreach ($f in @($Strata, $Model, (Join-Path $Data $Cfg.opencode))) { if (-not (Test-Path $f)) { Write-Warning "not there yet: $f (README.md, Install)" } }
 }
 
+# The 'local-agent' command, for any terminal (termhub's New terminal list types it).
+$Shim = Join-Path $HOME '.local\bin\local-agent.cmd'
+function Install-Shim {
+    New-Item -ItemType Directory -Force (Split-Path $Shim) | Out-Null
+    [IO.File]::WriteAllText($Shim, "@powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot 'local-agent.ps1')`" %*`r`n")
+    Write-Host "Command: $Shim"
+}
+
 # What Jarvis needs: OpenCode where termhub and the personal assistant look for it, and the local provider in
 # OpenCode's own config, because a Jarvis session does not run through 'local-agent code'. A file already there is kept.
-$JarvisBin = Join-Path $HOME '.opencode\bin\opencode.exe'
+$JarvisBins = @((Join-Path $HOME '.opencode\bin\opencode.exe'), (Join-Path $HOME '.local\bin\opencode.exe')) # the second is on PATH
 $JarvisConfig = Join-Path $HOME '.config\opencode\opencode.json'
 $JarvisMark = Join-Path $Data 'jarvis-links.json'
 
 function Install-Jarvis {
     $made = @()
     if (Test-Path $JarvisMark) { $a = Get-Content $JarvisMark -Raw -Encoding UTF8 | ConvertFrom-Json; $made = @($a | ForEach-Object { "$_" }) }
-    if (Test-Path $JarvisBin) { Write-Host "Kept: $JarvisBin" } else {
-        New-Item -ItemType Directory -Force (Split-Path $JarvisBin) | Out-Null
-        New-Item -ItemType HardLink -Path $JarvisBin -Target (Join-Path $Data $Cfg.opencode) | Out-Null
-        $made += $JarvisBin; Write-Host "Linked: $JarvisBin"
+    foreach ($bin in $JarvisBins) {
+        if (Test-Path $bin) { Write-Host "Kept: $bin"; continue }
+        New-Item -ItemType Directory -Force (Split-Path $bin) | Out-Null
+        New-Item -ItemType HardLink -Path $bin -Target (Join-Path $Data $Cfg.opencode) | Out-Null
+        $made += $bin; Write-Host "Linked: $bin"
     }
     if ((Test-Path $JarvisConfig) -and $made -notcontains $JarvisConfig) { Write-Warning "$JarvisConfig exists and was kept; copy the 'local' provider from $OpencodeConfig into it" } else {
         $c = Get-Content $OpencodeConfig -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -267,13 +334,14 @@ function Install-Jarvis {
 
 function Invoke-Uninstall {
     Invoke-Stop
+    try { Invoke-Share 'off' } catch { Write-Host 'It was not shared.' }
     if (Test-Path $JarvisMark) {
         $a = Get-Content $JarvisMark -Raw -Encoding UTF8 | ConvertFrom-Json
         foreach ($f in @($a | ForEach-Object { "$_" })) { if (Test-Path $f) { Remove-Item $f; Write-Host "removed $f" } }
         Remove-Item $JarvisMark
     }
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    foreach ($f in @($OpencodeConfig, $KeyFile)) { if (Test-Path $f) { Remove-Item $f } }
+    foreach ($f in @($OpencodeConfig, $KeyFile, $Shim) + @($ThinkLevels | ForEach-Object { Join-Path $Data "opencode-$_.json" })) { if (Test-Path $f) { Remove-Item $f } }
     if ($Purge) {
         foreach ($d in @('engine', 'strata', 'models', 'packs', 'opencode', 'dl', 'logs', 'conversation-spill')) { $p = Join-Path $Data $d; if (Test-Path $p) { Remove-Item $p -Recurse -Force; Write-Host "removed $p" } }
     } else { Write-Host "Engine and model are still in $Data (uninstall -Purge removes them)." }
@@ -283,7 +351,8 @@ switch ($Verb) {
     'start' { Invoke-Start }
     'stop' { Invoke-Stop }
     'serve' { Invoke-Serve }
-    'install' { Invoke-Install; if ($Jarvis) { Install-Jarvis } }
+    'share' { Invoke-Share "$($Rest | Select-Object -First 1)" }
+    'install' { Invoke-Install; Install-Shim; if ($Jarvis) { Install-Jarvis } }
     'uninstall' { Invoke-Uninstall }
     'code' { Invoke-Code }
     'logs' {

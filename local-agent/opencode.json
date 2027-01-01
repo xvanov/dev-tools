@@ -35,6 +35,10 @@
       }
     }
   },
+  "agent": {
+    "build": { "model": "local/__ALIAS__", "variant": "__THINK__" },
+    "plan": { "model": "local/__ALIAS__", "variant": "__THINK__" }
+  },
   "permission": {
     "edit": "ask",
     "webfetch": "ask",
