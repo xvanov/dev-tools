@@ -82,7 +82,8 @@ const waitFor = async (fn) => { for (let i = 0; i < 50 && !fn(); i++) await new 
     await hooks['chat.params']({ sessionID: 's', agent: 'build', model: { providerID: 'p', id: 'm' }, message: {} }, out);
     assert.strictEqual(out.maxOutputTokens, 1234, 'the output cap applies');
     await waitFor(() => got.length >= 2);
-    assert.deepStrictEqual(got.map((g) => [g.agent, g.prompt_mode, g.max_tokens]), [['title', 'default', 1234], ['build', 'override', 1234]]);
+    // Two reports sent without waiting for each other: they arrive in either order.
+    assert.deepStrictEqual(got.map((g) => [g.agent, g.prompt_mode, g.max_tokens]).sort(), [['build', 'override', 1234], ['title', 'default', 1234]]);
 
     assert.strictEqual(hooks.tool, undefined, 'no tool of its own: core_four is served over MCP');
     srv.close();
