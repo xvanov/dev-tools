@@ -1,0 +1,14 @@
+{
+  "alias": "qwen4-35b-a3b-ud-iq4_xs",
+  "port": 8088,
+  "context": 32768,
+  "maxOutput": 8192,
+  "strata": "strata\\terminal\\current\\bin\\strata.cmd",
+  "opencode": "opencode\\node_modules\\opencode-windows-x64\\bin\\opencode.exe",
+  "model": "models\\unsloth-Qwen4-35B-A3B\\UD-IQ4_XS\\Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+  "args": ["--context", "32768", "--kv", "int8", "--vision", "off", "--parallel", "1", "--mtp", "on", "--tune", "skip", "--thinking", "on", "--effort", "low",
+    "--set", "conversation-cache-mib=2048", "--set", "pcie-frac=0.2"],
+  "minFreeVramMiB": 6500,
+  "loadTimeoutSeconds": 240,
+  "pauseTasks": ["pa-voice", "pa-capture-mic", "pa-capture-loopback"]
+}

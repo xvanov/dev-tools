@@ -3,7 +3,7 @@
 Monorepo of independent personal tools, one directory each. The main system is **Jarvis**:
 `personal-assistant` (the PA: Ask, Plan, Build), `termhub` + `ptyd` (Run: terminal sessions), `jarvisd`
 (the PA and termhub's front compiled on Bun), `desktop` (Tauri shell). Smaller tools: `voice-dictation`,
-`claude-ctx-statusline`, `disk-janitor`, `keep-awake`, `summarize-recording`, `bootstrap`, `ios-messages`.
+`claude-ctx-statusline`, `disk-janitor`, `keep-awake`, `local-agent`, `summarize-recording`, `bootstrap`, `ios-messages`.
 A tool with an `AGENT.md` or `README.md` — read it before changing that tool.
 
 ## Build is one agent per task

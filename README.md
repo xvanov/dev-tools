@@ -14,6 +14,7 @@ Internal tooling for AI-assisted workflows: push-to-talk dictation, batch transc
 | [termhub](./termhub/) | Mobile-friendly web terminal over Tailscale — one server per machine; open/reattach shell sessions, incl. Claude Code (Windows + Linux) |
 | [desktop](./desktop/) | Jarvis desktop shell (Tauri 2, plan 7.6): the stack's browser shell in its own window, tray, notifications for what needs you, work/personal switcher (Windows + Linux) |
 | [ptyd](./ptyd/) | Rust terminal host for termhub (plan 5.1): owns the PTYs and speaks sessiond's session protocol; the only PTY host (node-pty retired, plan Exit 5) |
+| [local-agent](./local-agent/) | A private coding agent on this machine: Qwen4-35B-A3B on the local GPU with OpenCode, started on demand from Jarvis or the terminal (Windows) |
 | [jarvisd](./jarvisd/) | Jarvis core on Bun (plan 4.1, [docs/native/JARVISD.md](./docs/native/JARVISD.md)): one compiled executable that runs the PA worker and its supervisor, and termhub's front |
 | [disk-janitor](./disk-janitor/) | Safe, scheduled reclamation of rebuildable disk space (package caches, unused Docker images/build cache, aged temp/cache); whitelist-only, never touches user data (Windows + Ubuntu/Debian) |
 | [personal-assistant](./personal-assistant/) | Context layer over Outlook/Teams/GitLab/meetings that distils asks into typed commitments, dispatches them to Claude Code sessions you can attach to, and drafts the reply when the work lands |

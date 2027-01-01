@@ -68,3 +68,4 @@ termhub/test/mobile/out/
 .cache/
 # and termhub's model stack (core four, D35)
 !termhub/model-stack.json
+!local-agent/*.json
