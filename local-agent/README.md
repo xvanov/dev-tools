@@ -87,6 +87,7 @@ always needs the key: the script fixes both, and no setting changes them. `share
 |---|---|---|
 | quantization | UD-IQ4_XS, 32 GB | fits 64 GB of RAM with room for an editor and a browser |
 | context | 256K, int8 KV | above 32K Strata keeps part of the cache in RAM, so it costs little speed; see Measured. OpenCode's own prompt takes about 8K of it |
+| chats kept while a longer one is loaded | from about 1K tokens (`conversation-cache-side-prefix=1024`) | Strata's default treats a new chat of up to about 16K as a side request and keeps nothing of it, so each turn read it all again: 4 s at 4.5K, 7 s at 10K, now 0.2 to 0.6 s. Strata warns that the engine does not list this option; the engine has it |
 | drafting | MTP, 4 tokens ahead (`spec=4`) | the model's own draft head; 4 ahead averaged 85 tok/s, 3 ahead 81, which is within the noise |
 | expert cache | automatic | Strata fills the free graphics memory and keeps 512 MiB in reserve |
 | GPU share of uncached experts | 20% (`pcie-frac=0.2`) | left alone, the engine moves this work to the GPU when the CPU is busy and does not move it back. 5% and 45% are both slower |
@@ -151,5 +152,6 @@ conversations). Delete them by hand. No driver, PATH, firewall, power or WSL set
 ## What it keeps on disk
 
 - OpenCode saves every conversation in `~\.local\share\opencode`, code excerpts included.
-- Strata writes a conversation to `conversation-spill` when its 2 GB RAM cache is full; `stop` deletes the folder.
+- Strata writes a conversation to `conversation-spill` when its RAM cache is full (2 GB or four conversations) and reads it back
+  in about 0.15 s, so a bigger RAM cache gains little; `stop` deletes the folder.
 - The server runs with Strata's offline mode on. That is the program's own promise, not a firewall rule.

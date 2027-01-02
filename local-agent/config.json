@@ -9,7 +9,7 @@
   "opencode": "opencode\\node_modules\\opencode-windows-x64\\bin\\opencode.exe",
   "model": "models\\unsloth-Qwen4-35B-A3B\\UD-IQ4_XS\\Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
   "args": ["--context", "262144", "--kv", "int8", "--vision", "off", "--parallel", "1", "--mtp", "on", "--tune", "skip", "--thinking", "on", "--effort", "low",
-    "--set", "conversation-cache-mib=2048", "--set", "pcie-frac=0.2", "--set", "spec=4"],
+    "--set", "conversation-cache-mib=2048", "--set", "conversation-cache-side-prefix=1024", "--set", "pcie-frac=0.2", "--set", "spec=4"],
   "minFreeVramMiB": 6500,
   "loadTimeoutSeconds": 240,
   "pauseTasks": ["pa-voice", "pa-capture-mic", "pa-capture-loopback"]
